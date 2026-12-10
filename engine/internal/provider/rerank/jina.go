@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
+const ua = "Mozilla/5.0 (Macintosh; Intel máquina local OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
 
 type Client struct {
 	key  string

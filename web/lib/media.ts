@@ -11,7 +11,7 @@ export const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_BASE || "https://s3.ex
 const OWN_PATH_PREFIX = "/public/";
 
 // A URL do storage é gravada no banco no momento da geração — e o host muda com o tempo (quick
-// tunnel efêmero → túnel nomeado → localhost em dev). Sem isto, mídia perfeitamente viva aparece
+// proxy efêmero → proxy nomeado → localhost em dev). Sem isto, mídia perfeitamente viva aparece
 // como "indisponível" só porque o host de ontem não existe mais, e o botão "Limpar quebradas"
 // APAGA arquivo bom. Aqui o caminho manda: se o path é do nosso bucket, servimos do storage
 // ATUAL. Mídia de terceiros (fal.media expirado) não tem esse prefixo e segue intocada.

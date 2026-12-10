@@ -13,7 +13,7 @@ Cancelar exclusão
 
 Se você não fizer nada, a exclusão seguirá automaticamente na data agendada.
 
-Dúvidas? Fale com nosso Encarregado de Dados: contato@redfoxcode.com.br
+Dúvidas? Fale com nosso Encarregado de Dados: contato@example.com
 
 Obrigado,<br>
 Reachyn

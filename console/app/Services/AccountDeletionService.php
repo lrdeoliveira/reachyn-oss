@@ -20,10 +20,10 @@ use Illuminate\Support\Str;
 /**
  * Exclusão de conta (LGPD art. 18, VI) — Reachyn.
  *
- * Fluxo de 3 atos (espelha o Nexusyn): request → carência 7 dias (cancelável) → execute (purge).
+ * Fluxo de 3 atos (espelha outro produto): request → carência 7 dias (cancelável) → execute (purge).
  * A "conta" é a ORGANIZATION (users + tenants + todo o conteúdo).
  *
- * Diferença vs Nexusyn: o engine do Reachyn é STATELESS — não há purge no engine.
+ * Diferença vs outro produto: o engine do Reachyn é STATELESS — não há purge no engine.
  * O purge é no banco do console (cascade por tenant_id), perfis sociais e mídia no storage.
  *
  * ⚠️ ATENÇÃO: este código apaga dados de forma IRREVERSÍVEL quando executado.

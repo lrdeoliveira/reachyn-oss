@@ -6,6 +6,7 @@ use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\DraftFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -21,6 +22,8 @@ use Illuminate\Support\Facades\Storage;
  * @property array<array-key,mixed>|null $story
  * @property array<array-key,mixed>|null $film
  * @property array<array-key,mixed>|null $carousel
+ * @property Carbon|null $scheduled_at
+ * @property Carbon|null $arquivado_em
  */
 class Draft extends Model
 {
@@ -33,7 +36,7 @@ class Draft extends Model
     protected $fillable = [
         'tenant_id', 'keyword', 'research', 'texts', 'texts_meta', 'media',
         'image_url', 'video_url', 'image_prompt', 'status', 'publish', 'story', 'film', 'carousel',
-        'scheduled_at',
+        'scheduled_at', 'arquivado_em',
     ];
 
     protected function casts(): array
@@ -48,6 +51,7 @@ class Draft extends Model
             'film' => 'array',
             'carousel' => 'array',
             'scheduled_at' => 'datetime',
+            'arquivado_em' => 'datetime',
         ];
     }
 
@@ -63,7 +67,7 @@ class Draft extends Model
     /** Metadados da imagem para a galeria: largura, altura e peso.
      *
      * POR QUE EXISTE: o item de mídia guardava só {id,kind,url,style,platforms}. Sem dimensão
-     * nem motor, não dava pra saber o que era o quê — o Luciano gostou de umas imagens e teve
+     * nem motor, não dava pra saber o que era o quê — o dono gostou de umas imagens e teve
      * que PERGUNTAR qual motor as tinha gerado. Com os motores diferindo muito (mmx 2048x1152,
      * cursor 1536x1024, KIE 2752x1536), isso é o que permite organizar o trabalho.
      *
@@ -151,7 +155,7 @@ class Draft extends Model
         // Só mede mídia NOSSA. O /probe já barra IP privado por conta própria; este filtro
         // evita a viagem pra URL de terceiro que nem deveria estar no acervo.
         //
-        // O host gravado pode estar velho (o storage já passou por quick tunnel efêmero, túnel
+        // O host gravado pode estar velho (o storage já passou por quick proxy efêmero, proxy
         // nomeado e localhost). Quem manda é o CAMINHO: se ele é do nosso bucket, medimos pelo
         // host ATUAL. Sem isto, arquivo vivo com URL antiga fica eternamente sem ficha.
         if (! str_starts_with($url, $base)) {
@@ -185,5 +189,73 @@ class Draft extends Model
 
             return [];
         }
+    }
+
+    /** Item de mídia do acervo do tenant dono desta URL, ou null.
+     *
+     * Busca pelo NOME DO ARQUIVO (o host gravado já mudou mais de uma vez) e confirma o caminho
+     * em PHP. É o que deixa o filme final e a mídia adotada herdarem a ficha de quem os gerou.
+     */
+    public static function itemPorUrl(int $tenantId, ?string $url): ?array
+    {
+        $arquivo = basename((string) parse_url(trim((string) $url), PHP_URL_PATH));
+        if ($arquivo === '' || ! str_contains($arquivo, '.')) {
+            return null;
+        }
+        $drafts = self::withoutGlobalScopes()->where('tenant_id', $tenantId)
+            ->whereRaw('CAST(media AS TEXT) LIKE ?', ['%'.addcslashes($arquivo, '%_\\').'%'])
+            ->orderByDesc('id')->limit(20)->get(['id', 'media']);
+        $achado = null;
+        foreach ($drafts as $d) {
+            foreach ((array) $d->media as $m) {
+                if (! is_array($m) || basename((string) parse_url((string) ($m['url'] ?? ''), PHP_URL_PATH)) !== $arquivo) {
+                    continue;
+                }
+                if (! empty($m['model'])) {
+                    return $m; // a cópia carimbada vale mais que uma adotada sem ficha
+                }
+                $achado ??= $m;
+            }
+        }
+
+        return $achado;
+    }
+
+    /** Carimbo do FILME MONTADO: quais motores fizeram os clipes e os quadros que ele junta.
+     *
+     * O filme não sai de um modelo só: cada cena tem um quadro (modelo de imagem) e um clipe
+     * (modelo de vídeo). Sem isto o vídeo completo era o único item da galeria sem "quem gerou"
+     * (relato do dono em 2026-12-09). Lê o que já está carimbado nas peças; peça sem carimbo
+     * (upload, item antigo) não entra, e filme sem nenhuma peça carimbada fica sem o campo.
+     *
+     * @param  array<int,string>  $clipUrls
+     * @param  array<int,string>  $imageUrls
+     * @return array{model?:string,image_model?:string}
+     */
+    public static function carimboDoFilme(int $tenantId, array $clipUrls, array $imageUrls = []): array
+    {
+        $nomes = function (array $urls) use ($tenantId): string {
+            $out = [];
+            foreach (array_slice(array_unique(array_filter(array_map('strval', $urls))), 0, 60) as $u) {
+                $m = trim((string) (self::itemPorUrl($tenantId, $u)['model'] ?? ''));
+                if ($m !== '' && ! in_array($m, $out, true)) {
+                    $out[] = $m;
+                }
+            }
+
+            return mb_substr(implode(' + ', $out), 0, 200);
+        };
+
+        return array_filter(['model' => $nomes($clipUrls), 'image_model' => $nomes($imageUrls)], fn ($v) => $v !== '');
+    }
+
+    /** Ficha de um arquivo que entra pronto no acervo (upload): só as medidas, nunca o motor. */
+    public static function medidas(string $kind, ?string $url): array
+    {
+        return match ($kind) {
+            'image' => self::imageMeta($url),
+            'video', 'audio' => self::probeMeta($url),
+            default => [],
+        };
     }
 }

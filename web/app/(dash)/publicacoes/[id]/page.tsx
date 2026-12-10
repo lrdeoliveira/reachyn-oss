@@ -1,11 +1,13 @@
 "use client";
 
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import Link from "next/link";
 import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { NetworkPreviewTabs, VideoWithMeta } from "@/components/NetworkPreview";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { confirmar } from "@/components/ui/Dialogo";
 
 // Detalhe de uma publicação (snapshot permanente). Multi-tenant: o backend valida que
 // a publicação pertence ao tenant logado (403 caso contrário) — o cliente nunca abre a de outro.
@@ -73,7 +75,7 @@ export default function PublicacaoDetalhePage() {
   // Excluir SÓ do Reachyn: remove o registro do arquivo; os posts continuam no ar nas redes.
   async function excluir() {
     if (!id || deleting) return;
-    if (!confirm("Remover esta publicação só do Reachyn?\n\nOs posts já publicados continuam no ar nas redes sociais — isso apaga apenas o registro aqui no painel.")) return;
+    if (!(await confirmar("Remover esta publicação só do Reachyn?\n\nOs posts já publicados continuam no ar nas redes sociais — isso apaga apenas o registro aqui no painel.", { perigo: true, confirmar: "Remover" }))) return;
     setDeleting(true);
     try {
       const r = await sfetch(`/api/publications/${id}`, { method: "DELETE" });
@@ -113,7 +115,7 @@ export default function PublicacaoDetalhePage() {
   // Cria posts NOVOS nas redes — não remove os antigos. Confirma antes (é uma ação que duplica).
   async function republicar() {
     if (!id || republishing) return;
-    if (!confirm("Republicar em TODAS as redes desta publicação?\n\nIsso cria posts NOVOS nas redes conectadas (os posts antigos continuam no ar). Útil pra postar de novo ou depois de reconectar contas.")) return;
+    if (!(await confirmar("Republicar em TODAS as redes desta publicação?\n\nIsso cria posts NOVOS nas redes conectadas (os posts antigos continuam no ar). Útil pra postar de novo ou depois de reconectar contas."))) return;
     setRepublishing(true);
     setRetryMsg("");
     try {
@@ -138,7 +140,7 @@ export default function PublicacaoDetalhePage() {
     if (!id || reposting || pick.length === 0) return;
     setReposting(true); setRetryMsg("");
     try {
-      const r = await sfetch(`/api/publications/${id}/repost`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platforms: pick }) });
+      const r = await sfetch(`/api/publications/${id}/repost`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platforms: pick, textModel: modeloEscolhido("text") || undefined }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d?.ok) { setRetryMsg(d?.error || `Não consegui publicar agora (erro ${r.status}).`); return; }
       setRetryMsg(`✓ Publicado em ${d.reposted_ok} rede(s)` + (d.reposted_fail > 0 ? ` · ${d.reposted_fail} com falha/sem conta` : ""));
@@ -168,20 +170,20 @@ export default function PublicacaoDetalhePage() {
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <span style={{ color: st.color, fontSize: ".9rem", fontWeight: 700 }}>{st.label}</span>
           {failedCount > 0 && (
-            <button className="btn" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={retrying} onClick={repostar}
+            <button className="btn sm" disabled={retrying} onClick={repostar}
               title="Reposta só as redes que falharam, com o texto e a mídia salvos desta publicação">
               {retrying ? "Repostando…" : `🔁 Repostar ${failedCount} rede(s) com falha`}
             </button>
           )}
-          <button className="btn" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={republishing} onClick={republicar}
+          <button className="btn sm" disabled={republishing} onClick={republicar}
             title="Reposta TODAS as redes de novo (cria posts novos; os antigos continuam no ar)">
             {republishing ? "Republicando…" : "♻️ Republicar tudo"}
           </button>
-          <button className="btn" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} onClick={() => setPickOpen((o) => !o)}
+          <button className="btn sm" onClick={() => setPickOpen((o) => !o)}
             title="Publica esta publicação em redes escolhidas — inclusive redes novas que não estavam no post original">
             {pickOpen ? "Fechar" : "➕ Outras redes"}
           </button>
-          <button className="btn no" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={deleting} onClick={excluir}
+          <button className="btn no sm" disabled={deleting} onClick={excluir}
             title="Remove só o registro no Reachyn; os posts continuam no ar nas redes">
             {deleting ? "Removendo…" : "🗑 Excluir"}
           </button>
@@ -198,17 +200,18 @@ export default function PublicacaoDetalhePage() {
               const on = pick.includes(k);
               return (
                 <button key={k} type="button" onClick={() => setPick((s) => (on ? s.filter((x) => x !== k) : [...s, k]))}
-                  style={{ padding: "7px 13px", fontSize: ".84rem", cursor: "pointer", borderRadius: 999, border: "1px solid " + (on ? "var(--red)" : "var(--line)"), background: on ? "var(--red)" : "transparent", color: on ? "#fff" : "var(--muted)", fontWeight: on ? 700 : 400 }}>
+                  className={on ? "chip on" : "chip"}>
                   {label}
                 </button>
               );
             })}
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn ok" style={{ flex: "none", padding: "8px 16px" }} disabled={reposting || pick.length === 0} onClick={repostEscolhidas}>
+            <Modelo kind="text" title="Modelo de IA que escreve a legenda das redes novas" />
+            <button className="btn ok sm" disabled={reposting || pick.length === 0} onClick={repostEscolhidas}>
               {reposting ? "Publicando…" : `🚀 Publicar em ${pick.length || 0} rede(s)`}
             </button>
-            <button className="btn no" style={{ flex: "none", padding: "8px 16px" }} onClick={() => { setPickOpen(false); setPick([]); }}>Cancelar</button>
+            <button className="btn no sm" onClick={() => { setPickOpen(false); setPick([]); }}>Cancelar</button>
           </div>
         </div>
       )}

@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Api\StudioController;
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -26,6 +27,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateFilmBoardPanelJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $timeout = 420;

@@ -2,7 +2,7 @@
 // Tudo passa pelo console Laravel (Sanctum bearer): a geração é um proxy autenticado
 // console → engine, com enforcement de quota. O engine não é exposto ao browser.
 //
-// Domínio único (reachyn.agency): web e console são MESMA ORIGEM → chamadas relativas
+// Domínio único (example.com): web e console são MESMA ORIGEM → chamadas relativas
 // (sem CORS). Em dev, aponte NEXT_PUBLIC_CONSOLE_URL para o console (ex.: http://localhost:8000).
 import type { MotorLugar } from "@/lib/motor";
 
@@ -86,6 +86,16 @@ export class ApiError extends Error {
   }
 }
 
+// Sessão expirada: o servidor responde 401 e a tela mostrava só "❌ undefined" ou um erro de leitura.
+// Avisa UMA vez (o layout escuta e oferece entrar de novo); as telas seguem com a resposta normal.
+let sessaoAvisada = false;
+function avisarSessao(status: number, path: string): void {
+  if (status !== 401 || sessaoAvisada || typeof window === "undefined") return;
+  if (path.includes("/api/me") || path.includes("/sso-exchange") || path.includes("/logout")) return;
+  sessaoAvisada = true;
+  window.dispatchEvent(new Event("reachyn:sessao-expirada"));
+}
+
 /** URL do login do cliente (painel Filament). */
 export function loginUrl(): string {
   return `${CONSOLE}/app/login`;
@@ -109,6 +119,7 @@ async function ensureCsrf(): Promise<string> {
 
 // Auth: sessão do login Filament (cookie, Sanctum stateful) com fallback de
 // Bearer token (dev / SSO ?sso=). Same-origin em prod; CORS+credentials em dev.
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
   const headers: Record<string, string> = {
@@ -130,8 +141,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     cache: "no-store", // dados dinâmicos: nunca do cache do browser
     headers,
   });
+  avisarSessao(r.status, path);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError((data as { message?: string }).message ?? `console ${path} ${r.status}`, r.status);
+  const errBody = data as { message?: string; error?: string };
+  if (!r.ok) throw new ApiError(errBody.error ?? errBody.message ?? `console ${path} ${r.status}`, r.status);
   if (method !== "GET") signalCreditsMaybe(path); // geração concluída → atualiza o saldo na sidebar
   return data as T;
 }
@@ -158,6 +171,7 @@ export async function sfetch(path: string, init?: RequestInit): Promise<Response
   // cache: "no-store" — dados do dashboard são dinâmicos; nunca servir do cache do browser
   // (senão uma resposta antiga, ex. publicação com menos redes, "gruda" após republicar).
   const res = await fetch(`${CONSOLE}${path}`, { ...init, credentials: "include", cache: "no-store", headers });
+  avisarSessao(res.status, path);
   if (res.ok && method !== "GET" && method !== "HEAD") signalCreditsMaybe(path); // gerou → atualiza saldo
   return res;
 }
@@ -247,10 +261,12 @@ export type GenModelInfo = {
   real_name?: string;   // nome REAL do modelo (provider_model_id) — só o OPERADOR recebe (white-label)
   premium?: boolean;    // Veo (áudio nativo, lento, /v1/veo) — a caixa síncrona prompt→vídeo exclui
   film_tail?: boolean;  // controla o ÚLTIMO quadro (primeiro+último no i2v); habilita o modo keyframe
+  last_frame?: boolean; // o clipe pode TERMINAR no quadro final da cena (Vídeo → Filme: quadro inicial + final)
   refs_max?: number;    // quantas imagens-âncora aceita por clipe: 0=só texto, 1=uma base, >1=várias refs
   utility?: boolean;    // utilitário (mapa PBR/refino/conserto) — roda por botão próprio, não é motor de geração
   runs_on?: MotorLugar; // ONDE roda: nuvem (custa crédito) · estudio (seu ComfyUI) · mac (CLI daqui)
-  // ORIGEM nomeada — "KIE" | "Higgsfield" | "ComfyUI" | "Mac" | "MiniMax" | "Google" | …
+  maquina?: string; // só p/ runs_on=estudio
+  // ORIGEM nomeada — "KIE" | "Higgsfield" | "ComfyUI" | "máquina local" | "MiniMax" | "Google" | …
   // Só o OPERADOR recebe (igual `real_name`). É o que diz de QUAL CONTA sai a peça: `runs_on`
   // junta KIE/MiniMax/Google em "nuvem" e Higgsfield/mmx em "mac", e é a conta que acaba.
   origem?: string;
@@ -407,7 +423,7 @@ export const Console = {
           avisos?: { cena: number; titulo: string; aviso: string }[] }>("/roteiro/render", { method: "POST", body: JSON.stringify(args) }),
   /** Estado das cenas na fila (clipe pronto por índice). */
   roteiroStatus: (draftId: number) =>
-    api<{ ok: boolean; draftId: number; cenas: { clipUrl: string | null; imageUrl: string | null }[]; filmUrl?: string | null; montando?: boolean }>(`/roteiro/${draftId}`),
+    api<{ ok: boolean; draftId: number; cenas: { clipUrl: string | null; imageUrl: string | null; error?: string | null }[]; filmUrl?: string | null; montando?: boolean }>(`/roteiro/${draftId}`),
   /** Quadro da cena NA FILA do worker — a geração síncrona segurava um worker do php-fpm por
    *  20-40s e travava o app inteiro quando eram várias cenas. Devolve só o draftId; o quadro
    *  chega pelo mesmo polling do clipe. */
@@ -423,24 +439,36 @@ export const Console = {
     api<{ ok: boolean; draftId: number; url?: string; move?: string; error?: string; supported?: string[] }>(
       "/roteiro/camclip", { method: "POST", body: JSON.stringify(args) }),
   /** Plano do filme: uma ideia em texto → N cenas planejadas (não gera mídia). */
-  filmplan: (args: { brief: string; beats?: number; clipDuration?: string; style?: string; persona?: string }) =>
+  filmplan: (args: { brief: string; beats?: number; clipDuration?: string; style?: string; persona?: string; textModel?: string }) =>
     gen<{ title?: string; beats?: { title?: string; frame_prompt?: string; move_prompt?: string; voiceover?: string }[]; music_prompt?: string }>("/filmplan", args),
+  /** 🎣 Três aberturas (pergunta, choque, cena) para a 1ª cena do mesmo roteiro. Texto puro:
+   *  cobra uma geração de texto e não muda nada sozinho. `maxChars` = teto da fala pela duração
+   *  do clipe da cena. */
+  hooks: (args: { brief?: string; opening?: string; script?: string; maxChars?: number; lang?: string; textModel?: string }) =>
+    gen<{ hooks?: { kind: string; text: string }[] }>("/hooks", args),
   /** Monta os clipes na ordem num filme só (concat + color-match no engine).
    *  `scripts` = a fala de CADA cena, alinhada a clipUrls (cena muda vai como ""): a locução é
    *  ancorada no início da sua cena e o trecho estica se a fala não couber. `script` (texto
    *  emendado) é o modo corrido antigo — vale só como reserva, porque cola tudo no segundo 0. */
-  assemble: (args: { clipUrls: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; subtitles?: boolean }) =>
+  assemble: (args: { clipUrls: string[]; imageUrls?: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; subtitles?: boolean }) =>
     gen<{ url?: string; queued?: boolean; draftId?: number }>("/assemble", args),
   videoModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=video&all=1"),
   imageModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=image&all=1"),
   // Vozes ElevenLabs pra narração. Degrada com graça: sem chave válida vem { voices: [] }.
   voices: () => api<{ ok?: boolean; voices: Voice[] }>("/studio/voices"),
+  // 🔊 Amostras de voz: a primeira frase de `text` em até 6 vozes. A rodada custa UMA narração
+  // e não cria rascunho na galeria. Voz que falha volta em `failed`.
+  voiceSamples: (text: string, voiceIds: string[], audioModel?: string) =>
+    api<{ ok: boolean; text?: string; samples?: { voice_id: string; url: string }[]; failed?: string[]; error?: string }>("/studio/voice-samples", {
+      method: "POST",
+      body: JSON.stringify({ text, voice_ids: voiceIds, ...(audioModel ? { audioModel } : {}) }),
+    }),
   // Narração SÍNCRONA (ElevenLabs via ffmpeg-service) — texto → áudio no S3. Usada por nó no
   // canvas de roteiro. `voice_id`/`lang` opcionais (default = os do tenant).
-  tts: (text: string, voiceId?: string, lang?: string) =>
+  tts: (text: string, voiceId?: string, lang?: string, audioModel?: string) =>
     api<{ ok: boolean; url?: string; error?: string }>("/studio/tts", {
       method: "POST",
-      body: JSON.stringify({ text, ...(voiceId ? { voice_id: voiceId } : {}), ...(lang ? { lang } : {}) }),
+      body: JSON.stringify({ text, ...(voiceId ? { voice_id: voiceId } : {}), ...(lang ? { lang } : {}), ...(audioModel ? { audioModel } : {}) }),
     }),
   // Carregar mídia própria (imagem/vídeo/áudio) → Scality/S3, anexada à galeria. multipart via
   // /studio/upload (allowlist + limites no servidor). Retorna a URL S3 no primeiro item de media.

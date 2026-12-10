@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -269,6 +270,9 @@ func (s *Service) GenerateFilmSection(ctx context.Context, brief, style, lang, c
 	return o, nil
 }
 
+// filmTailDirective — continuidade fixa do clipe com primeiro E último quadro (kie, magnific e H3).
+const filmTailDirective = ". One continuous unbroken take: the shot STARTS exactly at the first reference frame and ENDS exactly at the last reference frame. Never mirror or flip any frame or composition: every subject keeps its screen side (left/right) and direction of travel exactly as shown in the reference frames. Smooth, natural, physically plausible camera motion at a calm pace. No cuts, no transitions, no morphing: preserve the exact identity, colors and proportions of every subject and of the environment from the reference frames."
+
 // GenerateFilmClip — gera UM trecho do filme. DOIS MODOS:
 //   - KEYFRAME (endURL preenchido): i2v com PRIMEIRO e ÚLTIMO frame via Magnific (Kling: os dois
 //     frames vão no array image_urls — validado na doc oficial e com geração real). Sem drift.
@@ -278,7 +282,7 @@ func (s *Service) GenerateFilmSection(ctx context.Context, brief, style, lang, c
 //
 // O move_prompt do plano JÁ é o prompt de movimento — NÃO passa por LLM (determinístico; a
 // diretriz de continuidade é apensa aqui).
-func (s *Service) GenerateFilmClip(ctx context.Context, movePrompt, startURL, endURL, duration, aspect, provider, model, fallback string, magSpec video.MagnificVideoSpec) (string, error) {
+func (s *Service) GenerateFilmClip(ctx context.Context, movePrompt, startURL, endURL, duration, aspect, provider, model, fallback string, magSpec video.MagnificVideoSpec, kieSpec video.KieVideoSpec) (string, error) {
 	if strings.TrimSpace(startURL) == "" {
 		return "", fmt.Errorf("filme: trecho sem keyframe inicial")
 	}
@@ -288,13 +292,32 @@ func (s *Service) GenerateFilmClip(ctx context.Context, movePrompt, startURL, en
 	}
 	tail := strings.TrimSpace(endURL) != ""
 	if tail {
+		// MiniMax-H3 direto: first_frame + last_frame na API v2 (ver video.H3Direct). Mesma diretriz de
+		// continuidade dos demais; sem reserva MiniMax (o Hailuo direto não tem quadro final).
+		if provider == "minimax" && video.IsMinimaxH3Video(model) {
+			final += filmTailDirective
+			url, err := s.clipModelOrderedEnd(ctx, provider, model, fallback, []string{startURL}, endURL, final, duration, aspect, magSpec, kieSpec)
+			if err != nil {
+				return "", err
+			}
+			return s.media.Persist(ctx, url, "video", "mp4"), nil
+		}
+		if provider == "kie" {
+			final += filmTailDirective
+			refs := []string{startURL, endURL}
+			url, err := s.video.KieVideo(ctx, model, final, aspect, duration, refs, kieSpec)
+			if err != nil {
+				return "", err
+			}
+			return s.media.Persist(ctx, url, "video", "mp4"), nil
+		}
 		if provider != "magnific" || model == "" {
 			return "", fmt.Errorf("filme: o modo keyframe exige um modelo de vídeo com controle de primeiro/último frame")
 		}
 		// Diretriz de continuidade fixa: começa no 1º frame, termina no último, sem cortes/morphs.
 		// "Never mirror": o modelo espelhava a composição do frame final (caso real 2026-07-16 —
 		// o fim do trecho era o keyframe invertido, carro andando pro lado errado).
-		final += ". One continuous unbroken take: the shot STARTS exactly at the first reference frame and ENDS exactly at the last reference frame. Never mirror or flip any frame or composition: every subject keeps its screen side (left/right) and direction of travel exactly as shown in the reference frames. Smooth, natural, physically plausible camera motion at a calm pace. No cuts, no transitions, no morphing: preserve the exact identity, colors and proportions of every subject and of the environment from the reference frames."
+		final += filmTailDirective
 		refs := []string{startURL, endURL} // refs[0..1] = primeiro e último frame
 		url, err := retry(ctx, 2, 5*time.Second, func() (string, error) {
 			return s.video.MagnificVideo(ctx, model, final, aspect, duration, refs, magSpec)
@@ -310,7 +333,7 @@ func (s *Service) GenerateFilmClip(ctx context.Context, movePrompt, startURL, en
 	if model == "" {
 		return "", fmt.Errorf("filme: trecho sem modelo de vídeo")
 	}
-	url, err := s.clipModelOrdered(ctx, provider, model, fallback, []string{startURL}, final, duration, aspect, magSpec)
+	url, err := s.clipModelOrdered(ctx, provider, model, fallback, []string{startURL}, final, duration, aspect, magSpec, kieSpec)
 	if err != nil {
 		return "", err
 	}
@@ -344,18 +367,32 @@ func (s *Service) GenerateFilmQuick(ctx context.Context, shots []string, imageUR
 // GenerateLipSyncClip — LIP SYNC de uma cena/fala (Estúdio de Animação): talking-head onde a
 // boca do personagem sincroniza com o áudio. `imageURL` = retrato/keyframe do personagem que
 // fala; `audioURL` = a fala (TTS já gerado). Substitui o i2v mudo + mux nas cenas com diálogo.
-// model/spec vêm do catálogo (gen_lines.video, provider magnific). Persiste no bucket "video".
-func (s *Service) GenerateLipSyncClip(ctx context.Context, imageURL, audioURL, model, provider string, magSpec video.MagnificVideoSpec) (string, error) {
+// model/spec vêm do catálogo (gen_lines.video, provider magnific/kie/heygen). Persiste no bucket "video".
+func (s *Service) GenerateLipSyncClip(ctx context.Context, imageURL, audioURL, model, provider string, magSpec video.MagnificVideoSpec, kieSpec video.KieVideoSpec) (string, error) {
 	if strings.TrimSpace(imageURL) == "" || strings.TrimSpace(audioURL) == "" {
 		return "", fmt.Errorf("lip sync: imagem e áudio são obrigatórios")
 	}
 	if model == "" {
 		return "", fmt.Errorf("lip sync: escolha um modelo de lip sync")
 	}
-	// Magnific: /v1/ai/omni-human-1-5 é o MESMO OmniHuman 1.5 que rodava pelo agregador —
-	// era o único papel sem sucessor no Higgsfield quando o agregador saiu. Mesmo retry, pelo
-	// mesmo motivo: modelo de fala sincronizada recusa por concorrência quando várias cenas
-	// geram juntas, e esperar recupera sem perder o lip-sync num i2v mudo.
+	// HeyGen: heygen-avatar com lip sync sincronizado via API v3
+	if provider == "heygen" {
+		url, err := s.video.HeygenLipSync(ctx, model, imageURL, audioURL)
+		if err != nil {
+			log.Printf("lip sync: heygen (%s) falhou: %v", model, err)
+			return "", err
+		}
+		return s.media.Persist(ctx, url, "video", "mp4"), nil
+	}
+	// KIE.ai: omnihuman-1-5 e outros modelos de lip sync schema-driven
+	if provider == "kie" {
+		url, err := s.video.KieLipSync(ctx, model, imageURL, audioURL, kieSpec)
+		if err != nil {
+			log.Printf("lip sync: kie (%s) falhou: %v", model, err)
+			return "", err
+		}
+		return s.media.Persist(ctx, url, "video", "mp4"), nil
+	}
 	if provider != "magnific" {
 		return "", gerr.Configf("fala sincronizada: escolha um modelo de fala sincronizada")
 	}

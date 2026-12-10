@@ -7,7 +7,7 @@ use Illuminate\Database\Seeder;
 
 /**
  * Modelos de TEXTO (kind='text') — seletor de qualidade do fluxo Pesquisa→Resumo→Conteúdo,
- * roteiro de História/Filme e bíblia de Personagem (pedido Luciano 2026-07-10, cobrado por modelo).
+ * roteiro de História/Filme e bíblia de Personagem (pedido dono 2026-07-10, cobrado por modelo).
  *
  * provider = 'kie'; provider_model_id = o model da Claude Messages API do agregador (validados
  * com chamada real em 2026-07-10: claude-* / gemini-3-flash|pro / gpt-5-2 — 2026-07-10). O engine roteia por FAMÍLIA: claude-* via Messages API, demais via chat completions OpenAI-compatible. O console

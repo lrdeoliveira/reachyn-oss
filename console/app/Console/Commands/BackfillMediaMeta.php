@@ -25,7 +25,7 @@ class BackfillMediaMeta extends Command
 {
     protected $signature = 'reachyn:backfill-media-meta {--dry-run : só relata, não grava}';
 
-    protected $description = 'Preenche largura/altura/peso nos itens de mídia antigos da galeria';
+    protected $description = 'Preenche largura/altura/peso (e duração/fps no vídeo) nos itens de mídia antigos da galeria';
 
     public function handle(): int
     {
@@ -42,16 +42,19 @@ class BackfillMediaMeta extends Command
                 }
                 $mudou = false;
                 foreach ($media as $i => $m) {
-                    if (($m['kind'] ?? '') !== 'image') {
+                    $kind = $m['kind'] ?? '';
+                    if (! in_array($kind, ['image', 'video'], true)) {
                         continue;
                     }
                     $tot++;
-                    if (isset($m['w'])) {
+                    // Vídeo com dimensão mas sem peso é ficha pela metade (item medido fora do /probe).
+                    if (isset($m['w']) && ($kind !== 'video' || isset($m['bytes']))) {
                         $pulados++; // já tem ficha
 
                         continue;
                     }
-                    $meta = Draft::imageMeta($m['url'] ?? null);
+                    // Vídeo é medido no ffmpeg-service (/probe, 2026-12-08); imagem segue no getimagesize.
+                    $meta = $kind === 'video' ? Draft::probeMeta($m['url'] ?? null) : Draft::imageMeta($m['url'] ?? null);
                     if ($meta === []) {
                         $semArquivo++; // URL morta / fora do nosso storage
 
@@ -69,7 +72,7 @@ class BackfillMediaMeta extends Command
             }
         });
 
-        $this->table(['imagens', 'preenchidas', 'já tinham', 'sem arquivo'], [[$tot, $ok, $pulados, $semArquivo]]);
+        $this->table(['imagens e vídeos', 'preenchidos', 'já tinham', 'sem arquivo'], [[$tot, $ok, $pulados, $semArquivo]]);
         $this->info($seco ? 'DRY-RUN concluído.' : 'Backfill concluído.');
 
         return self::SUCCESS;

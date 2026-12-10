@@ -5,6 +5,7 @@ import { SkeletonCards } from "@/components/ui/Spinner";
 import { useToast } from "@/components/ui/Toast";
 import { NET } from "@/components/NetworkPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { confirmar } from "@/components/ui/Dialogo";
 
 // Arquivo de publicações: o backend (GET /api/publications) devolve o snapshot permanente
 // do que foi ao ar, paginado (24/página) e filtrável por rede/status/busca. Multi-tenant:
@@ -103,7 +104,7 @@ export default function PublicacoesPage() {
   // Excluir selecionadas: remove SÓ os registros no Reachyn (os posts continuam no ar).
   async function removeSelected() {
     if (selected.size === 0 || deleting) return;
-    if (!confirm(`Remover ${selected.size} publicação(ões) só do Reachyn?\n\nOs posts já publicados continuam no ar nas redes — isso apaga apenas os registros aqui no painel.`)) return;
+    if (!(await confirmar(`Remover ${selected.size} publicação(ões) só do Reachyn?\n\nOs posts já publicados continuam no ar nas redes — isso apaga apenas os registros aqui no painel.`, { perigo: true, confirmar: "Remover" }))) return;
     setDeleting(true);
     try {
       const r = await sfetch("/api/publications/bulk-delete", {
@@ -152,11 +153,11 @@ export default function PublicacoesPage() {
       {selected.size > 0 && (
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 10, padding: "8px 14px" }}>
           <span style={{ fontSize: ".85rem", fontWeight: 600 }}>{selected.size} selecionada(s)</span>
-          <button className="btn no" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={deleting} onClick={removeSelected}
+          <button className="btn no sm" disabled={deleting} onClick={removeSelected}
             title="Remove só os registros no Reachyn; os posts continuam no ar nas redes">
             {deleting ? "Removendo…" : "🗑 Excluir selecionadas"}
           </button>
-          <button className="btn" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} onClick={() => setSelected(new Set())}>
+          <button className="btn sm" onClick={() => setSelected(new Set())}>
             Limpar seleção
           </button>
         </div>

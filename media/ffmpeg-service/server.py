@@ -11,16 +11,15 @@ from urllib.parse import urlparse
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from PIL import Image, ImageDraw, ImageFont  # composição do model sheet (grid + rótulos + paleta)
 
-MEDIA_BASE = "/vps_nexus/media"
+MEDIA_BASE = "/srv/reachyn-media"
 PUBLIC_BASE = "https://media.example.com/media"
 
 # ───────── Léxico de pronúncia de marca (TTS) ─────────
-# Termos próprios que o TTS PT-BR pronuncia errado. "Nexusyn" tem 's' intervocálico que sai como
-# /z/ ("Nexuzyn"); dobrar o 's' (grafia "Nexussyn") força o som /s/. A grafia fonética vai SÓ para
-# o TTS — a legenda reverte para a grafia de exibição (brand_caption). Extensível via env
-# BRAND_LEXICON (JSON {"Exibição":"Fonetica"}); o default cobre Nexusyn.
+# Termos próprios que o TTS PT-BR pronuncia errado. Quando uma marca tem grafia que o TTS lê errado, mapeie a grafia de exibição para uma
+# grafia fonética. A grafia fonética vai SÓ para o TTS — a legenda reverte para a grafia de
+# exibição (brand_caption). Configure via env BRAND_LEXICON (JSON {"Exibição":"Fonetica"}); o default é vazio.
 def _load_brand_lexicon():
-    base = {"Nexusyn": "Nexussyn"}
+    base = {}
     try:
         extra = json.loads(os.environ.get("BRAND_LEXICON", "") or "{}")
         if isinstance(extra, dict):
@@ -34,7 +33,7 @@ _BRAND_RE = re.compile("|".join(re.escape(k) for k in BRAND_LEXICON), re.IGNOREC
 
 def brand_say(text):
     """Troca os termos de marca pela grafia FONÉTICA antes de enviar ao TTS (case-insensitive)."""
-    if not text:
+    if not text or not BRAND_LEXICON:
         return text
     low = {k.lower(): v for k, v in BRAND_LEXICON.items()}
     return _BRAND_RE.sub(lambda m: low.get(m.group(0).lower(), m.group(0)), text)
@@ -1113,9 +1112,59 @@ def _wrap(draw, text, font, max_w):
         lines.append(cur)
     return lines
 
+def _sheet_ratio(aspect):
+    """Altura/largura da célula a partir do formato dos quadros ("4:3", "16:9"...). Sem formato
+    (ou inválido) = 1.15, o retrato histórico do template."""
+    try:
+        w, h = str(aspect or "").split(":")
+        w, h = float(w), float(h)
+        if w > 0 and h > 0:
+            return max(0.4, min(1.6, h / w))
+    except Exception:
+        pass
+    return 1.15
+
+
+def _sheet_trim(im, tol=26, margin=0.06):
+    """Recorta o SUJEITO de um quadro de fundo liso (estúdio), com margem. É o que iguala o
+    tamanho do personagem entre as células: o gerador devolve um perfil enchendo o quadro e o
+    outro miúdo no meio, e colados lado a lado parecem bichos de tamanhos diferentes.
+    A cor do fundo é a mediana dos 4 cantos. Devolve a imagem ORIGINAL quando não dá para
+    confiar no recorte: sujeito encostado na borda em quase tudo (não há fundo liso) ou caixa
+    minúscula (ruído)."""
+    from PIL import ImageChops
+    w, h = im.size
+    if w < 64 or h < 64:
+        return im
+    k = max(4, min(w, h) // 40)
+    cantos = []
+    for box in ((0, 0, k, k), (w - k, 0, w, k), (0, h - k, k, h), (w - k, h - k, w, h)):
+        px = im.crop(box).resize((1, 1), Image.BOX).getpixel((0, 0))
+        cantos.append(px)
+    bgc = tuple(sorted(c[i] for c in cantos)[1:3][0] for i in range(3))
+    diff = ImageChops.difference(im, Image.new("RGB", (w, h), bgc)).convert("L")
+    # Encolhe antes de limiarizar: apaga grão/ruído do fundo que esticaria a caixa.
+    sw = 256
+    sh = max(1, int(h * sw / w))
+    mask = diff.resize((sw, sh), Image.BOX).point(lambda v: 255 if v > tol else 0)
+    bb = mask.getbbox()
+    if not bb:
+        return im
+    fx, fy = w / sw, h / sh
+    x0, y0, x1, y1 = bb[0] * fx, bb[1] * fy, bb[2] * fx, bb[3] * fy
+    bw, bh = x1 - x0, y1 - y0
+    if bw * bh < 0.04 * w * h or (bw > 0.97 * w and bh > 0.97 * h):
+        return im
+    mx, my = bw * margin, bh * margin
+    box = (int(max(0, x0 - mx)), int(max(0, y0 - my)), int(min(w, x1 + mx)), int(min(h, y1 + my)))
+    return im.crop(box)
+
+
 def compose_sheet(spec):
     """Monta UMA folha de model sheet num template fixo. spec:
-    {title, subtitle?, cols?, shots:[{url,label}], palette?:[{hex,label}], bg?}
+    {title, subtitle?, cols?, shots:[{url,label}], palette?:[{hex,label}], bg?, aspect?, trim?}
+    aspect ("4:3", "16:9"...) = formato da célula, igual ao dos quadros; trim = recorta o sujeito
+    de cada quadro antes de encaixar (iguala o tamanho entre as vistas).
     Baixa cada shot do NOSSO S3 (allowlist _MEDIA_HOSTS), cola em grade determinística,
     escreve rótulos com fonte instalada e desenha os swatches. Persiste no S3 e retorna a URL."""
     title = str(spec.get("title", "")).strip()
@@ -1127,7 +1176,8 @@ def compose_sheet(spec):
 
     W, pad, gap = 2400, 48, 28
     cell_w = (W - 2 * pad - (cols - 1) * gap) // cols
-    img_h = int(cell_w * 1.15)
+    img_h = int(cell_w * _sheet_ratio(spec.get("aspect")))
+    trim = bool(spec.get("trim"))
     label_h = 66
     cell_h = img_h + label_h
     rows = (len(shots) + cols - 1) // cols if shots else 0
@@ -1161,6 +1211,8 @@ def compose_sheet(spec):
                 safe_fetch(url, tmp, timeout=60, allow_hosts=_MEDIA_HOSTS,
                            headers={"User-Agent": "reachyn-compose/1.0"})
                 im = Image.open(tmp).convert("RGB")
+                if trim:
+                    im = _sheet_trim(im)
                 iw, ih = im.size
                 bw, bh = cell_w - 24, img_h - 24
                 scale = min(bw / iw, bh / ih)
@@ -1615,6 +1667,37 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except Exception as e:
                 self._respond(500, {"error": str(e)})
+        # /probe — mede uma mídia NOSSA (vídeo, imagem ou áudio) para a ficha da Galeria.
+        # body: {url} → {ok, w?, h?, duration?, fps?, bytes}. Chamado por Draft::probeMeta no console.
+        # Só baixa do nosso storage (_MEDIA_HOSTS + anti-SSRF do safe_fetch). Adicionado em 2026-12-08:
+        # o console chamava esta rota desde a migração do FoxAssets e ela nunca tinha existido (404),
+        # então todo vídeo entrava na Galeria sem tamanho, proporção e duração.
+        elif self.path == "/probe":
+            tmp = "/tmp/probe_%d_%s.bin" % (int(time.time() * 1000), os.urandom(3).hex())
+            try:
+                safe_fetch(str(body.get("url", "")), tmp, timeout=120, allow_hosts=_MEDIA_HOSTS)
+                r = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format",
+                                    "-show_streams", tmp], capture_output=True, text=True, timeout=60)
+                info = json.loads(r.stdout or "{}")
+                out = {"ok": True, "bytes": os.path.getsize(tmp)}
+                v = next((st for st in info.get("streams", []) if st.get("codec_type") == "video"), None)
+                if v:
+                    out["w"], out["h"] = int(v.get("width") or 0), int(v.get("height") or 0)
+                    num, _, den = str(v.get("avg_frame_rate") or v.get("r_frame_rate") or "0/1").partition("/")
+                    if float(den or 1) > 0 and float(num or 0) > 0:
+                        out["fps"] = round(float(num) / float(den or 1), 2)
+                dur = (info.get("format") or {}).get("duration")
+                if dur not in (None, "N/A"):
+                    out["duration"] = round(float(dur), 2)
+                self._respond(200, out)
+            except Exception as e:
+                self._respond(422, {"ok": False, "error": str(e)[:200]})
+            finally:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+
         elif self.path == "/duration":
             try:
                 audio_file = safe_name(body["audio_filename"])  # AUD-005
@@ -1698,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 import urllib.request as _u
                 video_url = body["video_url"]
-                text = brand_say(body["text"])  # grafia fonética de marca p/ o TTS (ex: Nexusyn→Nexussyn)
+                text = brand_say(body["text"])  # grafia fonética de marca p/ o TTS (ex: via BRAND_LEXICON)
                 voice_id = body.get("voice_id", "Ey5AWb48tVX1IOcikcht")
                 el_key = os.environ.get("ELEVENLABS_API_KEY", "")
                 ts = int(time.time() * 1000)
@@ -2755,8 +2838,15 @@ class Handler(BaseHTTPRequestHandler):
                     elif not napath and (mpath or spath):
                         # Sem camada para "duckar", mas ainda vale nivelar a fala embutida.
                         fc.append("[0:a]%s[ca]" % voz_fx)
-                        amix[0] = "[ca]"
                     if napath:
+                        # 🔉 Foley/Ambiência dos Clipes de Vídeo (Veo / Omni Flash / gravações):
+                        # Se os clipes trouxeram áudio real mas há narração principal, atenuamos
+                        # o som dos clipes (padrão 0.16 ~ -16 dB; configurável via clip_audio_volume)
+                        # para servir como leito/foley imersivo sem atropelar a fala do locutor.
+                        if any_real_audio:
+                            c_vol = min(max(float(body.get("clip_audio_volume") or 0.16), 0.0), 1.0)
+                            fc.append("[0:a]aformat=channel_layouts=stereo,highpass=f=60,volume=%.2f[foley]" % c_vol)
+                            amix[0] = "[foley]"
                         inputs += ["-i", napath]
                         ni = len(inputs) // 2 - 1
                         # audio_delay > 0: a locução (e a legenda, via cue_shift) começa depois do vídeo.
@@ -3215,8 +3305,9 @@ class Handler(BaseHTTPRequestHandler):
                     out_filename = "clip_%d_%d.mp4" % (ts, i)
                     out_path = "%s/videos/%s" % (MEDIA_BASE, out_filename)
                     r = subprocess.run(["ffmpeg", "-y", "-ss", "%.3f" % s, "-i", src, "-t", "%.3f" % dur,
-                                        "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "30",
-                                        "-c:a", "aac", "-ar", "44100", out_path], capture_output=True, text=True)
+                                        "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                                        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                                        "-r", "30", "-c:a", "aac", "-ar", "44100", out_path], capture_output=True, text=True)
                     if r.returncode != 0:
                         out.append({"ok": False, "title": c.get("title", ""), "error": r.stderr[-300:]}); continue
                     size_mb = round(os.path.getsize(out_path) / 1024 / 1024, 2)

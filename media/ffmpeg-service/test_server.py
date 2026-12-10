@@ -113,8 +113,10 @@ class TestTtsStyles(unittest.TestCase):
 class TestBrandLexicon(unittest.TestCase):
     def test_ida_e_volta(self):
         # TTS fala a grafia fonética; a legenda mostra a grafia de exibição.
-        self.assertEqual(server.brand_say("Nexusyn é ótimo"), "Nexussyn é ótimo")
-        self.assertEqual(server.brand_caption("NEXUSSYN É ÓTIMO"), "NEXUSYN É ÓTIMO")
+        server.BRAND_LEXICON = {"Marcax": "Marcaxx"}
+        server._BRAND_RE = server.re.compile("|".join(server.re.escape(k) for k in server.BRAND_LEXICON), server.re.IGNORECASE)
+        self.assertEqual(server.brand_say("Marcax é ótimo"), "Marcaxx é ótimo")
+        self.assertEqual(server.brand_caption("MARCAXX É ÓTIMO"), "MARCAX É ÓTIMO")
 
 
 class TestCameraVf(unittest.TestCase):
@@ -425,6 +427,40 @@ class TestAlignmentWords(unittest.TestCase):
         self.assertEqual(server.alignment_words(None), [])
         self.assertEqual(server.alignment_words({}), [])
         self.assertEqual(server.alignment_words({"characters": ["a"]}), [{"word":"a","start":0.0,"end":0.0}])
+
+
+
+class SheetCellTest(unittest.TestCase):
+    """Formato da célula e recorte do sujeito na montagem do model sheet."""
+
+    def test_ratio_segue_o_formato(self):
+        self.assertAlmostEqual(server._sheet_ratio("4:3"), 0.75)
+        self.assertAlmostEqual(server._sheet_ratio("16:9"), 0.5625)
+        self.assertAlmostEqual(server._sheet_ratio("1:1"), 1.0)
+
+    def test_ratio_invalido_cai_no_retrato_historico(self):
+        for v in ("", None, "abc", "0:3", "4:0"):
+            self.assertAlmostEqual(server._sheet_ratio(v), 1.15)
+
+    def test_trim_recorta_o_sujeito_com_margem(self):
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (800, 600), (236, 236, 236))
+        ImageDraw.Draw(im).rectangle([300, 250, 500, 350], fill=(120, 60, 20))
+        out = server._sheet_trim(im)
+        self.assertLess(out.size[0], 300)
+        self.assertLess(out.size[1], 200)
+        self.assertGreaterEqual(out.size[0], 200)
+
+    def test_trim_devolve_original_sem_fundo_liso(self):
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (800, 600), (236, 236, 236))
+        ImageDraw.Draw(im).rectangle([2, 2, 797, 597], fill=(120, 60, 20))
+        self.assertEqual(server._sheet_trim(im).size, (800, 600))
+
+    def test_trim_devolve_original_em_quadro_vazio(self):
+        from PIL import Image
+        im = Image.new("RGB", (800, 600), (236, 236, 236))
+        self.assertEqual(server._sheet_trim(im).size, (800, 600))
 
 if __name__ == "__main__":
     unittest.main()

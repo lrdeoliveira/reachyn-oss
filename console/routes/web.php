@@ -2,11 +2,15 @@
 
 use App\Http\Controllers\AccountPrivacyController;
 use App\Models\Profile;
+use App\Models\ZernioKey;
 use App\Services\GenerationKeys;
+use App\Services\ZernioOAuth;
+use App\Services\ZernioPool;
 use App\Services\ZernioService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
@@ -83,27 +87,79 @@ Route::get('/connect/{platform}', function (string $platform, Request $request) 
         ? Profile::where('tenant_id', $t->id)->find($profileId)
         : Profile::where('tenant_id', $t->id)->orderByDesc('is_default')->orderBy('id')->first();
 
+    $pool = app(ZernioPool::class);
     if (! $profile) {
-        // Tenant ainda sem perfil: cria o profile Zernio + a linha padrão (espelha tenants.zernio_profile_id).
-        $zpid = $t->zernio_profile_id ?: $zernio->createProfile($t->name ?: $t->slug);
-        if (! $t->zernio_profile_id) {
-            $t->update(['zernio_profile_id' => $zpid]);
-        }
-        $profile = Profile::create(['tenant_id' => $t->id, 'name' => $t->name ?: 'Principal', 'zernio_profile_id' => $zpid, 'is_default' => true]);
-    } elseif (! $profile->zernio_profile_id) {
-        $profile->update(['zernio_profile_id' => $zernio->createProfile($profile->name)]);
+        // Tenant ainda sem perfil: cria a linha padrão (espelha tenants.zernio_profile_id). Se o
+        // tenant já tem profile Zernio de antes, reaproveita (na conta original); senão o pool cria.
+        $profile = Profile::create(['tenant_id' => $t->id, 'name' => $t->name ?: 'Principal', 'zernio_profile_id' => $t->zernio_profile_id ?: null, 'is_default' => true]);
     }
+    // Garante profile no Zernio numa conta com vaga (contas Zernio múltiplas, redes grátis primeiro).
+    $profile = $pool->prepararParaConectar($profile);
     $zpid = $profile->zernio_profile_id;
 
-    // F-pub: SEM teto de redes — cada conta conectada é cobrada $8/mês (publicação, separada dos
-    // créditos de geração). O cliente conecta quantas quiser; a quantidade é só informativa (sem cobrança)
-    // por PublishingBilling (scheduler diário reachyn:sync-publishing). Cada conta é lucrativa ($6
-    // custo + $2 lucro), então não há motivo de limite.
+    // Sem teto de redes: o cliente conecta quantas quiser; a contagem é só informativa (medidor de uso).
 
     $url = $zernio->connectUrl($platform, $zpid, $studio.'/conexoes/ok?rede='.$platform);
 
     return redirect($url);
 })->middleware(['throttle:20,1,connect-platform', 'publishing'])->name('connect.platform'); // AUD-019 anti-flood + gate de PUBLICAÇÃO (não geração)
+
+/**
+ * "Ativar minhas redes grátis" (2026-12-08): o cliente autoriza a conta Zernio DELE (OAuth 2.1 + PKCE)
+ * e as redes dele passam a usar as 2 vagas grátis dessa conta. Ver App\Services\ZernioOAuth.
+ */
+Route::get('/zernio/conectar', function (Request $request, ZernioOAuth $oauth) {
+    if (! Auth::check()) {
+        return redirect()->route('filament.app.auth.login');
+    }
+    abort_unless(Auth::user()->tenant?->organization_id, 404);
+    abort_unless($oauth->disponivel(), 503, 'Ativação de redes grátis indisponível no momento.');
+    [$verifier, $challenge] = ZernioOAuth::pkce();
+    $state = Str::random(40);
+    $request->session()->put('zernio_oauth', ['state' => $state, 'verifier' => $verifier, 'org' => Auth::user()->tenant->organization_id]);
+
+    return redirect()->away($oauth->authorizeUrl($state, $challenge));
+})->middleware(['throttle:10,1,zernio-oauth', 'publishing'])->name('zernio.conectar');
+
+Route::get('/zernio/retorno', function (Request $request, ZernioOAuth $oauth) {
+    $studio = rtrim((string) config('services.studio.url'), '/').'/conexoes';
+    if (! Auth::check()) {
+        return redirect()->route('filament.app.auth.login');
+    }
+    $pedido = $request->session()->pull('zernio_oauth');
+    $org = Auth::user()->tenant?->organization_id;
+    // state amarra o retorno ao pedido desta sessão; iss confirma que veio do Zernio (RFC 9207).
+    if (! is_array($pedido) || ! hash_equals((string) $pedido['state'], (string) $request->query('state'))
+        || (int) $pedido['org'] !== (int) $org || $request->query('iss', ZernioOAuth::ISSUER) !== ZernioOAuth::ISSUER) {
+        return redirect($studio.'?gratis=erro');
+    }
+    if ($request->query('error') || ! $request->query('code')) {
+        return redirect($studio.'?gratis=cancelado');
+    }
+    try {
+        $t = $oauth->trocarCodigo((string) $request->query('code'), (string) $pedido['verifier']);
+    } catch (Throwable $e) {
+        Log::warning('Zernio OAuth: troca do código falhou', ['org' => $org, 'error' => $e->getMessage()]);
+
+        return redirect($studio.'?gratis=erro');
+    }
+    $workspace = $oauth->workspace($t['access_token']);
+    $nome = (string) (Auth::user()->organization?->name ?: Auth::user()->tenant->name);
+    // Uma conta própria por organização: religar (mesma ou outra conta) reaproveita a linha.
+    $k = ZernioKey::where('organization_id', $org)->orderByDesc('id')->first() ?? new ZernioKey(['organization_id' => $org]);
+    $k->fill([
+        'label' => 'Conta própria — '.$nome,
+        'api_key' => $t['access_token'],
+        'refresh_token' => $t['refresh_token'],
+        'token_expires_at' => now()->addSeconds($t['expires_in']),
+        'workspace_id' => $workspace,
+        'free_slots' => 2,
+        'is_active' => true,
+        'is_primary' => false,
+    ])->save();
+
+    return redirect($studio.'?gratis=ok');
+})->middleware(['throttle:10,1,zernio-oauth'])->name('zernio.retorno');
 
 /**
  * Canal de direitos do titular (LGPD) — "Privacidade & Meus Dados".

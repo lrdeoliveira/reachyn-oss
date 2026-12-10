@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Api\StudioController;
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -36,6 +37,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateCarouselSlideJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     // Imagem i2i leva ~2min. Se o provedor travar, falha em ~6min e LIBERA o worker.

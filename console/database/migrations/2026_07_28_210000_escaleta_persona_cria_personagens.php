@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * "📝 Escaleta" v2 — o roteiro passa a CRIAR as fichas de PERSONAGEM que a história pede,
- * como já fazia com cenários. Pedido do Luciano (2026-07-28): o fluxo do filme começa no
+ * como já fazia com cenários. pedido do dono (2026-07-28): o fluxo do filme começa no
  * PROMPT ("Prompt do filme" → roteiro → personagens/cenários derivados), não na biblioteca —
  * personagem que a IA inventa não pode mais ser descartado em silêncio pela interseção de ids.
  *

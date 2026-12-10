@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Draft;
+use App\Models\SpriteJob;
 use App\Services\UsageService;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -55,18 +56,42 @@ class SpriteController extends Controller implements HasMiddleware
         'chroma', 'kColors',
     ];
 
-    /** GET /api/sprite/me — saldo de créditos do motor de sprites. */
-    public function me(): JsonResponse
+    /**
+     * GET /api/sprite/me — saldo de créditos do motor de sprites. É o saldo da conta do OPERADOR
+     * (uma chave para todas as marcas): cliente não o vê.
+     */
+    public function me(Request $r): JsonResponse
     {
+        if (! $r->user()?->isOperator()) {
+            return response()->json([]);
+        }
+
         return $this->relay($this->engine()->get('/v1/sprite/me'));
     }
 
-    /** GET /api/sprite/jobs — lista (mais novos primeiro). */
+    /**
+     * GET /api/sprite/jobs — lista (mais novos primeiro). O motor devolve os jobs de TODAS as
+     * marcas (não conhece tenant): aqui só passam os desta marca. O operador vê tudo.
+     */
     public function index(Request $r): JsonResponse
     {
         $limit = min(max((int) $r->query('limit', 25), 1), 100);
+        $operador = (bool) $r->user()?->isOperator();
+        // Cliente: pede o teto ao motor para a filtragem não esconder jobs dele atrás dos alheios.
+        $res = $this->engine()->get('/v1/sprite/jobs', ['limit' => $operador ? $limit : 100]);
+        if ($operador || ! $res->successful()) {
+            return $this->relay($res);
+        }
 
-        return $this->relay($this->engine()->get('/v1/sprite/jobs', ['limit' => $limit]));
+        $meus = SpriteJob::where('tenant_id', $this->tenantId($r))->pluck('job_id')->flip();
+        $corpo = (array) $res->json();
+        $jobs = array_values(array_filter(
+            (array) ($corpo['jobs'] ?? []),
+            fn ($j) => is_array($j) && isset($meus[(string) ($j['id'] ?? '')]),
+        ));
+        $corpo['jobs'] = array_slice($jobs, 0, $limit);
+
+        return response()->json($corpo);
     }
 
     /** POST /api/sprite/jobs — enfileira personagem, variação ou animação avulsa. */
@@ -90,10 +115,18 @@ class SpriteController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
 
+        // referenceJobId aponta para outro job (variação/animação de um personagem): só de job desta marca.
+        if (($ref = (string) ($payload['referenceJobId'] ?? '')) !== '') {
+            $this->exigirDono($r, $ref);
+        }
+
         $res = $this->engine()->post('/v1/sprite/jobs', $payload);
         if (! $res->successful()) {
             // Não entrou na fila = não gastou lá. Estorna, senão o cliente paga pelo nosso erro.
             $this->usage->refund($t, 'image', 1);
+        } elseif (preg_match(self::JOB_ID, $novo = (string) ($res->json('jobId') ?? $res->json('id') ?? $res->json('job.id') ?? ''))) {
+            // Registra o dono: é o que deixa só esta marca ver, acompanhar e baixar o job.
+            SpriteJob::firstOrCreate(['job_id' => $novo], ['tenant_id' => $t->id]);
         }
 
         return $this->relay($res);
@@ -103,6 +136,7 @@ class SpriteController extends Controller implements HasMiddleware
     public function show(string $id): JsonResponse
     {
         abort_unless((bool) preg_match(self::JOB_ID, $id), 422, 'id inválido');
+        $this->exigirDono(request(), $id);
 
         return $this->relay($this->engine()->get("/v1/sprite/jobs/{$id}"));
     }
@@ -115,6 +149,7 @@ class SpriteController extends Controller implements HasMiddleware
     public function persist(Request $r, string $id): JsonResponse
     {
         abort_unless((bool) preg_match(self::JOB_ID, $id), 422, 'id inválido');
+        $this->exigirDono($r, $id);
 
         $res = $this->engine()->post("/v1/sprite/jobs/{$id}/persist");
         if ($res->successful()) {
@@ -259,6 +294,27 @@ class SpriteController extends Controller implements HasMiddleware
         ]);
 
         return response()->json(['ok' => false, 'error' => 'O motor de sprites está indisponível, tente novamente.'], 502);
+    }
+
+    private function tenantId(Request $r): int
+    {
+        return (int) ($r->user()?->tenant?->id ?? 0);
+    }
+
+    /**
+     * 404 se o job não é desta marca (404 e não 403: não confirma que o id existe). O operador
+     * passa: é quem administra a conta do motor, e os jobs anteriores a este registro são dele.
+     */
+    private function exigirDono(Request $r, string $jobId): void
+    {
+        if ($r->user()?->isOperator()) {
+            return;
+        }
+        abort_unless(
+            SpriteJob::where('tenant_id', $this->tenantId($r))->where('job_id', $jobId)->exists(),
+            404,
+            'Job não encontrado.',
+        );
     }
 
     private function engine(): PendingRequest

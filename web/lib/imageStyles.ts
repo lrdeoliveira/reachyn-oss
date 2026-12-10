@@ -17,7 +17,7 @@
 // (`cartoon`, `stickman`) com mapa de prompt próprio em AnimationFlow.php. São catálogos
 // diferentes de propósito — não unificar sem mexer no backend de lá.
 export const IMAGE_STYLES: [string, string][] = [
-  ["realista", "📷 Realista (foto)"], ["3d", "🧸 3D / Pixar"], ["anime", "🎌 Anime / Mangá"],
+  ["realista", "📷 Realista (foto)"], ["3d", "🧸 3D animado"], ["anime", "🎌 Anime / Mangá"],
   ["comic", "💥 Quadrinhos"], ["aquarela", "🎨 Aquarela"], ["cyberpunk", "🌃 Cyberpunk"],
   ["minimalista", "◻️ Minimalista"], ["produto", "📦 Foto de produto"],
   ["pintura", "🖌️ Pintura digital"], ["pixel", "👾 Pixel art"],

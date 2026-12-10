@@ -1,6 +1,6 @@
 // 🎮 Catálogo de ASSETS DE JOGO da aba Sprites (modo "Assets de jogo") — tipos, estilos,
 // tamanhos e o montador de prompt. Derivado de duas fontes (2026-08-09):
-//   1. O acervo Craftpix do Luciano (564 packs em /Volumes/M5SSD/Unity Assets/Craftpix):
+//   1. O acervo Craftpix do dono (564 packs em um acervo local):
 //      as categorias reais de mercado — characters, tilesets, backgrounds c/ parallax,
 //      GUI kits, ícones, props — e os estilos que se repetem (vetor cartoon, pixel art,
 //      chibi, tiny style, flat, top-down/TDS).

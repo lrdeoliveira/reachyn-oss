@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { INP } from "@/components/ui/Etapas";
 
 /**
  * Diálogo do app — confirmar uma ação ou pedir um texto, no visual do site.
@@ -23,11 +24,11 @@ export type DialogoPedido = {
   cancelar?: string;
   perigo?: boolean;
   /** Quando presente, o diálogo pede TEXTO e devolve o que foi digitado. */
-  campos?: { label: string; placeholder?: string; multilinha?: boolean; obrigatorio?: boolean }[];
+  campos?: { label: string; placeholder?: string; multilinha?: boolean; obrigatorio?: boolean; valor?: string }[];
 };
 
 export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar: (r: string[] | null) => void }) {
-  const [vals, setVals] = useState<string[]>(() => (pedido.campos ?? []).map(() => ""));
+  const [vals, setVals] = useState<string[]>(() => (pedido.campos ?? []).map((c) => c.valor ?? ""));
   const primeiro = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   // Foco no primeiro campo (ou no confirmar) e ESC fecha — o que o diálogo nativo dava de graça
@@ -42,13 +43,10 @@ export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar:
   const faltaObrigatorio = (pedido.campos ?? []).some((c, i) => c.obrigatorio !== false && !vals[i]?.trim());
   const confirmar = () => { if (!faltaObrigatorio) onFechar(pedido.campos ? vals.map((v) => v.trim()) : []); };
 
-  const inp: React.CSSProperties = {
-    background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)",
-    borderRadius: 8, padding: "9px 11px", fontSize: ".88rem", width: "100%",
-  };
+  const inp: React.CSSProperties = INP;
 
   return (
-    <div onClick={() => onFechar(null)} style={{ position: "fixed", inset: 0, zIndex: 70, background: "rgba(0,0,0,.7)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+    <div onClick={() => onFechar(null)} style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,.7)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={pedido.titulo}
         style={{ background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 14, padding: 20, width: "min(520px,95vw)", maxHeight: "85vh", overflow: "auto" }}>
         <strong style={{ fontSize: "1rem", color: "var(--peach)", display: "block", marginBottom: 10 }}>{pedido.titulo}</strong>
@@ -74,8 +72,8 @@ export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar:
         ))}
 
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
-          <button className="btn edit" style={{ flex: "none", padding: "8px 14px" }} onClick={() => onFechar(null)}>{pedido.cancelar ?? "Cancelar"}</button>
-          <button className={pedido.perigo ? "btn no" : "btn ok"} style={{ flex: "none", padding: "8px 16px", opacity: faltaObrigatorio ? .5 : 1 }}
+          <button type="button" className="btn edit auto" onClick={() => onFechar(null)}>{pedido.cancelar ?? "Cancelar"}</button>
+          <button type="button" className={pedido.perigo ? "btn perigo auto" : "btn ok auto"}
             disabled={faltaObrigatorio} onClick={confirmar}>{pedido.confirmar ?? "Confirmar"}</button>
         </div>
       </div>
@@ -105,4 +103,57 @@ export function useDialogo() {
     : null;
 
   return { perguntar, dialogo };
+}
+
+
+// ─── Diálogo global ──────────────────────────────────────────────────────────────────────────
+// `confirmar()` e `pedirTexto()` para qualquer tela, sem montar `useDialogo` em cada uma: o
+// <DialogoGlobal /> mora no layout e atende a fila. Substituem `confirm()`/`prompt()` do navegador.
+
+type Pendente = { pedido: DialogoPedido; resolver: (r: string[] | null) => void };
+let abrir: ((p: Pendente) => void) | null = null;
+
+function perguntarGlobal(pedido: DialogoPedido): Promise<string[] | null> {
+  return new Promise((resolver) => {
+    if (abrir) { abrir({ pedido, resolver }); return; }
+    // Sem o <DialogoGlobal /> montado (tela fora do layout, teste): cai no nativo em vez de travar.
+    if (typeof window === "undefined") { resolver(null); return; }
+    if (pedido.campos?.length) {
+      const r = window.prompt(pedido.titulo, pedido.campos[0].valor ?? "");
+      resolver(r === null ? null : [r.trim()]);
+    } else resolver(window.confirm([pedido.titulo, pedido.mensagem].filter(Boolean).join("\n\n")) ? [] : null);
+  });
+}
+
+/** Separa a pergunta (título) da explicação. "Pergunta?\n\nDetalhe" ou "Frase. Detalhe longo". */
+export function partirPergunta(texto: string): { titulo: string; mensagem?: string } {
+  const t = texto.trim();
+  const quebra = t.indexOf("\n\n");
+  if (quebra > 0) return { titulo: t.slice(0, quebra).trim(), mensagem: t.slice(quebra).trim() };
+  if (t.length <= 90) return { titulo: t };
+  const fim = t.search(/[?.:!](\s|$)/);
+  if (fim > 0 && fim < 110 && fim < t.length - 1) return { titulo: t.slice(0, fim + 1), mensagem: t.slice(fim + 1).trim() };
+  return { titulo: "Confirmar", mensagem: t };
+}
+
+/** Confirmação no visual do app. `perigo` pinta de vermelho a ação que apaga ou gasta. */
+export async function confirmar(texto: string, op: { confirmar?: string; cancelar?: string; perigo?: boolean } = {}): Promise<boolean> {
+  return (await perguntarGlobal({ ...partirPergunta(texto), ...op })) !== null;
+}
+
+/** Pede um texto curto. Devolve null se a pessoa cancelar. */
+export async function pedirTexto(rotulo: string, op: { valor?: string; placeholder?: string; titulo?: string; confirmar?: string } = {}): Promise<string | null> {
+  const r = await perguntarGlobal({ titulo: op.titulo ?? rotulo, confirmar: op.confirmar ?? "Salvar", campos: [{ label: rotulo, valor: op.valor, placeholder: op.placeholder }] });
+  return r ? r[0] : null;
+}
+
+export function DialogoGlobal() {
+  const [fila, setFila] = useState<Pendente[]>([]);
+  useEffect(() => {
+    abrir = (p) => setFila((f) => [...f, p]);
+    return () => { abrir = null; };
+  }, []);
+  const atual = fila[0];
+  if (!atual) return null;
+  return <Dialogo key={fila.length + atual.pedido.titulo} pedido={atual.pedido} onFechar={(r) => { atual.resolver(r); setFila((f) => f.slice(1)); }} />;
 }

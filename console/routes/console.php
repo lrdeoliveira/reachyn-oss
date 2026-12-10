@@ -8,6 +8,11 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+// "Ativar minhas redes grátis": o refresh token das contas próprias vence em 30 dias sem uso.
+Schedule::command('zernio:oauth-renovar')
+    ->dailyAt('03:15')
+    ->withoutOverlapping();
+
 // LGPD (art. 18, VI): purga as contas cuja carência de exclusão (7 dias) venceu.
 // Diário, sem sobreposição (purge irreversível).
 Schedule::command('reachyn:process-account-deletions')
@@ -25,6 +30,13 @@ Schedule::command('reachyn:send-daily-notices')
 // comando (scheduled → running) já impede publicar duas vezes mesmo se duas rodadas se cruzarem.
 Schedule::command('reachyn:publish-due')
     ->everyMinute()
+    ->withoutOverlapping();
+
+// LINK DO POST: várias redes só liberam o permalink minutos depois do aceite, fora da espera
+// curta da publicação. Volta a cada 10 minutos nas publicações dos últimos 3 dias e preenche o
+// que faltar; depois disso quem ainda está sem link não vai ter (rede que não devolve).
+Schedule::command('reachyn:backfill-permalinks --dias=3')
+    ->everyTenMinutes()
     ->withoutOverlapping();
 
 // SAÚDE DAS LINHAS DE TEXTO: sonda cada nível ativo e liga/desliga o aviso de instabilidade.

@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { confirmar } from "@/components/ui/Dialogo";
+import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
+import { Modelo, modeloEscolhido, catalogo, type ModeloInfo } from "@/components/Modelo";
+import { daMaquina, useMaquina } from "@/lib/maquina";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RichTextArea } from "@/components/RichTextArea";
@@ -17,8 +21,14 @@ import { TextModelSelect } from "@/components/TextModelSelect";
 // Vocabulário ÚNICO de "onde a peça é gerada" (mesmo das abas Imagem/Vídeo): a origem na frente
 // do nome no <option>, o rótulo completo no badge e a luz do ComfyUI ao lado do botão que depende
 // dele. Sem isto, a Mídia listava "Nano Banana 2 · 2 créd" sem dizer de qual conta sai a peça.
-import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor, type MotorLugar } from "@/lib/motor";
+import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor, type MotorLugar, rotuloModelo } from "@/lib/motor";
+import { gruposDeModelo } from "@/lib/gruposModelo";
+import { NarradorSeletor } from "@/components/NarradorSeletor";
+import { CameraLenteCampos } from "@/components/CameraLenteCampos";
+import { CAMERA_LENTE_VAZIA, comCameraLente, type CameraLente } from "@/lib/cameraLente";
 import { ComfyStatus, useComfy } from "@/components/ComfyStatus";
+import { AudioLines, Brush, Captions, Clapperboard, Clock, Cpu, Film, Gem, Image as ImageIcon, ImagePlus, Languages, Layers, Mic, Music, Palette, PenLine, Ratio, Shapes, Sparkles, Star, Tag, UserRound, WandSparkles } from "lucide-react";
+import { Campo, Etapa, GRADE, ICONE_CARD, RODAPE, SEL, INP, SEL_SM } from "@/components/ui/Etapas";
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
 
@@ -41,7 +51,7 @@ type VQuality = { key: string; label: string; p5: number | null; p10: number | n
 // `runs_on`/`origem` vêm do MESMO GenModelResource que as abas Imagem/Vídeo já liam (a Mídia
 // chama /gen-models sem `all=1`, mas o recurso é o mesmo) — só não estavam declarados aqui, então
 // o dado chegava e era jogado fora. São eles que dizem ONDE a peça vai ser gerada (☁️ nuvem que
-// cobra crédito · 🎛️ ComfyUI que depende do servidor de pé · 💻 este Mac por assinatura), que é a
+// cobra crédito · 🎛️ ComfyUI que depende do servidor de pé · 💻 este máquina local por assinatura), que é a
 // informação que muda a decisão ANTES do clique. Ver lib/motor.ts.
 type MotorFields = { runs_on?: MotorLugar; origem?: string };
 type VideoModel = { slug: string; display_name: string; cost_credits: number | null; real_name?: string; qualities?: VQuality[]; default_quality?: string } & MotorFields;
@@ -49,10 +59,12 @@ type ImageModel = { slug: string; display_name: string; cost_credits: number | n
 // TÉCNICA da imagem (do que ela é feita) — catálogo único em lib/imageStyles, compartilhado
 // com Personagens. A COR mora no seletor 🎨 Cor (GRADE_OPTIONS), como no painel de vídeo.
 import { IMAGE_STYLES as STYLES, imageStyleLabel } from "@/lib/imageStyles";
+import { familiaDe, tituloLimpo, montarGrupos, resolverEstilo, type EstiloGrupo, type GrupoSeletor } from "@/lib/estilos";
 import { MOTION_STRUCTURES, MOTION_DUR_MIN, MOTION_DUR_MAX, parseFrases, telaEstaticaPrompt } from "@/lib/motion";
 // 🎨 Color grade da montagem final (Sprint B) — os mesmos 5 presets em Story/Filme/Studio.
 import { GRADE_OPTIONS } from "@/lib/effects";
 import { EASYAPPS, easyAppDe, easyAppParams } from "@/lib/easyapps";
+import { emOrdem } from "@/lib/ordem";
 // Papéis da referência i2i — o que APROVEITAR de cada imagem. Espelha StudioController::REF_ROLES.
 type RefRole = "identidade" | "composicao" | "estilo";
 const REF_ROLES: [RefRole, string, string][] = [
@@ -60,28 +72,37 @@ const REF_ROLES: [RefRole, string, string][] = [
   ["composicao", "🖼️ Composição", "Copia o enquadramento e o ângulo. Ignora o assunto e as cores."],
   ["estilo", "🎨 Direção de arte", "Copia paleta, luz e textura. Ignora o assunto e o enquadramento."],
 ];
-// A biblioteca de estilos nomeia cada item pela FAMÍLIA a que pertence — "🎨 Estilo: Cartoon 2D",
-// "🎨 Cor: Teal & Orange", "🎨 Base: Qualidade Visual". Numa lista chapada as famílias se embolam
-// e o seletor de Estilo acaba oferecendo cor no meio do caminho. Agrupa por família (<optgroup>)
-// e tira o prefixo repetido de cada item, já que o rótulo do grupo o diz.
-const FAMILIA_RX = /^[^\p{L}]*(\p{L}+):\s*/u;
-const familiaDe = (t: string) => (t || "").match(FAMILIA_RX)?.[1] ?? "Outros";
-const tituloLimpo = (t: string) => (t || "").replace(FAMILIA_RX, "").trim() || t;
-// Estilo primeiro (é o uso principal do seletor), Cor depois, o resto no fim.
-const ORDEM_FAMILIA = ["Estilo", "Cor", "Base"];
-function agruparPersonas<T extends { id: number; title: string }>(list: T[]): [string, T[]][] {
-  const porFamilia = new Map<string, T[]>();
-  for (const p of list) {
-    const f = familiaDe(p.title);
-    const atual = porFamilia.get(f);
-    if (atual) atual.push(p); else porFamilia.set(f, [p]);
-  }
-  const peso = (f: string) => { const i = ORDEM_FAMILIA.indexOf(f); return i < 0 ? 99 : i; };
-  return [...porFamilia.entries()].sort((a, b) => peso(a[0]) - peso(b[0]) || a[0].localeCompare(b[0]));
+// Famílias de persona ("🎨 Cor: Teal & Orange") e o seletor ÚNICO de Estilo moram em lib/estilos.ts.
+// O catálogo de estilos é global (GET /api/estilos); as personas do cliente ficam ao lado.
+// Estilo mostra só os itens da CATEGORIA escolhida ao lado (2026-12-07: a lista inteira, com ~40
+// itens, ficou enorme). Técnica é outro seletor; aqui é só a direção.
+function EstiloSelect({ value, onChange, grupos, categoria, style, title, vazio, semNenhum }: {
+  value: string; onChange: (v: string) => void; grupos: GrupoSeletor[]; categoria: string;
+  style: React.CSSProperties; title: string; vazio: string; semNenhum?: boolean;
+}) {
+  const itens = grupos.find((g) => g.rotulo === categoria)?.itens ?? [];
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} style={style} title={title}>
+      <option value="">{vazio}</option>
+      {!semNenhum && <option value="none">Nenhum (pedido como escrevi)</option>}
+      {emOrdem(itens, (i) => i.label).map((i) => <option key={i.value} value={i.value}>{i.label}</option>)}
+      <option value="custom">✏️ Escrever o meu…</option>
+    </select>
+  );
+}
+
+function CategoriaSelect({ value, onChange, grupos, style }: {
+  value: string; onChange: (v: string) => void; grupos: GrupoSeletor[]; style: React.CSSProperties;
+}) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} style={style} title="Escolha a categoria: o seletor Estilo, ao lado, mostra só os estilos dela.">
+      {emOrdem(grupos, (g) => g.rotulo).map((g) => <option key={g.rotulo} value={g.rotulo}>{g.rotulo}</option>)}
+    </select>
+  );
 }
 const VIDEO_STYLES: [string, string][] = [
   ["cinematografico", "🎬 Cinematográfico"], ["dinamico", "⚡ Dinâmico"], ["documental", "📹 Documental"],
-  ["timelapse", "⏱️ Timelapse"], ["anime", "🎌 Anime"], ["3d", "🧸 3D / Pixar"],
+  ["timelapse", "⏱️ Timelapse"], ["anime", "🎌 Anime"], ["3d", "🧸 3D animado"],
   ["noir", "🎞️ Noir"], ["vintage", "📺 Vintage"], ["aereo", "🚁 Aéreo"],
   ["slowmotion", "🐢 Slow-motion"], ["cyberpunk", "🌃 Cyberpunk"], ["vlog", "🎙️ Vlog"],
 ];
@@ -112,7 +133,32 @@ const VOICES_FALLBACK = [
   { id: "jXut6osIUq8fzeZmDtEf", name: "Alina", gender: "female", accent: "BR" },
 ];
 
-export function Studio({ step }: { step: Step }) {
+/** A grade de cada aba Criar mostra só as peças do seu tipo. */
+function tipoDaSecao(secao: SecaoMidia | undefined, kind: string): boolean {
+  switch (secao) {
+    case "imagem": case "carrossel": return kind === "image";
+    case "video": case "motion": case "cortes": return kind === "video";
+    case "musica": return kind === "audio";
+    default: return true;
+  }
+}
+
+/** SEÇÃO do passo "media" (reorganização 2026-12-05: uma aba por tipo de peça). Sem seção = a
+ *  tela inteira antiga. "post" = a Mídia do post (textos, destino, mídia do post e "adicionar da
+ *  galeria" — não gera nada); as outras = só o bloco daquele tipo + a grade das peças daquele tipo. */
+/** Vídeo "Premium com áudio nativo": desligado enquanto o modelo do engine não for atualizado (ver engine/internal/provider/video/google.go). */
+const PREMIUM_DISPONIVEL = false;
+export type SecaoMidia = "post" | "imagem" | "video" | "musica" | "carrossel" | "motion" | "cortes";
+
+// `gerar` restringe os botões da seção de imagem a uma peça só: Criar > Imagem tem as abas
+// Imagem, GIF, Logo e Carrossel (2026-12-07, pedido do dono) e cada aba mostra só o seu botão.
+// Sem `gerar` (ex.: Mídia do post) aparecem os três, como antes.
+export type GerarPeca = "image" | "gif" | "logo";
+
+export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia; gerar?: GerarPeca }) {
+  const mostra = (p: GerarPeca) => !gerar || gerar === p;
+  // Mostra o bloco? Sem `secao` mostra tudo (comportamento antigo).
+  const ver = (...qual: SecaoMidia[]) => !secao || qual.includes(secao);
   const jobs = useJobs();
   const router = useRouter();
   const [draftId, setDraftId] = useState<string | null>(null);
@@ -166,6 +212,20 @@ export function Studio({ step }: { step: Step }) {
   const [videoPrompt, setVideoPrompt] = useState("");
   const [musicPrompt, setMusicPrompt] = useState(""); // descrição da música (estilo/mood/tema)
   const [musicInstrumental, setMusicInstrumental] = useState(false); // sem vocais
+  // Modelo da música: "" = padrão (nuvem). Os do ComfyUI (ex.: YuE2 no servidor remoto) só aparecem com a
+  // máquina ligada (2026-12-09); a lista é refeita quando uma máquina liga ou desliga.
+  const [musicModel, setMusicModel] = useState("");
+  const [musicModels, setMusicModels] = useState<ModeloInfo[]>([]);
+  const { ligadas: maquinasLigadas, ligadasChave } = useMaquina();
+  useEffect(() => {
+    let vivo = true;
+    catalogo("audio", ligadasChave).then((l) => { if (vivo) setMusicModels(l.filter((m) => m.subtype === "music")); });
+    return () => { vivo = false; };
+  }, [ligadasChave]);
+  const musicasDisponiveis = daMaquina(musicModels, maquinasLigadas);
+  useEffect(() => {
+    if (musicModel && !musicasDisponiveis.some((m) => m.slug === musicModel)) setMusicModel("");
+  }, [musicModel, musicasDisponiveis]);
   // 🎞️ MOTION — o card gera uma TELA ESTÁTICA, o usuário APROVA, e só então o clipe é enfileirado.
   // `motionTela` é o quadro pendente de aprovação: enquanto ele existe, o card mostra
   // "Aprovar e animar" / "Refazer". Refazer só descarta a tela — não cobra vídeo.
@@ -176,6 +236,9 @@ export function Studio({ step }: { step: Step }) {
   // uma sequência exigia baixar cada clipe e abrir um editor fora.
   const [motionClipes, setMotionClipes] = useState<string[]>([]);
   const [motionBase, setMotionBase] = useState("");
+  // Fila de imagens do Motion (2026-12-10): a 1ª vira a tela na hora; as outras esperam e abrem
+  // sozinhas depois que a tela atual é aprovada. Cada uma vira um clipe; "Juntar" monta a peça.
+  const [motionFila, setMotionFila] = useState<string[]>([]);
   const [motionEscolher, setMotionEscolher] = useState(false);
   const [motionDesc, setMotionDesc] = useState("");
   const [motionStruct, setMotionStruct] = useState("camadas");
@@ -186,6 +249,8 @@ export function Studio({ step }: { step: Step }) {
   const [motionTela, setMotionTela] = useState<string | null>(null);
   const [promptTarget, setPromptTarget] = useState<"" | "image" | "video">(""); // qual campo o PromptPicker carrega
   const [imgStyle, setImgStyle] = useState("realista");
+  // 🎥 Câmera e lente da imagem/GIF (lib/cameraLente.ts): vira frase somada ao pedido.
+  const [camLente, setCamLente] = useState<CameraLente>(CAMERA_LENTE_VAZIA);
   const [logoPreset, setLogoPreset] = useState("minimalista"); // preset do logotipo (Gerar imagem → Logo)
   const [vidStyle, setVidStyle] = useState("cinematografico");
   // 🎨 Acabamento Hollywood (Sprint B) — color grade + grain da montagem.
@@ -217,7 +282,7 @@ export function Studio({ step }: { step: Step }) {
   const [subtitleAccentColor, setSubtitleAccentColor] = useState("#FFD700"); // realce da palavra ativa
   const [music, setMusic] = useState(false);          // trilha musical de fundo
   const [premium, setPremium] = useState(false);      // qualidade Premium (premium): 1 cena, áudio nativo
-  const [veoNarration, setVeoNarration] = useState(false); // Veo: troca o áudio nativo pela narração própria (voz do tenant) + legenda
+  const [veoNarration, setVeoNarration] = useState(false); // premium: troca o áudio nativo pela narração própria (voz do tenant) + legenda
   const [clipUrl, setClipUrl] = useState("");
   const [clipN, setClipN] = useState(3);
   const [myVoice, setMyVoice] = useState<string | null>(null);
@@ -232,9 +297,11 @@ export function Studio({ step }: { step: Step }) {
   const [refsExtra, setRefsExtra] = useState<{ url: string; role: RefRole }[]>([]);
   const [pickerAlvo, setPickerAlvo] = useState<"principal" | "extra">("principal");
   const [pickerOpen, setPickerOpen] = useState(false);
-  // Catálogo de MODELOS de vídeo (o padrão vem do back-end, sem min_plan; o vídeo premium premium fica no toggle ⭐).
+  // Catálogo de MODELOS de vídeo (o padrão vem do back-end, sem min_plan; o premium premium fica no toggle ⭐).
   // Cada modelo tem custo em créditos próprio (cobrança por modelo). Vazio = back-end usa o default.
   const [videoModels, setVideoModels] = useState<VideoModel[]>([]);
+  // 🎞️ GIF (2026-12-10): motor que anima o quadro. "" = padrão do servidor (Grok).
+  const [gifVideoModel, setGifVideoModel] = useState("");
   const [videoModel, setVideoModel] = useState("");
   const [videoQuality, setVideoQuality] = useState(""); // v2: resolução escolhida (key da quality)
   useEffect(() => {
@@ -276,34 +343,43 @@ export function Studio({ step }: { step: Step }) {
   // Vêm da aba Prompts (kind=image), então o cliente edita as nossas e cria as dele. "custom" =
   // escrever a minha agora, sem salvar; "" = sem persona.
   const [personas, setPersonas] = useState<{ id: number; title: string }[]>([]);
-  const [personaId, setPersonaId] = useState(""); // id da persona salva | "custom" | ""
-  const [personaText, setPersonaText] = useState(""); // texto livre quando personaId === "custom"
-  // A biblioteca mistura famílias na MESMA lista ("🎨 Cor: X", "🎨 Estilo: X", "🎨 Base: X"), mas
-  // elas são decisões diferentes e moram em caixas diferentes: as de Cor vão pro seletor 🎨 Cor,
-  // o resto fica em Estilo. Ambas gravam no MESMO `personaId` — o backend aceita UMA persona por
-  // geração (resolvePersona) —, então escolher de um lado limpa o outro. É o comportamento que já
-  // existia; a mudança é o usuário passar a ver ONDE cada coisa mora.
+  // SELETOR ÚNICO "Estilo" (imagem): um valor só, ver lib/estilos.ts — "" Automático | "none" Nenhum |
+  // "custom" escrever o meu | "e:<id>" catálogo global | "p:<id>" persona do cliente | "t:<slug>" só a técnica.
+  // A escolha define a TÉCNICA (`style`, que o engine já entende) + a DIREÇÃO (resolvida no servidor pelo id).
+  const [estiloSel, setEstiloSel] = useState("");
+  const [personaText, setPersonaText] = useState(""); // texto livre quando estiloSel === "custom"
+  // A persona de COR (família "Cor" da aba Prompts) segue no seletor 🎨 Cor, separada do Estilo; o servidor
+  // anexa a direção dela depois da do estilo (corPersonaId).
+  const [corId, setCorId] = useState("");
   const personasCor = useMemo(() => personas.filter((p) => familiaDe(p.title) === "Cor"), [personas]);
-  const personasEstilo = useMemo(() => personas.filter((p) => familiaDe(p.title) !== "Cor"), [personas]);
+  const [estilosImg, setEstilosImg] = useState<EstiloGrupo[]>([]);
+  const [estilosVid, setEstilosVid] = useState<EstiloGrupo[]>([]);
   useEffect(() => {
     sfetch("/api/prompts?kind=image").then((r) => r.json()).then((j) => {
       setPersonas(Array.isArray(j) ? j : j?.data ?? []);
     }).catch(() => {});
+    sfetch("/api/estilos?kind=image").then((r) => r.json()).then((j) => { if (j?.ok) setEstilosImg(j.grupos || []); }).catch(() => {});
+    sfetch("/api/estilos?kind=video").then((r) => r.json()).then((j) => { if (j?.ok) setEstilosVid(j.grupos || []); }).catch(() => {});
   }, []);
-  // REFINADOR: qual CLI do host reescreve o pedido aplicando a persona antes de gerar.
-  // Vazio = sem refino (a persona é só apensada ao prompt). Só aparece se o bridge estiver
-  // no ar e com o adapter presente — nada de oferecer motor que não responde.
-  const [refiners, setRefiners] = useState<{ id: string; label: string }[]>([]);
-  const [refiner, setRefiner] = useState("");
-  useEffect(() => {
-    sfetch("/api/studio/refiners").then((r) => r.json()).then((j) => {
-      if (j?.ok && Array.isArray(j.refiners)) setRefiners(j.refiners);
-    }).catch(() => {});
-  }, []);
+  const gruposImg = useMemo(() => montarGrupos(estilosImg, personas, []), [estilosImg, personas]);
+  // Escolher um item sincroniza a técnica usada pelos outros botões (GIF/logo leem `imgStyle`).
+  // Técnica voltou a ser seletor próprio (2026-12-07): escolher estilo NÃO muda a técnica.
+  const escolherEstiloImg = (v: string) => setEstiloSel(v);
+  const [catImg, setCatImg] = useState("");
+  const categoriaImg = gruposImg.some((g) => g.rotulo === catImg) ? catImg : (gruposImg[0]?.rotulo ?? "");
+  const escolherCatImg = (c: string) => { setCatImg(c); setEstiloSel(""); };
+  // O "Refinar prompt" (CLI que reescrevia o pedido antes de gerar) saiu da tela em 2026-12-07,
+  // a pedido do dono. A rota /api/studio/refiners e o campo `refiner` seguem no servidor.
   // Personas de VÍDEO — lista separada (movimento de câmera e ritmo, não composição do frame).
+  // Mesmo seletor único do vídeo: catálogo (com o grupo "Formato") + personas do cliente + só a técnica.
   const [vidPersonas, setVidPersonas] = useState<{ id: number; title: string }[]>([]);
-  const [vidPersonaId, setVidPersonaId] = useState("");
+  const [vidEstiloSel, setVidEstiloSel] = useState("");
   const [vidPersonaText, setVidPersonaText] = useState("");
+  const gruposVid = useMemo(() => montarGrupos(estilosVid, vidPersonas, []), [estilosVid, vidPersonas]);
+  const escolherEstiloVid = (v: string) => setVidEstiloSel(v);
+  const [catVid, setCatVid] = useState("");
+  const categoriaVid = gruposVid.some((g) => g.rotulo === catVid) ? catVid : (gruposVid[0]?.rotulo ?? "");
+  const escolherCatVid = (c: string) => { setCatVid(c); setVidEstiloSel(""); };
   useEffect(() => {
     sfetch("/api/prompts?kind=video").then((r) => r.json()).then((j) => {
       setVidPersonas(Array.isArray(j) ? j : j?.data ?? []);
@@ -335,6 +411,13 @@ export function Studio({ step }: { step: Step }) {
   // todos os botões de execução ficam desabilitados — evita duplo-clique e execuções concorrentes.
   const anyBusy = busy !== null || !!enhancing || composing;
   const [msg, setMsg] = useState<string | null>(null);
+  // Acompanhamentos por intervalo desta tela: todos param ao sair dela. Antes cada um guardava o id
+  // numa variável local e seguia consultando o servidor (e mexendo em estado morto) por minutos.
+  const intervalos = useRef<Set<number>>(new Set());
+  const intervalo = (fn: () => void, ms: number): number => { const id = window.setInterval(fn, ms); intervalos.current.add(id); return id; };
+  useEffect(() => { const ids = intervalos.current; return () => { ids.forEach((id) => window.clearInterval(id)); ids.clear(); }; }, []);
+  // Ação que estoura sem tratamento (502, rede, sessão) solta a trava e explica (lib/hooks/useRedeDeProtecao).
+  useRedeDeProtecao((m) => { setBusy(null); setMsg("❌ " + m); });
   // Diálogos no visual do site (ver components/ui/Dialogo) — o confirm/prompt nativo destoava.
   const { perguntar, dialogo } = useDialogo();
   const [loaded, setLoaded] = useState(false);
@@ -355,6 +438,20 @@ export function Studio({ step }: { step: Step }) {
   // TÍTULO do post. No formato imagem é o ÚNICO texto que acompanha a foto (300 chars) — por isso
   // fica à vista e editável, em vez de derivado em silêncio da 1ª linha. Vazio = 1ª linha.
   const [redditTitulo, setRedditTitulo] = useState("");
+  // ♻️ Redes que JÁ receberam esta peça. O servidor não reenvia pra elas — repetir exige o
+  // "publicar de novo" explícito (`republicar`), que vale só pra próxima tentativa.
+  const [jaPublicadas, setJaPublicadas] = useState<string[]>([]);
+  const [republicar, setRepublicar] = useState(false);
+  // 🤖 Selo "gerado por IA" nas redes que aceitam (PublishService::avisoIa). Marcado por padrão:
+  // a mídia do Reachyn sai de IA; o cliente desmarca quando a mídia é dele (foto, gravação).
+  const [seloIa, setSeloIa] = useState(true);
+  // 🎯 Título do YouTube (vazio = o tema da peça, como sempre foi) e a nota dele, calculada no
+  // servidor por régua fixa — a tela não repete a regra.
+  const [youtubeTitulo, setYoutubeTitulo] = useState("");
+  const [tituloNota, setTituloNota] = useState<{ pontos: number; tamanho: number; itens: { criterio: string; pontos: number; max: number; dica: string }[] } | null>(null);
+  // 🗓️ Agendamento: instante já marcado no servidor (ISO) e o valor do campo de data/hora.
+  const [agendadoPara, setAgendadoPara] = useState<string | null>(null);
+  const [agendarEm, setAgendarEm] = useState("");
   // O valor lembrado passou a incluir o prefixo (r/ ou u/) — separa na volta pra que o select e o
   // campo mostrem exatamente a última escolha. Valor antigo (sem prefixo) cai em r/, como antes.
   useEffect(() => {
@@ -384,10 +481,25 @@ export function Studio({ step }: { step: Step }) {
           if (Object.keys(langs).length) setTextLangs(langs);
         }
         setMedia(d.draft.media || []);
+        setJaPublicadas(Array.isArray(d.draft.published_platforms) ? d.draft.published_platforms : []);
+        setYoutubeTitulo(typeof d.draft.youtube_title === "string" ? d.draft.youtube_title : "");
+        setAgendadoPara(d.draft.scheduled_at || null);
       } else localStorage.removeItem(KEY);
       setLoaded(true);
     }).catch(() => setLoaded(true));
   }, []);
+
+  // 🎯 Nota do título do YouTube, recalculada enquanto o cliente digita (régua fixa no servidor,
+  // sem IA e sem custo). Campo vazio = vai o tema, então é o tema que recebe a nota.
+  const youtubeNaPeca = !!texts.youtube?.trim() && (pubSel === null || pubSel.includes("youtube"));
+  useEffect(() => {
+    if (step !== "publish" || !draftId || !youtubeNaPeca) return;
+    const t = setTimeout(() => {
+      sfetch("/api/studio/title-score", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: youtubeTitulo.trim() || keyword, draftId }) })
+        .then((r) => r.json()).then((d) => { if (d?.ok) setTituloNota(d.score); }).catch(() => {});
+    }, 350);
+    return () => clearTimeout(t);
+  }, [step, draftId, youtubeNaPeca, youtubeTitulo, keyword]);
 
   // Nos passos de revisão/publicação, busca as contas conectadas (conector social) e blog.
   useEffect(() => {
@@ -414,7 +526,7 @@ export function Studio({ step }: { step: Step }) {
     if (!draftId) { setMsg("❌ Faça a pesquisa primeiro (ou abra um rascunho)."); return; }
     setBusy(kind === "image" ? "imgprompt" : "vidprompt"); setMsg(null);
     try {
-      const body = { draftId, kind, aspect: kind === "image" ? imgAspect : vidAspect, duration };
+      const body = { draftId, kind, aspect: kind === "image" ? imgAspect : vidAspect, duration, textModel: modeloEscolhido("text") || undefined };
       const r = await sfetch("/api/studio/mediaprompts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await r.json();
       if (!d.ok) { setMsg("❌ " + (d.error || "não foi possível sugerir")); return; }
@@ -455,7 +567,7 @@ export function Studio({ step }: { step: Step }) {
 
   async function pesquisar() {
     setBusy("research"); setMsg(null);
-    const r = await sfetch("/api/studio/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keyword, sources, textModel: textModel || undefined }) });
+    const r = await sfetch("/api/studio/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keyword, sources, textModel: textModel || modeloEscolhido("text") || undefined }) });
     const d = await r.json(); setBusy(null);
     if (!d.ok) return setMsg("❌ " + d.error);
     setDraftId(d.draftId); setResearch(d.research); localStorage.setItem(KEY, d.draftId);
@@ -485,7 +597,7 @@ export function Studio({ step }: { step: Step }) {
   }
   async function gerarTexto(p: string) {
     setBusy("t-" + p);
-    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform: p, persona: roteirista }) });
+    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform: p, persona: roteirista, textModel: textModel || modeloEscolhido("text") || undefined }) });
     const d = await r.json(); setBusy(null);
     if (d.ok) { setTexts((t) => ({ ...t, [p]: d.post })); setTextMeta((m) => ({ ...m, [p]: { grounding: d.grounding || 0, rank: d.rank_summary || 0, flags: d.flags || [] } })); }
   }
@@ -499,7 +611,7 @@ export function Studio({ step }: { step: Step }) {
   // reusando as fontes já coletadas no rascunho — sem nova pesquisa, sem custo de busca.
   async function regerarResumo() {
     setBusy("resum"); setMsg(null);
-    const r = await sfetch("/api/studio/resummarize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, persona: roteirista, textModel: textModel || undefined }) });
+    const r = await sfetch("/api/studio/resummarize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, persona: roteirista, textModel: textModel || modeloEscolhido("text") || undefined }) });
     const d = await r.json(); setBusy(null);
     if (!d.ok) return setMsg("❌ " + (d.error || "não foi possível regerar o resumo"));
     setResearch(d.research); setMsg("✅ Resumo regenerado" + (roteirista ? " com o roteirista escolhido." : "."));
@@ -543,7 +655,9 @@ export function Studio({ step }: { step: Step }) {
     // GIF — loop curto animado (clipe → conversão .gif). Job longo → poll da galeria até aparecer.
     if (kind === "gif") {
       const body: Record<string, unknown> = {
-        draftId, kind: "gif", prompt: imagePrompt || keyword, aspect: imgAspect, style: imgStyle, platforms: mediaNets,
+        draftId, kind: "gif", prompt: comCameraLente(imagePrompt || keyword, camLente), aspect: imgAspect, style: imgStyle, platforms: mediaNets,
+        // Sem imagem, o servidor gera o QUADRO com este modelo de imagem e anima com o motor abaixo.
+        model: imageModel || undefined, quality: imageQuality || undefined, videoModel: gifVideoModel || undefined,
       };
       if (imageUrl) {
         // Multi-referência POR PAPEL: o backend aceita até 3 em `imageUrls` e usa `imageRoles`
@@ -567,7 +681,7 @@ export function Studio({ step }: { step: Step }) {
       jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `✨ GIF — ${keyword || "sem título"}` });
       const t0 = Date.now();
       let n = 0;
-      const iv = setInterval(async () => {
+      const iv = intervalo(async () => {
         n++;
         const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
         if (rr?.ok) {
@@ -581,16 +695,20 @@ export function Studio({ step }: { step: Step }) {
       return;
     }
     if (kind === "image") {
+      const estImg = resolverEstilo(estiloSel, estilosImg, "realista");
       const body: Record<string, unknown> = {
-        draftId, kind, prompt: imagePrompt || keyword, aspect: imgAspect, style: imgStyle,
+        draftId, kind, prompt: comCameraLente(imagePrompt || keyword, camLente), aspect: imgAspect, style: imgStyle,
         platforms: mediaNets, // #2: redes-alvo desta mídia (vazio = todas)
         // modelo de imagem escolhido (só t2i; i2i = transformar imagem roda no nano-banana).
         model: !imageUrl && imageModel ? imageModel : undefined,
         quality: !imageUrl ? imageQuality || undefined : undefined, // resolução (só t2i)
-        // persona (estilo): id da salva, ou o texto digitado quando é "escrever a minha".
-        personaId: personaId && personaId !== "custom" ? personaId : undefined,
-        persona: personaId === "custom" && personaText.trim() ? personaText.trim() : undefined,
-        refiner: refiner || undefined, // CLI que reescreve o pedido antes de gerar
+        // ESTILO ÚNICO: `estiloId` = item do catálogo global (o servidor resolve direção E técnica pelo id);
+        // `personaId` = persona do próprio cliente; `persona` = texto digitado em "escrever o meu".
+        estiloId: estImg.estiloId,
+        personaId: estImg.personaId,
+        semPersona: estImg.semPersona ? true : undefined, // "Nenhum"/"só a técnica": sem a direção de fotografia automática
+        persona: estImg.custom && personaText.trim() ? personaText.trim() : undefined,
+        corPersonaId: corId || undefined, // persona de Cor (seletor 🎨 Cor), anexada depois da direção do estilo
         grade, // 🎨 cor: acabamento determinístico por cima da geração (embutido, sem custo extra)
         // Personagem da biblioteca → o servidor injeta o IDENTITY LOCK no prompt.
         charIds: genChar ? [Number(genChar)] : undefined,
@@ -624,7 +742,7 @@ export function Studio({ step }: { step: Step }) {
       // vivo (a geração leva ~30-40s), pra não parecer congelado.
       const t0 = Date.now();
       let n = 0;
-      const iv = setInterval(async () => {
+      const iv = intervalo(async () => {
         n++;
         const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
         if (rr?.ok) {
@@ -639,6 +757,7 @@ export function Studio({ step }: { step: Step }) {
     }
     // kind === "video": painel unificado. Monta o body com as opções combináveis.
     const v = opts?.video ?? { scenes, duration, narration, subtitles, music, premium, voice_id: narration ? voice : undefined, lang, style: vidStyle };
+    const estVid = resolverEstilo(vidEstiloSel, estilosVid, "cinematografico");
     const body: Record<string, unknown> = {
       draftId,
       kind: "video",
@@ -651,13 +770,14 @@ export function Studio({ step }: { step: Step }) {
       subtitles: v.subtitles,
       music: v.music,
       premium: v.premium,
-      // modelo de vídeo escolhido (só no modo padrão; o premium roteia pro vídeo premium via a flag acima).
+      // modelo de vídeo escolhido (só no modo padrão; o premium roteia pro premium via a flag acima).
       model: !v.premium && videoModel ? videoModel : undefined,
       lang: v.lang,
       platforms: mediaNets, // #2: redes-alvo desta mídia (vazio = todas)
       // persona de vídeo (estilo): id da salva, ou o texto digitado na hora.
-      personaId: vidPersonaId && vidPersonaId !== "custom" ? vidPersonaId : undefined,
-      persona: vidPersonaId === "custom" && vidPersonaText.trim() ? vidPersonaText.trim() : undefined,
+      estiloId: estVid.estiloId,
+      personaId: estVid.personaId,
+      persona: estVid.custom && vidPersonaText.trim() ? vidPersonaText.trim() : undefined,
       // Mesmo personagem escolhido no card de Imagem: a identidade atravessa as duas peças.
       charIds: genChar ? [Number(genChar)] : undefined,
     };
@@ -693,7 +813,7 @@ export function Studio({ step }: { step: Step }) {
     const did = d.draftId || draftId; adotarDraft(d.draftId);
     jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `🎬 Vídeo — ${keyword || "sem título"}` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
       const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
       if (rr?.ok) {
@@ -707,18 +827,18 @@ export function Studio({ step }: { step: Step }) {
   }
   // Gera uma faixa de música (RedFox AI · Música) e faz polling da galeria até o áudio surgir.
   async function gerarMusica() {
-    if (!draftId) { setMsg("❌ Faça a pesquisa primeiro (ou abra um rascunho)."); return; }
+    // Sem post aberto também vale (aba Música): o servidor cria um rascunho "música" e a peça vai pra galeria.
     if (!musicPrompt.trim()) { setMsg("❌ Descreva a música (estilo, mood, tema)."); return; }
     setBusy("music"); setMsg(null);
     const before = media.length;
-    const r = await sfetch("/api/studio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, prompt: musicPrompt, instrumental: musicInstrumental }) });
+    const r = await sfetch("/api/studio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, prompt: musicPrompt, instrumental: musicInstrumental, ...(musicModel ? { model: musicModel } : {}) }) });
     const d = await r.json();
     if (!d.ok) { setBusy(null); return setMsg("❌ " + d.error); }
     setMsg("🎵 " + (d.message || "Gerando música… aparece na galeria em instantes."));
     const did = d.draftId || draftId; adotarDraft(d.draftId);
     jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `🎵 Música — ${musicPrompt.slice(0, 40) || "sem título"}` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
       const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
       if (rr?.ok) {
@@ -763,7 +883,7 @@ export function Studio({ step }: { step: Step }) {
     setMsg("🎞️ Gerando a tela… leva alguns instantes.");
     jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `🎞️ Motion (tela) — ${motionDesc.slice(0, 40)}` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
       const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
       const lista = rr?.ok ? (rr.draft.media || []) : null;
@@ -798,12 +918,16 @@ export function Studio({ step }: { step: Step }) {
     });
     const d = await r.json();
     if (!d.ok) { setBusy(null); return setMsg("❌ " + d.error); }
-    setMotionTela(null); // aprovada: sai do gate
+    // Aprovada: sai do gate. Se há imagem na fila, ela já vira a próxima tela a aprovar.
+    if (motionFila.length) {
+      const [prox, ...resto] = motionFila;
+      setMotionFila(resto); setMotionBase(prox); setMotionTela(prox);
+    } else setMotionTela(null);
     setMsg("🎞️ " + (d.message || "Animando a tela aprovada…"));
     const did = d.draftId || draftId; adotarDraft(d.draftId);
     jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `🎞️ Motion — ${motionDesc.slice(0, 40) || "sem título"}` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
       const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
       if (rr?.ok) {
@@ -869,6 +993,15 @@ export function Studio({ step }: { step: Step }) {
     if (pickerAlvo === "extra") { adicionarRefExtra(url); setPickerOpen(false); return; }
     setInputImageUrl(url); setInputImageSource("galeria"); setPickerOpen(false);
   }
+  // Mídia do post → "Escolher da Galeria": anexa ao post uma peça que já existe (sem gerar nada).
+  const [anexarOpen, setAnexarOpen] = useState(false);
+  async function anexarDaGaleria(url: string) {
+    setAnexarOpen(false);
+    if (!draftId) return;
+    const r = await sfetch("/api/studio/adopt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, draftId }) });
+    const d = await r.json().catch(() => null);
+    if (d?.ok) { await refreshMedia(); setMsg("✅ Adicionado ao post."); } else setMsg("❌ " + (d?.error || "não foi possível adicionar."));
+  }
   function limparInput() { setInputImageUrl(""); setInputImageSource(""); setRefsExtra([]); setRefRole("identidade"); }
   async function refreshMedia() {
     if (!draftId) return;
@@ -900,7 +1033,7 @@ export function Studio({ step }: { step: Step }) {
     setMsg("🌎 " + d.message);
     jobs.registerJob({ type: "draft-media", draftId: Number(draftId), baseline: before, href: "/galeria", label: `🌎 Dublagem (${lang})` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
       const rr = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
       if (rr?.ok) { setMedia(rr.draft.media || []); if ((rr.draft.media || []).length > before) { setMsg("✅ Versão dublada pronta na galeria!"); clearInterval(iv); } }
@@ -915,18 +1048,22 @@ export function Studio({ step }: { step: Step }) {
     const d = await r.json(); setBusy(null);
     if (!d.ok) return setMsg("❌ " + d.error);
     setMsg("✂️ " + d.message);
-    jobs.registerJob({ type: "draft-media", draftId: Number(draftId), baseline: before, href: "/galeria", label: `✂️ Clipes do vídeo longo` });
+    // Sem post aberto o servidor cria um rascunho "cortes" — adota pra grade e o polling acharem.
+    if (Array.isArray(d.media)) setMedia(d.media);
+    const did = d.draftId || draftId; adotarDraft(d.draftId ? String(d.draftId) : undefined);
+    jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `✂️ Clipes do vídeo longo` });
     let n = 0;
-    const iv = setInterval(async () => {
+    const iv = intervalo(async () => {
       n++;
-      const rr = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
+      const rr = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
       if (rr?.ok) { setMedia(rr.draft.media || []); if ((rr.draft.media || []).length > before) { setMsg(`✅ ${(rr.draft.media || []).length - before} short(s) prontos na galeria!`); clearInterval(iv); } }
       if (n > 30) clearInterval(iv);
     }, 18000);
   }
   async function excluirMidia(id: string) {
+    if (!(await confirmar("Excluir esta mídia?", { perigo: true, confirmar: "Excluir" }))) return;
     const r = await sfetch("/api/studio/media", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, id }) });
-    const d = await r.json(); if (d.ok) setMedia(d.media);
+    const d = await r.json(); if (d.ok) setMedia(d.media); else setMsg("❌ " + (d.error ?? "Não foi possível excluir a mídia."));
   }
   // Pós-processa uma imagem da Mídia (upscale / remover fundo). O resultado entra na galeria.
   async function enhanceMidia(m: Media, op: "upscale" | "upscale_pro" | "remove_bg") {
@@ -1008,8 +1145,9 @@ export function Studio({ step }: { step: Step }) {
     } catch (e) { setMsg("❌ " + (e instanceof Error ? e.message : "não foi possível compor")); }
     finally { setComposing(false); }
   }
-  async function publicar() {
-    setBusy("submit");
+  // Alvo da publicação (redes, perfis, Reddit, título do YouTube). O MESMO corpo serve a
+  // "publicar agora" e a "agendar" — o servidor valida os dois com a mesma regra.
+  function alvoPublicacao(): Record<string, unknown> | null {
     // #5: publica só as redes selecionadas (∩ redes com texto). null = todas com texto.
     const withText = Object.keys(texts).filter((p) => texts[p]?.trim());
     const platforms = (pubSel ?? withText).filter((p) => withText.includes(p));
@@ -1021,30 +1159,80 @@ export function Studio({ step }: { step: Step }) {
     // escolhida o post ia pro "padrão da conta" — uma comunidade que ninguém escolheu. Barrar
     // aqui evita a viagem até o 422 e diz onde está o campo.
     if (platforms.includes("reddit") && !redditSubreddit.trim()) {
-      setBusy(null);
-      return setMsg(`❌ Escreva o alvo do Reddit (${redditAlvo}/…) antes de publicar.`);
+      setMsg(`❌ Escreva o alvo do Reddit (${redditAlvo}/…) antes de publicar.`);
+      return null;
     }
     const redditTarget = redditSubreddit.trim() ? `${redditAlvo}/${redditSubreddit.trim()}` : "";
     if (redditTarget) localStorage.setItem("reachyn_reddit_subreddit", redditTarget);
     localStorage.setItem("reachyn_reddit_formato", redditFormato);
-    const r = await sfetch("/api/studio/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platforms, profiles: profs, reddit_subreddit: redditTarget, reddit_formato: redditFormato, reddit_title: redditTitulo.trim() }) });
-    const d = await r.json();
-    if (!d.ok) { setBusy(null); return setMsg("❌ " + (d.error || "falha ao publicar")); }
+    return { draftId, platforms, profiles: profs, reddit_subreddit: redditTarget, reddit_formato: redditFormato, reddit_title: redditTitulo.trim(), youtube_title: youtubeTitulo.trim(), republish: republicar, ai_label: seloIa };
+  }
+  // Resumo do desfecho. Só diz "Publicado" quando TODAS as redes foram — antes a mensagem era
+  // "🚀 Publicado" mesmo com todas falhando.
+  function resumoPublicacao(results: { platform: string; ok: boolean; profile?: string; skipped?: boolean; detail?: string }[]): string {
+    const linhas = results.map((x) => `${x.profile ? x.profile + " · " : ""}${x.platform} ${x.ok ? (x.skipped ? "✅ (já estava no ar)" : "✅") : "❌" + (x.detail ? ` (${x.detail})` : "")}`).join("  ");
+    const ok = results.filter((x) => x.ok).length;
+    if (ok === 0) return "❌ Não publicou: " + (linhas || "nenhuma rede elegível");
+    if (ok < results.length) return "⚠️ Publicado em parte: " + linhas + " — publique de novo para tentar só as que falharam.";
+    return "🚀 Publicado: " + linhas;
+  }
+  async function publicar() {
+    const body = alvoPublicacao();
+    if (!body) return;
+    const redes = Array.isArray(body.platforms) ? (body.platforms as string[]).join(", ") : "";
+    if (!(await confirmar(`Publicar agora${redes ? ` em ${redes}` : ""}?\n\nO post vai ao ar em seguida. Publicação não tem desfazer.`, { confirmar: "Publicar" }))) return;
+    setBusy("submit");
+    const r = await sfetch("/api/studio/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!d.ok) { setBusy(null); return setMsg("❌ " + (d.error || d.message || "falha ao publicar")); }
+    setAgendadoPara(null); // publicar agora substitui o agendamento que houvesse
     // Publish assíncrono: acompanha o worker por polling do status.
     setMsg("⏳ Publicando em " + (d.platforms || []).join(", ") + "… (pode levar até ~1 min por rede)");
-    const fmt = (results: { platform: string; ok: boolean; profile?: string }[]) =>
-      results.map((x) => `${x.profile ? x.profile + " · " : ""}${x.platform} ${x.ok ? "✅" : "❌"}`).join("  ");
+    let consultas = 0;
     const poll = async () => {
+      // Teto de ~6 min: sem ele a consulta rodava para sempre (mesmo fora da tela) se o estado nunca fechasse.
+      if (++consultas > 120) { setBusy(null); setMsg("⏳ A publicação ainda não confirmou. Acompanhe em Publicações antes de tentar de novo, para não postar duas vezes."); return; }
       try {
         const sr = await sfetch(`/api/studio/publish-status?draftId=${draftId}`);
         const sd = await sr.json();
         const p = sd.publish;
-        if (p?.state === "done") { setBusy(null); setMsg("🚀 Publicado: " + fmt(p.results || [])); return; }
-        if (p?.state === "failed") { setBusy(null); setMsg("❌ Falha na publicação: " + (p.error || "")); return; }
+        if (p?.state === "done" || p?.state === "failed") {
+          setBusy(null);
+          setRepublicar(false); // o consentimento pra repetir vale por UMA tentativa
+          if (Array.isArray(sd.published_platforms)) setJaPublicadas(sd.published_platforms);
+          setMsg(p.state === "done" ? resumoPublicacao(p.results || []) : "❌ Falha na publicação: " + (p.error || ""));
+          return;
+        }
       } catch { /* segue tentando */ }
       setTimeout(poll, 3000);
     };
     setTimeout(poll, 3000);
+  }
+  // 🗓️ Agendar: grava a intenção; quem publica na hora é o mesmo worker do "publicar agora".
+  async function agendar() {
+    const at = agendarEm ? new Date(agendarEm) : null;
+    if (!at || Number.isNaN(at.getTime())) return setMsg("❌ Escolha a data e a hora da publicação.");
+    const body = alvoPublicacao();
+    if (!body) return;
+    setBusy("schedule");
+    try {
+      const r = await sfetch("/api/studio/schedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, scheduledAt: at.toISOString() }) });
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) return setMsg("❌ " + (d.error || d.message || "não foi possível agendar"));
+      setAgendadoPara(d.scheduled_at || at.toISOString());
+      setMsg("🗓️ Agendado para " + at.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) + " em " + (d.platforms || []).join(", ") + ".");
+    } catch { setMsg("❌ Falha de rede ao agendar."); }
+    finally { setBusy(null); }
+  }
+  async function desagendar() {
+    setBusy("schedule");
+    try {
+      const r = await sfetch("/api/studio/unschedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId }) });
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) return setMsg("❌ " + (d.error || d.message || "não foi possível cancelar o agendamento"));
+      setAgendadoPara(null); setMsg("Agendamento cancelado.");
+    } catch { setMsg("❌ Falha de rede ao cancelar."); }
+    finally { setBusy(null); }
   }
   // "+ Novo": começar do zero. Em Publicar/Aprovar = abrir o COMPOSITOR da aba Publicar
   // (?novo=1 → NovoPost: mídia própria + textos por rede + publicar direto — substituiu a
@@ -1058,7 +1246,7 @@ export function Studio({ step }: { step: Step }) {
     if (step !== "research") router.push("/");
   }
 
-  const inp = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "12px 14px", fontSize: ".95rem", width: "100%" } as const;
+  const inp = INP;
   const card = { background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 12, padding: 16 } as const;
   const titles: Record<Step, string> = { research: "Pesquisar", content: "Conteúdo", media: "Mídia", approve: "Aprovar", publish: "Publicar" };
   // Subtítulo explicativo de cada etapa (padrão do app: todo h1 tem um .sub dizendo o que fazer aqui).
@@ -1087,20 +1275,20 @@ export function Studio({ step }: { step: Step }) {
         <strong style={{ fontSize: ".9rem" }}>📋 Referência da pesquisa</strong>
         <div style={{ display: "flex", gap: 8 }}>
           {!editRef ? (<>
-            <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".78rem" }} onClick={() => setRefOpen((o) => !o)}>{refOpen ? "Recolher" : "Expandir"}</button>
+            <button className="btn edit xs" onClick={() => setRefOpen((o) => !o)}>{refOpen ? "Recolher" : "Expandir"}</button>
             {/* "Regerar resumo" vivia SÓ no card do step "content", que nenhuma rota renderiza —
                 a feature existe no backend (/api/studio/resummarize) mas ficou inalcançável na UI.
                 Ao remover o step morto, ela volta aqui em vez de ser apagada junto. */}
             {(research?.results?.length ?? 0) > 0 && (
-              <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".78rem" }} disabled={anyBusy} onClick={regerarResumo}
+              <button className="btn edit xs" disabled={anyBusy} onClick={regerarResumo}
                 title="Regera o resumo com o roteirista escolhido no seletor, reusando as fontes já pesquisadas">
                 {busy === "resum" ? "Regerando…" : "↻ Regerar"}
               </button>
             )}
-            <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".78rem" }} onClick={() => { setRefDraft(research?.summary || research?.answer || ""); setEditRef(true); setRefOpen(true); }}>✏️ Editar</button>
+            <button className="btn edit xs" onClick={() => { setRefDraft(research?.summary || research?.answer || ""); setEditRef(true); setRefOpen(true); }}>✏️ Editar</button>
           </>) : (<>
-            <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".78rem" }} onClick={() => setEditRef(false)}>Cancelar</button>
-            <button className="btn ok" style={{ flex: "none", padding: "5px 12px", fontSize: ".78rem" }} disabled={anyBusy} onClick={salvarResumo}>{busy === "ref" ? "Salvando…" : "Salvar"}</button>
+            <button className="btn edit xs" onClick={() => setEditRef(false)}>Cancelar</button>
+            <button className="btn ok xs" disabled={anyBusy} onClick={salvarResumo}>{busy === "ref" ? "Salvando…" : "Salvar"}</button>
           </>)}
         </div>
       </div>
@@ -1115,6 +1303,18 @@ export function Studio({ step }: { step: Step }) {
   ) : null;
   // Mídia funciona avulsa (sem pesquisa): gera "qualquer imagem" e cria o rascunho na hora. Os demais passos ainda exigem rascunho.
   const needDraft = step !== "research" && step !== "media" && !draftId;
+  // Abas do grupo Criar (seções do passo media): título e uma linha só — layout enxuto.
+  const SECOES: Record<SecaoMidia, [string, string]> = {
+    post: ["Mídia do post", "Junte ao post o que você já criou: escolha da Galeria, suba um arquivo ou crie uma peça nova."],
+    imagem: ["Imagem", "Descreva a imagem e gere. Ela vai para a Galeria."],
+    video: ["Vídeo", "Clipe rápido a partir de um texto ou de uma imagem. Ele vai para a Galeria."],
+    musica: ["Música", "Descreva o estilo e o clima. A música vai para a Galeria."],
+    carrossel: ["Carrossel", "Monte o plano dos slides, revise e gere as imagens. Elas vão para a Galeria."],
+    motion: ["Motion", "Crie uma tela, aprove e transforme em vídeo animado. Ele vai para a Galeria."],
+    cortes: ["Cortes", "Transforme um vídeo longo em vários vídeos curtos legendados."],
+  };
+  const titulo = secao ? SECOES[secao][0] : titles[step];
+  const subtitulo = secao ? SECOES[secao][1] : subs[step];
   // Plataformas com texto pronto (blog descontinuado como rede — filtra rascunhos legados).
   const pubPlatforms = Object.keys(texts).filter((p) => texts[p]?.trim() && p !== "blog");
   // Perfis-alvo da publicação. PADRÃO = só o perfil PRINCIPAL (is_default) — os demais perfis são
@@ -1130,6 +1330,10 @@ export function Studio({ step }: { step: Step }) {
   const netMeta = (p: string) => conns.networks.find((n) => n.key === p);
   // #5: seleção efetiva pra publicar (null = todas com texto, default) + toggle por rede.
   const selectedPubs = (pubSel ?? pubPlatforms).filter((p) => pubPlatforms.includes(p));
+  // Redes que REALMENTE vão receber envio agora: selecionadas, conectadas e — sem o "publicar
+  // de novo" — que ainda não receberam a peça. É o número do botão; contar as já publicadas
+  // prometeria um envio que o servidor não faz.
+  const aEnviar = selectedPubs.filter((p) => isConnected(p) && (republicar || !jaPublicadas.includes(p)));
   const togglePub = (p: string) => setPubSel((cur) => { const base = (cur ?? pubPlatforms); return base.includes(p) ? base.filter((x) => x !== p) : [...base, p]; });
 
   if (!loaded) return <p className="sub">Carregando rascunho...</p>;
@@ -1138,10 +1342,10 @@ export function Studio({ step }: { step: Step }) {
     <>
       {dialogo}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 className="h1" style={{ marginBottom: 4 }}>{titles[step]}{keyword ? <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "1rem" }}> · {keyword}</span> : ""}</h1>
-        <button className="btn edit" style={{ flex: "none", padding: "7px 13px" }} onClick={novo}>+ Novo</button>
+        <h1 className="h1" style={{ marginBottom: 4 }}>{titulo}{keyword && (!secao || secao === "post") ? <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "1rem" }}> · {keyword}</span> : ""}</h1>
+        {(!secao || secao === "post") && <button className="btn edit sm" onClick={novo}>+ Novo</button>}
       </div>
-      <p className="sub" style={{ marginBottom: 8 }}>{subs[step]}</p>
+      <p className="sub" style={{ marginBottom: 8 }}>{subtitulo}</p>
 
       {needDraft && <div className="empty">Nenhum rascunho ativo. Comece em <Link href="/" style={{ color: "var(--peach)" }}>Pesquisar</Link>.</div>}
 
@@ -1153,15 +1357,14 @@ export function Studio({ step }: { step: Step }) {
               <span className="txt" style={{ color: "var(--muted)", fontSize: ".82rem", marginRight: 2 }}>Pesquisar em:</span>
               {([["web", "🌐 Web"], ["instagram", "📸 Instagram"], ["twitter", "𝕏 Twitter"], ["youtube", "▶️ YouTube"]] as const).map(([k, label]) => (
                 <button key={k} type="button" onClick={() => setSources((a) => (a.includes(k) ? a.filter((x) => x !== k) : [...a, k]))}
-                  style={{ padding: "6px 13px", borderRadius: 20, fontSize: ".8rem", cursor: "pointer",
-                    border: "1px solid " + (sources.includes(k) ? "var(--red)" : "var(--line)"),
-                    background: sources.includes(k) ? "rgba(226,74,49,.15)" : "var(--bg2)",
-                    color: sources.includes(k) ? "var(--peach)" : "var(--muted)" }}>{label}</button>
+                  className={sources.includes(k) ? "chip on" : "chip"}>{label}</button>
               ))}
             </div>
             <input style={inp} placeholder="tema (ex: tendências de IA em 2026)" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-              <TextModelSelect value={textModel} onChange={setTextModel} />
+              {/* O seletor voltou em 2026-12-09 (pedido do dono: toda geração de texto tem escolha
+                  de modelo). Tinha saído em 2026-12-07, quando só existia um modelo de texto. */}
+              <Modelo kind="text" title="Modelo de IA que escreve o resumo da pesquisa" />
               <button className="btn ok" disabled={anyBusy || !keyword.trim() || sources.length === 0} onClick={pesquisar}>{busy === "research" ? "Pesquisando..." : "Pesquisar →"}</button>
               <button className="btn edit" disabled={anyBusy || !keyword.trim()} onClick={pesquisaProfunda}
                 title="Pesquisa aprofundada com IA: raciocina, lê várias fontes e já entrega o resumo sintetizado. Mais lenta (1-2 min). Plano Studio.">
@@ -1188,14 +1391,24 @@ export function Studio({ step }: { step: Step }) {
       {step === "media" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 14 }}>
           {/* Guia de navegação: o que se gera AQUI. */}
-          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", background: "rgba(226,74,49,.06)", border: "1px solid var(--line2)", borderRadius: 12 }}>
+          {ver("post") && <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 14px", background: "rgba(226,74,49,.06)", border: "1px solid var(--line2)", borderRadius: 12 }}>
             <span style={{ fontSize: ".62rem", fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--peach)", background: "rgba(226,74,49,.14)", border: "1px solid var(--red2)", padding: "3px 9px", borderRadius: 999, whiteSpace: "nowrap", flex: "none" }}>Quando usar</span>
             <span className="txt" style={{ fontSize: ".85rem", color: "var(--muted)" }}>Mídia <strong style={{ color: "var(--text)" }}>da publicação atual</strong> — imagem, clipe curto, GIF, logo ou música.</span>
-          </div>
+          </div>}
           {referenciaCompacta}
+          {secao && secao !== "post" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "9px 14px", border: "1px solid var(--line2)", borderRadius: 12, background: "var(--bg2)", fontSize: ".84rem" }}>
+              {draftId && keyword
+                ? <>📌 O que você criar aqui entra na galeria e no post <strong>{keyword}</strong>.
+                    <button type="button" className="btn edit xs"
+                      title="Criar sem ligar a nenhum post — a peça vai só pra galeria"
+                      onClick={() => { localStorage.removeItem(KEY); window.location.reload(); }}>Criar avulso</button></>
+                : <>🗂️ O que você criar aqui vai para a <a href="/galeria">Galeria</a>. Para ligar a um post, abra o post na <a href="/esteira">Esteira</a>.</>}
+            </div>
+          )}
 
           {/* O que vai ser publicado — textos gerados por rede (guia pra a mídia combinar com o post) */}
-          {pubPlatforms.length > 0 && (
+          {ver("post") && pubPlatforms.length > 0 && (
             <div style={card}>
               <strong style={{ fontSize: ".9rem" }}>📝 Textos das publicações</strong>
               <p className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", margin: "4px 0 10px" }}>O que será publicado em cada rede — guia pra a mídia combinar com o post. Edite em <a href="/editar" style={{ color: "var(--peach)" }}>Conteúdo</a>.</p>
@@ -1216,12 +1429,13 @@ export function Studio({ step }: { step: Step }) {
             </div>
           )}
 
-          {/* 🎯 Destino da mídia — para quais redes a próxima geração se destina (vazio = todas) */}
-          <div style={card}>
+          {/* 🎯 Destino da mídia — para quais redes a próxima geração se destina (vazio = todas).
+              Nas abas Criar só aparece com um post aberto (sem post, não há redes a escolher). */}
+          {(!secao || ((secao === "post" || secao === "imagem" || secao === "video" || secao === "carrossel") && (secao === "post" || pubPlatforms.length > 0))) && <div style={card}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <strong style={{ fontSize: ".9rem" }}>🎯 Para quais redes é a próxima mídia?</strong>
               {mediaNets.length > 0 && (
-                <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".78rem" }} onClick={() => setMediaNets([])}>Limpar (todas)</button>
+                <button className="btn edit xs" onClick={() => setMediaNets([])}>Limpar (todas)</button>
               )}
             </div>
             <p className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", margin: "4px 0 10px" }}>
@@ -1235,52 +1449,157 @@ export function Studio({ step }: { step: Step }) {
                   const on = mediaNets.includes(p);
                   const c = NET[p]?.color || "var(--red)";
                   return (
-                    <button key={p} type="button" onClick={() => toggleMediaNet(p)} style={{ padding: "5px 12px", borderRadius: 16, fontSize: ".78rem", cursor: "pointer", textTransform: "capitalize",
-                      border: "1px solid " + (on ? c : "var(--line)"), background: on ? c + "22" : "var(--bg2)", color: on ? "var(--peach)" : "var(--muted)" }}>
+                    <button key={p} type="button" onClick={() => toggleMediaNet(p)} className={on ? "chip sm on" : "chip sm"}>
                       {NET[p]?.name || p}{on ? " ✓" : ""}
                     </button>
                   );
                 })}
               </div>
             )}
-          </div>
+          </div>}
 
           {/* 🖼️ IMAGEM — formato + prompt (sob demanda) + estilo + gerar */}
-          {(() => {
-            const sel = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".82rem" } as const;
+          {ver("imagem") && (() => {
+            // Ordem do card = ordem de criação (2026-12-10, pedido do dono): de onde parte →
+            // modelo e tamanho → visual → prompt → gerar. Antes era uma fileira única de selects.
+            const sel = SEL;
             return (
-              <div style={{ ...card, borderColor: "rgba(14,165,233,.35)", display: "flex", flexDirection: "column", gap: 12 }}>
-                <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>🖼️ Imagem</strong>
-                <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Formato</label>
-                    <select value={imgAspect} onChange={(e) => setImgAspect(e.target.value)} style={sel} title="Tamanho/proporção da imagem">
-                      {IMG_ASPECTS.map(([v, label]) => <option key={v} value={v}>🖼️ {label}</option>)}
-                    </select>
+              <div style={{ ...card, borderColor: "rgba(14,165,233,.35)", display: "flex", flexDirection: "column", gap: 18 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ ...ICONE_CARD, background: "rgba(14,165,233,.15)", color: "#38bdf8" }}><ImageIcon size={18} /></span>
+                  <strong style={{ fontSize: "1.02rem" }}>Imagem</strong>
+                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {imageModels.some((m) => m.runs_on === "estudio") && <ComfyStatus info={comfy} />}
+                  </span>
+                </div>
+
+                <Etapa n={1} icone={ImagePlus} titulo="Ponto de partida" ajuda="Só texto, ou uma imagem base para transformar">
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "10px 12px", borderRadius: 10, border: "1px dashed var(--line)" }}>
+                  {inputImageUrl ? (
+                    <>
+                      <span style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
+                        <img src={inputImageUrl} alt="referência principal" style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
+                        <select value={refRole} onChange={(e) => setRefRole(e.target.value as RefRole)} style={{ ...sel, width: "auto", height: 26, padding: "0 22px 0 7px", fontSize: ".68rem", backgroundPosition: "right 6px center" }} title={REF_ROLES.find(([v]) => v === refRole)?.[2]}>
+                          {REF_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        </select>
+                      </span>
+                      {/* Refs EXTRAS: cada uma com papel próprio. É o que torna útil mandar mais de
+                          uma — sem papel, o modelo copia tudo de todas e sai colagem. */}
+                      {refsExtra.map((rf, i) => (
+                        <span key={rf.url} style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center", position: "relative" }}>
+                          <img src={rf.url} alt={`referência ${i + 2}`} style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
+                          <button type="button" onClick={() => setRefsExtra((c) => c.filter((x) => x.url !== rf.url))} title="Remover" style={{ position: "absolute", top: -5, right: -5, width: 18, height: 18, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.75)", color: "#fff", cursor: "pointer", fontSize: ".62rem", lineHeight: "18px", padding: 0 }}>✕</button>
+                          <select value={rf.role} onChange={(e) => setRefsExtra((c) => c.map((x) => x.url === rf.url ? { ...x, role: e.target.value as RefRole } : x))} style={{ ...sel, width: "auto", height: 26, padding: "0 22px 0 7px", fontSize: ".68rem", backgroundPosition: "right 6px center" }} title={REF_ROLES.find(([v]) => v === rf.role)?.[2]}>
+                            {REF_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                          </select>
+                        </span>
+                      ))}
+                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", flex: 1, minWidth: 160 }}>
+                        {refsExtra.length === 0
+                          ? <>🖼️ Gerando <strong>a partir desta imagem</strong>. Some outra para combinar papéis — ex.: identidade de uma, direção de arte de outra.</>
+                          : <>🖼️ {refsExtra.length + 1} referências, cada uma com seu papel. O prompt abaixo diz o que fazer com elas.</>}
+                      </span>
+                      {refsExtra.length < 2 && (
+                        <span style={{ display: "inline-flex", gap: 4 }}>
+                          <label className="btn edit sm" title="Somar outra imagem de referência">
+                            + ⬆️
+                            <input type="file" accept="image/*" style={{ display: "none" }} disabled={anyBusy} onClick={() => setPickerAlvo("extra")} onChange={(e) => e.target.files?.[0] && uploadInput(e.target.files[0])} />
+                          </label>
+                          <button type="button" className="btn edit sm" onClick={() => { setPickerAlvo("extra"); setPickerOpen(true); }} title="Somar outra referência da galeria">+ 🖼️</button>
+                        </span>
+                      )}
+                      <button type="button" className="btn edit sm" onClick={limparInput}>✕ Usar só texto</button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
+                        🖼️ Quer partir <strong>de uma imagem</strong> em vez de só texto? Escolha a base:
+                      </span>
+                      <label className="btn edit sm">
+                        {busy === "up-input" ? "Enviando…" : "⬆️ Enviar do computador"}
+                        <input type="file" accept="image/*" style={{ display: "none" }} disabled={anyBusy} onClick={() => setPickerAlvo("principal")} onChange={(e) => e.target.files?.[0] && uploadInput(e.target.files[0])} />
+                      </label>
+                      <button type="button" className="btn edit sm" onClick={() => { setPickerAlvo("principal"); setPickerOpen(true); }}>🖼️ Da galeria</button>
+                    </>
+                  )}
+                </div>
+                </Etapa>
+
+                <Etapa n={2} icone={Cpu} titulo="Modelo e tamanho">
+                  <div style={GRADE}>
+                    {imageModels.length > 1 && (
+                      <Campo icone={Layers} rotulo="Modelo" largo>
+                      <select value={imageModel} onChange={(e) => setImageModel(e.target.value)} disabled={Boolean(inputImageUrl)} style={{ ...sel, opacity: inputImageUrl ? .5 : 1 }} title={inputImageUrl ? "Ao partir de uma imagem, quem gera é o motor especialista em transformação — esta escolha não se aplica." : "Modelo de IA da imagem — cada um tem qualidade e custo diferentes"}>
+                        {/* ORIGEM na frente ("☁️ nuvem · …", "✨ assinatura · …", "🎛️ ComfyUI · …",
+                            "💻 máquina local · …"), igual às abas Imagem/Vídeo: é o que separa de qual conta
+                            sai a peça quando vários motores cobram de bolsos diferentes. O cliente
+                            recebe só o ícone — `origem` não chega nele (white-label #6). */}
+                        {/* Separados por onde rodam, como no Personagem (lib/gruposModelo.ts). */}
+                        {gruposDeModelo(imageModels, nomeModelo).map(([grupo, itens]) => (
+                          <optgroup key={grupo} label={grupo}>
+                            {itens.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
+                          </optgroup>
+                        ))}
+                      </select>
+                      </Campo>
+                    )}
+                  {(() => {
+                    const im = imageModels.find((m) => m.slug === imageModel);
+                    return im?.qualities && im.qualities.length > 1 ? (
+                      <Campo icone={Gem} rotulo="Qualidade">
+                        <select value={imageQuality} onChange={(e) => setImageQuality(e.target.value)} disabled={Boolean(inputImageUrl)} style={{ ...sel, opacity: inputImageUrl ? .5 : 1 }} title={inputImageUrl ? "Ao partir de uma imagem, a resolução segue a imagem de base — esta escolha não se aplica." : "Resolução — mais alta = melhor qualidade e mais créditos"}>
+                          {im.qualities.map((q) => <option key={q.key} value={q.key}>{q.label}{q.p != null ? ` · ${q.p} créd` : ""}</option>)}
+                        </select>
+                      </Campo>
+                    ) : null;
+                  })()}
+                    {gerar === "gif" && videoModels.length > 0 && (
+                      <Campo icone={Film} rotulo="Motor da animação" largo>
+                        <select value={gifVideoModel} onChange={(e) => setGifVideoModel(e.target.value)} style={sel}
+                          title="Quem anima o quadro. O GIF primeiro gera a imagem com o modelo acima (ou usa a sua imagem) e depois dá movimento a ela.">
+                          <option value="">Padrão (Grok)</option>
+                          {gruposDeModelo(videoModels, nomeModelo).map(([grupo, itens]) => (
+                            <optgroup key={grupo} label={grupo}>
+                              {itens.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}</option>)}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </Campo>
+                    )}
+                    <Campo icone={Ratio} rotulo="Formato">
+                      <select value={imgAspect} onChange={(e) => setImgAspect(e.target.value)} style={sel} title="Tamanho/proporção da imagem">
+                        {IMG_ASPECTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      </select>
+                    </Campo>
                   </div>
-                  {/* Estilo (do que a imagem é feita) e Cor (o acabamento) são coisas diferentes e
-                      ficam em caixas separadas — mesmo desenho do painel de vídeo, que já tinha
-                      Estilo + 🎨 Grade. Antes "noir"/"vintage" moravam no Estilo e brigavam com o
-                      grade. O estado `grade` é o MESMO do vídeo: a sessão tem uma direção de cor. */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Técnica</label>
-                    <select value={imgStyle} onChange={(e) => setImgStyle(e.target.value)} style={sel} title="Do que a imagem é feita: foto, 3D, anime, aquarela… A cor fica ao lado, e a direção autoral no seletor Estilo.">
-                      {STYLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-                    </select>
-                  </div>
-                  {/* 🎨 COR — caixa ÚNICA. A cor existia em duas caixas ao mesmo tempo: o grade
-                      (filtro exato, aplicado depois) e as personas "🎨 Cor: X" perdidas no meio do
-                      seletor de Estilo. Dava pra escolher "Teal & Orange" nas DUAS e a cor era
-                      aplicada em DOBRO. Agora é um seletor só, com os dois mecanismos rotulados e
-                      mutuamente exclusivos: escolher de um lado limpa o outro (ver corValue). */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>🎨 Cor</label>
+                </Etapa>
+
+                <Etapa n={3} icone={Palette} titulo="Visual" ajuda="Do que a imagem é feita, a direção e a cor">
+                  <div style={GRADE}>
+                    <Campo icone={Brush} rotulo="Técnica">
+                      <select value={imgStyle} onChange={(e) => setImgStyle(e.target.value)} style={sel} title="Do que a imagem é feita: foto, 3D, anime, aquarela…">
+                        {emOrdem(STYLES, ([, label]) => label).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      </select>
+                    </Campo>
+                    {gruposImg.length > 0 && (
+                      <Campo icone={Shapes} rotulo="Categoria">
+                        <CategoriaSelect value={categoriaImg} onChange={escolherCatImg} grupos={gruposImg} style={sel} />
+                      </Campo>
+                    )}
+                    <Campo icone={Sparkles} rotulo="Estilo">
+                      <EstiloSelect
+                        value={estiloSel} onChange={escolherEstiloImg} grupos={gruposImg} categoria={categoriaImg} style={sel}
+                        vazio="Automático (direção de fotografia em fotos)"
+                        title="A direção de lente, luz e textura, dentro da categoria escolhida. Automático: em fotos, aplica o Diretor de Fotografia. Crie os seus na aba Prompts."
+                      />
+                    </Campo>
+                    <Campo icone={Palette} rotulo="Cor">
                     <select
-                      value={personasCor.some((p) => String(p.id) === personaId) ? `persona:${personaId}` : `grade:${grade}`}
+                      value={corId && personasCor.some((p) => String(p.id) === corId) ? `persona:${corId}` : `grade:${grade}`}
                       onChange={(e) => {
                         const [tipo, val] = e.target.value.split(":");
-                        if (tipo === "persona") { setPersonaId(val); setGrade("natural"); }
-                        else { setGrade(val); if (personasCor.some((p) => String(p.id) === personaId)) setPersonaId(""); }
+                        if (tipo === "persona") { setCorId(val); setGrade("natural"); }
+                        else { setGrade(val); setCorId(""); }
                       }}
                       style={sel}
                       title="A cor da imagem. O filtro é exato e entra depois de gerar; a direção de cor é interpretada pelo modelo durante a geração. Nenhum dos dois cobra crédito à parte."
@@ -1294,87 +1613,22 @@ export function Studio({ step }: { step: Step }) {
                         </optgroup>
                       )}
                     </select>
-                  </div>
-                  {imageModels.length > 1 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Modelo</label>
-                      <select value={imageModel} onChange={(e) => setImageModel(e.target.value)} disabled={Boolean(inputImageUrl)} style={{ ...sel, opacity: inputImageUrl ? .5 : 1 }} title={inputImageUrl ? "Ao partir de uma imagem, quem gera é o motor especialista em transformação — esta escolha não se aplica." : "Modelo de IA da imagem — cada um tem qualidade e custo diferentes"}>
-                        {/* ORIGEM na frente ("☁️ nuvem · …", "✨ assinatura · …", "🎛️ ComfyUI · …",
-                            "💻 Mac · …"), igual às abas Imagem/Vídeo: é o que separa de qual conta
-                            sai a peça quando vários motores cobram de bolsos diferentes. O cliente
-                            recebe só o ícone — `origem` não chega nele (white-label #6). */}
-                        {imageModels.map((m) => <option key={m.slug} value={m.slug}>{marcaMotor(m)} · {nomeModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  {/* ESTILO = a direção autoral apensada ao prompt (lente, luz, textura). Este é o
-                      "Estilo" do produto: a aba Prompts chama a categoria de 🎨 Estilos e os itens
-                      salvos são "🎨 Estilo: Cinematográfico". Quem perdeu o nome foi o seletor de
-                      medium, que virou "Técnica" — antes os dois se chamavam Estilo na mesma linha. */}
-                  {personasEstilo.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Estilo</label>
-                      {/* Só as famílias que NÃO são cor — as de cor moram no seletor 🎨 Cor. */}
-                      <select value={personasCor.some((p) => String(p.id) === personaId) ? "" : personaId} onChange={(e) => setPersonaId(e.target.value)} style={sel} title="Direção autoral aplicada ao prompt — lente, luz e textura. Edite ou crie os seus na aba Prompts.">
-                        <option value="">Sem estilo</option>
-                        {agruparPersonas(personasEstilo).map(([grupo, itens]) => (
-                          <optgroup key={grupo} label={grupo}>
-                            {itens.map((p) => <option key={p.id} value={String(p.id)}>{tituloLimpo(p.title)}</option>)}
-                          </optgroup>
-                        ))}
-                        <option value="custom">✏️ Escrever o meu…</option>
-                      </select>
-                    </div>
-                  )}
-                  {/* PERSONAGEM (identity lock) — o que faltava aqui e existia só nas abas
-                      Imagem/Vídeo do Estúdio. Sem ele, gerar "a Mel" no post dependia de
-                      descrevê-la no texto e sair parecida por sorte. Vale pro clipe também: o
-                      seletor é o mesmo estado, então a identidade não se perde entre as peças. */}
+                    </Campo>
                   {personagens.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Personagem</label>
+                    <Campo icone={UserRound} rotulo="Personagem">
                       <select value={genChar} onChange={(e) => setGenChar(e.target.value)} style={sel} title="Trava a identidade do personagem na geração (o servidor injeta o lock no prompt). Vale para a imagem e para o vídeo.">
                         <option value="">Nenhum</option>
                         {personagens.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
                       </select>
-                    </div>
+                    </Campo>
                   )}
-                  {/* Refinador: quem reescreve o pedido aplicando a persona antes de gerar.
-                      Só lista os motores que o bridge reporta vivos. Não custa crédito. */}
-                  {refiners.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Refinar prompt</label>
-                      <select value={refiner} onChange={(e) => setRefiner(e.target.value)} style={sel} title="Reescreve o seu pedido como prompt de cinema, aplicando a persona escolhida. Leva alguns segundos a mais e não consome créditos.">
-                        <option value="">Não refinar</option>
-                        {refiners.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  {/* Qualidade (resolução) da imagem — só nos modelos com tiers; preço por qualidade */}
-                  {(() => {
-                    const im = imageModels.find((m) => m.slug === imageModel);
-                    return im?.qualities && im.qualities.length > 1 ? (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                        <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Qualidade</label>
-                        <select value={imageQuality} onChange={(e) => setImageQuality(e.target.value)} disabled={Boolean(inputImageUrl)} style={{ ...sel, opacity: inputImageUrl ? .5 : 1 }} title={inputImageUrl ? "Ao partir de uma imagem, a resolução segue a imagem de base — esta escolha não se aplica." : "Resolução — mais alta = melhor qualidade e mais créditos"}>
-                          {im.qualities.map((q) => <option key={q.key} value={q.key}>{q.label}{q.p != null ? ` · ${q.p} créd` : ""}</option>)}
-                        </select>
-                      </div>
-                    ) : null;
-                  })()}
-                  {/* "Preset do logo" NÃO mora mais aqui: valia só pra 1 dos 3 botões e ficava
-                      pedindo uma decisão que não interessa a quem vai gerar imagem ou GIF.
-                      Migrou pra junto do botão "Gerar logo", que é quem o consome. */}
-                </div>
-                {/* Persona escrita na hora. Vale só pra esta geração; o 💾 guarda na aba Prompts
-                    (kind=image) e ela passa a aparecer no select como as nossas. */}
-                {personaId === "custom" && (
+                  </div>
+                {estiloSel === "custom" && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <label className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>Seu estilo (só desta geração)</label>
                       <button
-                        className="btn edit"
-                        style={{ flex: "none", padding: "6px 9px", fontSize: ".78rem" }}
+                        className="btn edit sm"
                         title="Salvar na aba Prompts pra reusar depois"
                         onClick={async () => {
                           const txt = personaText.trim();
@@ -1389,10 +1643,10 @@ export function Studio({ step }: { step: Step }) {
                           const d = await r.json();
                           if (!d.ok) return setMsg("❌ Não deu pra salvar a persona.");
                           setPersonas((cur) => [{ id: d.prompt.id, title: d.prompt.title }, ...cur]);
-                          setPersonaId(String(d.prompt.id)); // passa a usar a salva
+                          escolherEstiloImg(`p:${d.prompt.id}`); // passa a usar a salva
                           setMsg("✅ Persona salva na aba Prompts.");
                         }}
-                      >💾</button>
+                     >💾</button>
                     </div>
                     <textarea
                       className="txt"
@@ -1404,88 +1658,44 @@ export function Studio({ step }: { step: Step }) {
                     />
                   </div>
                 )}
-                {/* 🖼️ A PARTIR DE UMA IMAGEM (i2i) — mora AQUI DENTRO, no mesmo card. Era um card
-                    separado logo abaixo, e ficava decorativo: o `inputImageUrl` nunca entrava no
-                    payload de kind:"image" (o botão chamava gerarMidia("image") sem opts), então
-                    escolher a imagem não mudava nada na geração de imagem. Junto do botão que a
-                    consome, a relação fica óbvia — e o mesmo estado segue servindo o i2v abaixo. */}
-                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", padding: "10px 12px", borderRadius: 10, border: "1px dashed var(--line)" }}>
-                  {inputImageUrl ? (
-                    <>
-                      <span style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
-                        <img src={inputImageUrl} alt="referência principal" style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
-                        <select value={refRole} onChange={(e) => setRefRole(e.target.value as RefRole)} style={{ ...sel, padding: "3px 5px", fontSize: ".68rem" }} title={REF_ROLES.find(([v]) => v === refRole)?.[2]}>
-                          {REF_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                        </select>
-                      </span>
-                      {/* Refs EXTRAS: cada uma com papel próprio. É o que torna útil mandar mais de
-                          uma — sem papel, o modelo copia tudo de todas e sai colagem. */}
-                      {refsExtra.map((rf, i) => (
-                        <span key={rf.url} style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center", position: "relative" }}>
-                          <img src={rf.url} alt={`referência ${i + 2}`} style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
-                          <button type="button" onClick={() => setRefsExtra((c) => c.filter((x) => x.url !== rf.url))} title="Remover" style={{ position: "absolute", top: -5, right: -5, width: 18, height: 18, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.75)", color: "#fff", cursor: "pointer", fontSize: ".62rem", lineHeight: "18px", padding: 0 }}>✕</button>
-                          <select value={rf.role} onChange={(e) => setRefsExtra((c) => c.map((x) => x.url === rf.url ? { ...x, role: e.target.value as RefRole } : x))} style={{ ...sel, padding: "3px 5px", fontSize: ".68rem" }} title={REF_ROLES.find(([v]) => v === rf.role)?.[2]}>
-                            {REF_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                          </select>
-                        </span>
-                      ))}
-                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", flex: 1, minWidth: 160 }}>
-                        {refsExtra.length === 0
-                          ? <>🖼️ Gerando <strong>a partir desta imagem</strong>. Some outra para combinar papéis — ex.: identidade de uma, direção de arte de outra.</>
-                          : <>🖼️ {refsExtra.length + 1} referências, cada uma com seu papel. O prompt abaixo diz o que fazer com elas.</>}
-                      </span>
-                      {refsExtra.length < 2 && (
-                        <span style={{ display: "inline-flex", gap: 4 }}>
-                          <label className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".74rem", cursor: "pointer" }} title="Somar outra imagem de referência">
-                            + ⬆️
-                            <input type="file" accept="image/*" style={{ display: "none" }} disabled={anyBusy} onClick={() => setPickerAlvo("extra")} onChange={(e) => e.target.files?.[0] && uploadInput(e.target.files[0])} />
-                          </label>
-                          <button type="button" className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".74rem" }} onClick={() => { setPickerAlvo("extra"); setPickerOpen(true); }} title="Somar outra referência da galeria">+ 🖼️</button>
-                        </span>
-                      )}
-                      <button type="button" className="btn edit" style={{ flex: "none", padding: "7px 12px" }} onClick={limparInput}>✕ Usar só texto</button>
-                    </>
-                  ) : (
-                    <>
-                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
-                        🖼️ Quer partir <strong>de uma imagem</strong> em vez de só texto? Escolha a base:
-                      </span>
-                      <label className="btn edit" style={{ flex: "none", padding: "7px 12px", cursor: "pointer" }}>
-                        {busy === "up-input" ? "Enviando…" : "⬆️ Enviar do computador"}
-                        <input type="file" accept="image/*" style={{ display: "none" }} disabled={anyBusy} onClick={() => setPickerAlvo("principal")} onChange={(e) => e.target.files?.[0] && uploadInput(e.target.files[0])} />
-                      </label>
-                      <button type="button" className="btn edit" style={{ flex: "none", padding: "7px 12px" }} onClick={() => { setPickerAlvo("principal"); setPickerOpen(true); }}>🖼️ Da galeria</button>
-                    </>
-                  )}
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                  <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}>Câmera e lente</span>
+                  <CameraLenteCampos valor={camLente} onChange={setCamLente} />
                 </div>
+                </Etapa>
+
+                <Etapa n={4} icone={PenLine} titulo="Prompt">
                 {/* Prompt opcional — gerado SÓ sob demanda, já condizente com o formato escolhido */}
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <label className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>{inputImageUrl ? "O que mudar nesta imagem" : "Prompt da imagem (opcional)"}</label>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      <button className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".78rem" }} onClick={() => setPromptTarget("image")} title="Carregar da aba Prompts">📂</button>
-                      <button className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".78rem" }} onClick={() => salvarPrompt(imagePrompt, "Prompt de imagem")} title="Salvar na aba Prompts">💾</button>
+                      <button className="btn edit sm" onClick={() => setPromptTarget("image")} title="Carregar da aba Prompts">📂</button>
+                      <button className="btn edit sm" onClick={() => salvarPrompt(imagePrompt, "Prompt de imagem")} title="Salvar na aba Prompts">💾</button>
+                      {draftId && (research?.summary || research?.answer) && <Modelo kind="text" title="Modelo de IA que escreve o prompt" />}
                       {draftId && (research?.summary || research?.answer) && (
-                        <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={anyBusy} onClick={() => gerarPrompt("image")} title="Gera um prompt de imagem a partir da referência, já no formato escolhido — cada clique varia">{busy === "imgprompt" ? "Gerando…" : "🎲 Gerar prompt de imagem"}</button>
+                        <button className="btn edit sm" disabled={anyBusy} onClick={() => gerarPrompt("image")} title="Gera um prompt de imagem a partir da referência, já no formato escolhido — cada clique varia">{busy === "imgprompt" ? "Gerando…" : "🎲 Gerar prompt de imagem"}</button>
                       )}
                     </div>
                   </div>
                   <AutoTextarea value={imagePrompt} onChange={setImagePrompt} minHeight={70} style={{ ...inp, lineHeight: 1.5, fontFamily: "inherit" }} placeholder={inputImageUrl ? "ex: troque o fundo por uma loja iluminada e deixe a luz mais quente, mantendo a pessoa igual" : "ex: uma pequena empresária sorrindo no balcão da loja com um tablet mostrando gráficos de crescimento"} />
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={() => gerarMidia("image", { imageUrl: inputImageUrl || undefined })} title={inputImageUrl ? "Transforma a imagem escolhida seguindo o prompt" : "Gera uma imagem nova a partir do prompt"}>{busy === "image" ? (inputImageUrl ? "Transformando..." : "Gerando...") : (inputImageUrl ? "🖼️ Transformar imagem" : "🖼️ Gerar imagem")}</button>
-                  <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={() => gerarMidia("gif", { imageUrl: inputImageUrl || undefined })} title={inputImageUrl ? "Anima a imagem escolhida num GIF (loop curto)" : "Gera um GIF animado (loop curto) a partir do prompt"}>{busy === "gif" ? "Gerando GIF…" : (inputImageUrl ? "✨ Animar em GIF" : "✨ Gerar GIF")}</button>
+                </Etapa>
+
+                <div style={RODAPE}>
+                  {mostra("image") && (
+                  <button className="btn ok auto" disabled={anyBusy} onClick={() => gerarMidia("image", { imageUrl: inputImageUrl || undefined })} title={inputImageUrl ? "Transforma a imagem escolhida seguindo o prompt" : "Gera uma imagem nova a partir do prompt"}>{busy === "image" ? (inputImageUrl ? "Transformando..." : "Gerando...") : (inputImageUrl ? <><WandSparkles size={15} /> Transformar imagem</> : <><ImageIcon size={15} /> Gerar imagem</>)}</button>)}
+                  {mostra("gif") && (
+                  <button className="btn ok auto" disabled={anyBusy} onClick={() => gerarMidia("gif", { imageUrl: inputImageUrl || undefined })} title={inputImageUrl ? "Anima a imagem escolhida num GIF (loop curto)" : "Gera primeiro a imagem com o modelo escolhido e depois a anima num GIF (loop curto)"}>{busy === "gif" ? "Gerando GIF…" : <><Sparkles size={15} /> {inputImageUrl ? "Animar em GIF" : "Gerar GIF"}</>}</button>)}
                   {/* Logo = botão + o preset dele, lado a lado. Juntos porque o preset só existe
                       em função deste botão; separados, viravam uma opção órfã lá em cima. */}
+                  {mostra("logo") && (
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={() => gerarMidia("logo")} title="Gera um logotipo com o preset ao lado — sempre a partir do texto, ignora a imagem de base">{busy === "logo" ? "Gerando…" : "🏷️ Gerar logo"}</button>
-                    <select value={logoPreset} onChange={(e) => setLogoPreset(e.target.value)} style={{ ...sel, padding: "7px 10px", fontSize: ".78rem" }} title="Estilo do logotipo — vale só para o botão ao lado" aria-label="Preset do logo">
+                    <button className="btn ok auto" disabled={anyBusy} onClick={() => gerarMidia("logo")} title="Gera um logotipo com o preset ao lado — sempre a partir do texto, ignora a imagem de base">{busy === "logo" ? "Gerando…" : <><Tag size={15} /> Gerar logo</>}</button>
+                    <select value={logoPreset} onChange={(e) => setLogoPreset(e.target.value)} style={{ ...sel, width: "auto", height: 38, fontSize: ".78rem" }} title="Estilo do logotipo — vale só para o botão ao lado" aria-label="Preset do logo">
                       {LOGO_PRESETS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                     </select>
-                  </span>
-                  {/* ONDE a peça vai ser gerada e QUANTO custa — o mesmo badge das abas Imagem e
-                      Vídeo. Vem DEPOIS dos botões e antes do clique justamente porque é o que
-                      decide: crédito da nuvem, GPU do seu servidor ou assinatura desta máquina. */}
+                  </span>)}
                   {(() => {
                     const cur = imageModels.find((m) => m.slug === imageModel);
                     if (!cur) return null;
@@ -1496,21 +1706,11 @@ export function Studio({ step }: { step: Step }) {
                     const custo = q?.p ?? cur.cost_credits;
                     return (
                       <span className="badge" style={{ marginLeft: "auto" }} title={ajudaMotor(cur)}>
-                        {rotuloMotor(cur)} · {nomeModelo(cur)} · {custo ?? "—"} créditos
+                        {rotuloModelo(cur)}{custo != null ? ` · ${custo} créditos` : ""}
                       </span>
                     );
                   })()}
                 </div>
-                {/* 🟢 A luz do ComfyUI só faz sentido quando existe modelo 🎛️ no catálogo — senão
-                    é um aviso sobre um servidor que esta tela nunca usaria. */}
-                {imageModels.some((m) => m.runs_on === "estudio") && (
-                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                    <ComfyStatus info={comfy} />
-                  </div>
-                )}
-                {/* Arquivar/Atualizar/Limpar NÃO moram mais aqui: são gestão da galeria, não
-                    geração. Ficavam no card de Imagem e confundiam — "+ Arquivar imagem" parecia
-                    o jeito de partir de uma foto. Migraram pra barra em cima da grade de mídia. */}
               </div>
             );
           })()}
@@ -1526,310 +1726,31 @@ export function Studio({ step }: { step: Step }) {
               uma feature nova: Mídia volta a gerar imagem, GIF, logo, música E vídeo do post. */}
 
           {/* 🎬 GERAR VÍDEO — painel unificado com opções combináveis */}
-          {(() => {
+          {ver("video") && (() => {
             // Premium (premium) = 1 cena com áudio nativo: incompatível com cenas>1, narração e legenda.
             const maxScenes = maxScenesFor(duration); // teto por 5 min: 60 (clipe 5s) ou 30 (clipe 10s)
-            const effScenes = premium ? 1 : Math.max(1, Math.min(maxScenes, scenes || 1));
+            // Clipe rápido (aba Vídeo) é UM clipe: filme com várias cenas é a aba Filme (gerador
+            // único com quadro aprovado). Dois caminhos para a mesma peça foi o que se eliminou.
+            const umClipe = premium || secao === "video";
+            const effScenes = umClipe ? 1 : Math.max(1, Math.min(maxScenes, scenes || 1));
             const totalSec = effScenes * Number(duration);
             // v2: modelo/qualidade selecionados → preço ao vivo (p5/p10 × cenas).
             const selVideoModel = videoModels.find((m) => m.slug === videoModel);
             const selQuality = selVideoModel?.qualities?.find((q) => q.key === videoQuality);
             const perClip = selQuality ? (duration === "10" ? selQuality.p10 : selQuality.p5) : (selVideoModel?.cost_credits ?? null);
             const videoCost = !premium && perClip != null ? perClip * effScenes : null;
-            const tgl = (on: boolean): React.CSSProperties => ({
-              padding: "7px 13px", borderRadius: 20, fontSize: ".8rem", cursor: "pointer",
-              border: "1px solid " + (on ? "var(--red)" : "var(--line)"),
-              background: on ? "rgba(226,74,49,.15)" : "var(--bg2)",
-              color: on ? "var(--peach)" : "var(--muted)",
-            });
-            const sel = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".82rem" } as const;
+            const sel = SEL;
             return (
-              <div style={{ ...card, borderColor: "rgba(124,58,237,.4)", display: "flex", flexDirection: "column", gap: 14 }}>
-                <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>🎬 Gerar vídeo</strong>
-
-                {/* Prompt do vídeo (opcional) — gerado SÓ sob demanda, já no formato/duração escolhidos */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>Prompt do vídeo (opcional)</label>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      <button className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".78rem" }} onClick={() => setPromptTarget("video")} title="Carregar da aba Prompts">📂</button>
-                      <button className="btn edit" style={{ flex: "none", padding: "6px 9px", fontSize: ".78rem" }} onClick={() => salvarPrompt(videoPrompt, "Prompt de vídeo")} title="Salvar na aba Prompts">💾</button>
-                      {draftId && (research?.summary || research?.answer) && (
-                        <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={anyBusy} onClick={() => gerarPrompt("video")} title="Gera um prompt de vídeo a partir da referência, já no formato/duração escolhidos — cada clique varia">{busy === "vidprompt" ? "Gerando…" : "🎲 Gerar prompt de vídeo"}</button>
-                      )}
-                    </div>
-                  </div>
-                  <AutoTextarea value={videoPrompt} onChange={setVideoPrompt} minHeight={70} style={{ ...inp, lineHeight: 1.5, fontFamily: "inherit" }} placeholder="ex: a empresária caminhando pela loja, câmera acompanhando, luz natural, ritmo dinâmico" />
+              <div style={{ ...card, borderColor: "rgba(124,58,237,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <span style={{ ...ICONE_CARD, background: "rgba(124,58,237,.18)", color: "#a78bfa" }}><Clapperboard size={18} /></span>
+                  <strong style={{ fontSize: "1.02rem" }}>Vídeo</strong>
+                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {videoModels.some((m) => m.runs_on === "estudio") && <ComfyStatus info={comfy} />}
+                  </span>
                 </div>
 
-                {/* Linha 1: formato + cenas (manual) + duração de cada clipe + estilo */}
-                <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Formato</label>
-                    <select value={vidAspect} onChange={(e) => setVidAspect(e.target.value)} disabled={premium} style={{ ...sel, opacity: premium ? 0.55 : 1 }} title="Vertical (9:16) ou horizontal (16:9)">
-                      {VID_ASPECTS.map(([v, label]) => <option key={v} value={v}>🎬 {label}</option>)}
-                    </select>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Cenas (1–{maxScenes})</label>
-                    <input type="number" min={1} max={maxScenes} value={effScenes} disabled={premium}
-                      onChange={(e) => setScenes(Math.max(1, Math.min(maxScenes, Number(e.target.value) || 1)))}
-                      style={{ ...sel, width: 96, opacity: premium ? 0.55 : 1 }} title={`Quantas cenas/clipes o vídeo terá (1 = curto; até ${maxScenes} para ~5 min). Cada cena gasta uma geração.`} />
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Duração de cada clipe</label>
-                    <select value={duration} onChange={(e) => setDuration(e.target.value)} style={sel} title="Duração (em segundos) de cada cena/clipe">
-                      {DURATIONS.map(([v, label]) => <option key={v} value={v}>⏱️ {label}</option>)}
-                    </select>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Técnica</label>
-                    <select value={vidStyle} onChange={(e) => setVidStyle(e.target.value)} style={sel} title="Como o vídeo é filmado: cinematográfico, documental, timelapse… A cor fica em 🎨 Grade, e a direção autoral no seletor Estilo.">
-                      {VIDEO_STYLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-                    </select>
-                  </div>
-                  {!premium && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>🎨 Cor</label>
-                      <select value={grade} onChange={(e) => setGrade(e.target.value)} style={sel} title="Acabamento visual da montagem (color grade)">
-                        {GRADE_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  {!premium && (
-                    <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer", alignSelf: "flex-end", paddingBottom: 6 }} title="Ruído de filme sutil (grain), junto do color grade">
-                      <input type="checkbox" checked={grain} onChange={(e) => setGrain(e.target.checked)} /> 🌾 Grain
-                    </label>
-                  )}
-                  {!premium && videoModels.length > 1 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Modelo</label>
-                      <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} style={sel} title="Modelo de IA do vídeo — cada um tem qualidade e custo diferentes">
-                        {/* Mesma leitura do card de Imagem: a origem vem antes do nome do modelo. */}
-                        {videoModels.map((m) => <option key={m.slug} value={m.slug}>{marcaMotor(m)} · {nomeModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  {/* PERSONAGEM: o MESMO estado do card de Imagem, de propósito — a peça do post
-                      é do mesmo personagem, e travar a identidade só num dos dois lados era como
-                      a Mel saía diferente na imagem e no clipe do mesmo rascunho. */}
-                  {personagens.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Personagem</label>
-                      <select value={genChar} onChange={(e) => setGenChar(e.target.value)} style={sel} title="Trava a identidade do personagem no clipe (o servidor injeta o lock no prompt). É o mesmo personagem escolhido no card de Imagem.">
-                        <option value="">Nenhum</option>
-                        {personagens.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
-                      </select>
-                    </div>
-                  )}
-                  {/* Persona de vídeo: movimento de câmera e ritmo. Não custa crédito — é texto. */}
-                  {!premium && vidPersonas.length > 0 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Estilo</label>
-                      <select value={vidPersonaId} onChange={(e) => setVidPersonaId(e.target.value)} style={sel} title="Direção autoral do vídeo — movimento de câmera, ritmo e look. Edite ou crie os seus na aba Prompts.">
-                        <option value="">Sem estilo</option>
-                        {agruparPersonas(vidPersonas).map(([grupo, itens]) => (
-                          <optgroup key={grupo} label={grupo}>
-                            {itens.map((p) => <option key={p.id} value={String(p.id)}>{tituloLimpo(p.title)}</option>)}
-                          </optgroup>
-                        ))}
-                        <option value="custom">✏️ Escrever o meu…</option>
-                      </select>
-                    </div>
-                  )}
-                  {/* v2: seletor de QUALIDADE (resolução) — só quando o modelo tem tiers; preço por qualidade/duração */}
-                  {!premium && selVideoModel?.qualities && selVideoModel.qualities.length > 1 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Qualidade</label>
-                      <select value={videoQuality} onChange={(e) => setVideoQuality(e.target.value)} style={sel} title="Resolução — mais alta = melhor qualidade e mais créditos">
-                        {selVideoModel.qualities.map((q) => {
-                          const p = duration === "10" ? q.p10 : q.p5;
-                          return <option key={q.key} value={q.key}>{q.label}{p != null ? ` · ${p} créd` : ""}</option>;
-                        })}
-                      </select>
-                    </div>
-                  )}
-                </div>
-                {/* Persona de vídeo escrita na hora — vale só pra esta geração. */}
-                {vidPersonaId === "custom" && (
-                  <textarea
-                    className="txt"
-                    value={vidPersonaText}
-                    onChange={(e) => setVidPersonaText(e.target.value)}
-                    rows={3}
-                    placeholder="Ex.: Câmera na mão com micro-tremor, dolly lento de aproximação, corte no beat, grade teal and orange."
-                    style={{ width: "100%", resize: "vertical" }}
-                  />
-                )}
-                {/* Duração total = nº de cenas × duração de cada clipe (dinâmico). */}
-                <p className="txt" style={{ color: "var(--muted)", fontSize: ".75rem", margin: "-4px 0 0" }}>
-                  ⏳ Duração total ≈ <strong style={{ color: "var(--peach)" }}>{totalSec >= 60 ? `${Math.floor(totalSec / 60)}min${totalSec % 60 ? ` ${totalSec % 60}s` : ""}` : `${totalSec}s`}</strong> ({effScenes} {effScenes === 1 ? "cena" : "cenas"} × {duration}s · máx 5 min){narration && !premium ? " · com narração, cada cena se ajusta à fala (pode variar)" : ""}
-                  {videoCost != null && <span style={{ color: "var(--green)" }}> · 💎 {videoCost} créd{effScenes > 1 && perClip != null ? ` (${perClip}×${effScenes})` : ""}</span>}
-                  {effScenes >= 6 && <span style={{ color: "#f59e0b" }}> · ⚠️ {effScenes} cenas = {effScenes} gerações de IA (mais tempo e custo)</span>}
-                </p>
-                {/* ONDE o clipe é gerado — mesmo vocabulário do card de Imagem e das abas do
-                    Estúdio. No Premium quem gera é a rota do Veo, não o modelo do seletor. */}
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: -4 }}>
-                  {premium
-                    ? <span className="badge" title="Qualidade Premium: 1 cena com áudio nativo, por uma rota própria — o modelo do seletor não se aplica.">⭐ Premium · áudio nativo</span>
-                    : selVideoModel && (
-                      <span className="badge" title={ajudaMotor(selVideoModel)}>
-                        {rotuloMotor(selVideoModel)} · {nomeModelo(selVideoModel)} · {perClip ?? "—"} créditos/clipe
-                      </span>
-                    )}
-                  {videoModels.some((m) => m.runs_on === "estudio") && <ComfyStatus info={comfy} />}
-                </div>
-
-                {/* Linha 2: toggles combináveis */}
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                  <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", marginRight: 2 }}>Opções:</span>
-                  <button type="button" onClick={() => setNarration((v) => !v)} disabled={premium} style={{ ...tgl(narration && !premium), opacity: premium ? 0.55 : 1 }} title="Adiciona voz narrando o conteúdo">🎙️ Narração{narration && !premium ? " ✓" : ""}</button>
-                  <button type="button" onClick={() => setSubtitles((v) => !v)} disabled={premium} style={{ ...tgl(subtitles && !premium), opacity: premium ? 0.55 : 1 }} title="Legenda na tela (permitida mesmo sem narração)">💬 Legenda{subtitles && !premium ? " ✓" : ""}</button>
-                  <button type="button" onClick={() => setMusic((v) => !v)} style={tgl(music)} title="Trilha musical de fundo">🎵 Música{music ? " ✓" : ""}</button>
-                  {/* Sem toggle "🌊 Fluido" aqui de propósito: o /v1/video do engine não aceita
-                      `smooth` (só as rotas que MONTAM vários clipes). O botão existe na aba Vídeo
-                      do Estúdio, mas cai num campo que ninguém lê. Botão que não faz nada é pior
-                      que botão ausente — volta quando o engine aceitar o campo. */}
-                  <span style={{ width: 1, height: 22, background: "var(--line)", margin: "0 2px" }} />
-                  <button type="button" onClick={() => setPremium((v) => !v)} style={tgl(premium)} title="Qualidade Premium (premium): 1 cena com áudio nativo">⭐ {premium ? "Premium (premium) ✓" : "Qualidade: Padrão"}</button>
-                </div>
-
-                {/* Estilo da legenda — só no modo Padrão com Legenda ligada. O vídeo já sai com a legenda
-                    no visual escolhido; o ajuste fino fica pro pós-processamento. Espelha o Histórias. */}
-                {subtitles && !premium && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--line)", borderRadius: 10, background: "var(--bg2)" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6 }} title="Onde a legenda aparece no vídeo">
-                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>Legenda:</span>
-                      <div style={{ display: "flex", border: "1px solid var(--line)", borderRadius: 16, overflow: "hidden" }}>
-                        {([["top", "⬆️ Em cima"], ["middle", "⏺️ Meio"], ["bottom", "⬇️ Embaixo"]] as const).map(([v, lbl]) => {
-                          const on = subtitlePos === v;
-                          return <button key={v} type="button" onClick={() => setSubtitlePos(v)} style={{ padding: "6px 12px", fontSize: ".77rem", cursor: "pointer", border: 0, background: on ? "var(--red)" : "transparent", color: on ? "#fff" : "var(--muted)", fontWeight: on ? 700 : 400 }}>{lbl}</button>;
-                        })}
-                      </div>
-                    </div>
-                    {/* 🎞️ ANIMAÇÃO DA LEGENDA — estava IMPLEMENTADA de ponta a ponta e inalcançável:
-                        o engine aceita subtitleAnim/subtitleAccentColor em /v1/video, o Studio já
-                        mandava os dois (ver gerarMidia), mas `setSubtitleAnim` nunca era chamado —
-                        não existia controle nenhum, então o preset ficava "" pra sempre e a legenda
-                        saía sempre queimada. Faltava só isto aqui. */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Queimada: o texto entra fixo no vídeo. Os presets animam a legenda palavra a palavra (estilo Reels/TikTok), realçando a que está sendo falada.">
-                        <span style={{ color: "var(--muted)" }}>Animação</span>
-                        <select value={subtitleAnim} onChange={(e) => setSubtitleAnim(e.target.value)} style={{ fontSize: ".8rem", padding: "4px 6px", border: "1px solid var(--line)", borderRadius: 6, background: "transparent", color: "var(--fg)", cursor: "pointer" }}>
-                          <option value="">Queimada (fixa)</option>
-                          <option value="pop">Pop</option>
-                          <option value="karaoke">Karaokê</option>
-                          <option value="bounce">Bounce</option>
-                        </select>
-                      </label>
-                      {/* A cor de realce só existe no modo animado (é a palavra ATIVA) — fora dele
-                          seria um controle sem efeito, que é o bug que acabamos de corrigir. */}
-                      {subtitleAnim && (
-                        <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Cor da palavra que está sendo falada naquele instante">
-                          <span style={{ color: "var(--muted)" }}>Realce</span>
-                          <input type="color" value={subtitleAccentColor} onChange={(e) => setSubtitleAccentColor(e.target.value)} style={{ width: 34, height: 26, padding: 0, border: "1px solid var(--line)", borderRadius: 6, background: "transparent", cursor: "pointer" }} />
-                        </label>
-                      )}
-                    </div>
-                    {/* fonte · tamanho · cor · borda (+cor) · transparência */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Fonte da legenda">
-                        <span style={{ color: "var(--muted)" }}>Fonte</span>
-                        <select value={subtitleFont} onChange={(e) => setSubtitleFont(e.target.value)} style={{ fontSize: ".8rem", padding: "4px 6px", border: "1px solid var(--line)", borderRadius: 6, background: "transparent", color: "var(--fg)", cursor: "pointer" }}>
-                          <option value="sans">Padrão</option>
-                          <option value="serif">Serifada</option>
-                          <option value="mono">Mono</option>
-                          <option value="dejavu">Suave</option>
-                          <option value="dejavu-serif">Clássica</option>
-                          <option value="noto">Universal</option>
-                        </select>
-                      </label>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Tamanho da fonte da legenda">
-                        <span style={{ color: "var(--muted)" }}>Tamanho</span>
-                        <input type="range" min={12} max={56} value={subtitleSize} onChange={(e) => setSubtitleSize(Number(e.target.value))} style={{ width: 100 }} />
-                        <span style={{ color: "var(--muted)", minWidth: 24, textAlign: "right" }}>{subtitleSize}</span>
-                      </label>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Cor do texto da legenda">
-                        <span style={{ color: "var(--muted)" }}>Cor</span>
-                        <input type="color" value={subtitleColor} onChange={(e) => setSubtitleColor(e.target.value)} style={{ width: 34, height: 26, padding: 0, border: "1px solid var(--line)", borderRadius: 6, background: "transparent", cursor: "pointer" }} />
-                      </label>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Espessura do contorno do texto (1..10)">
-                        <span style={{ color: "var(--muted)" }}>Borda</span>
-                        <input type="range" min={1} max={10} value={subtitleBorder} onChange={(e) => setSubtitleBorder(Number(e.target.value))} style={{ width: 80 }} />
-                        <span style={{ color: "var(--muted)", minWidth: 16, textAlign: "right" }}>{subtitleBorder}</span>
-                      </label>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Cor do contorno da legenda">
-                        <span style={{ color: "var(--muted)" }}>Cor borda</span>
-                        <input type="color" value={subtitleBorderColor} onChange={(e) => setSubtitleBorderColor(e.target.value)} style={{ width: 34, height: 26, padding: 0, border: "1px solid var(--line)", borderRadius: 6, background: "transparent", cursor: "pointer" }} />
-                      </label>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Transparência do texto (0 = opaco)">
-                        <span style={{ color: "var(--muted)" }}>Transp.</span>
-                        <input type="range" min={0} max={90} value={subtitleOpacity} onChange={(e) => setSubtitleOpacity(Number(e.target.value))} style={{ width: 80 }} />
-                        <span style={{ color: "var(--muted)", minWidth: 30, textAlign: "right" }}>{subtitleOpacity}%</span>
-                      </label>
-                    </div>
-                    {/* Fundo (caixa) atrás do texto — opcional — + prévia ao vivo */}
-                    <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                      <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer" }} title="Desenha uma caixa atrás do texto (melhora a leitura sobre fundos claros)">
-                        <input type="checkbox" checked={subtitleBg} onChange={(e) => setSubtitleBg(e.target.checked)} />
-                        <span style={{ color: "var(--muted)" }}>Fundo (caixa)</span>
-                      </label>
-                      {subtitleBg && (
-                        <>
-                          <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Cor da caixa">
-                            <span style={{ color: "var(--muted)" }}>Cor fundo</span>
-                            <input type="color" value={subtitleBgColor} onChange={(e) => setSubtitleBgColor(e.target.value)} style={{ width: 34, height: 26, padding: 0, border: "1px solid var(--line)", borderRadius: 6, background: "transparent", cursor: "pointer" }} />
-                          </label>
-                          <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }} title="Opacidade da caixa (100 = sólida)">
-                            <span style={{ color: "var(--muted)" }}>Opacidade</span>
-                            <input type="range" min={10} max={100} value={subtitleBgOpacity} onChange={(e) => setSubtitleBgOpacity(Number(e.target.value))} style={{ width: 90 }} />
-                            <span style={{ color: "var(--muted)", minWidth: 30, textAlign: "right" }}>{subtitleBgOpacity}%</span>
-                          </label>
-                        </>
-                      )}
-                      {/* Prévia da legenda em ESCALA REAL: quadro na PROPORÇÃO do vídeo com altura
-                          288px — a MESMA régua da legenda queimada (FontSize sobre PlayRes 288).
-                          O tamanho/posição relativos são os do vídeo final (a prévia antiga, fonte
-                          ×0,5 sem quadro, enganava). */}
-                      <div style={{ position: "relative", flex: "none", height: 288, width: vidAspect === "16:9" ? 512 : 162, borderRadius: 8, border: "1px solid var(--line)", overflow: "hidden", background: "linear-gradient(165deg,#2b3552 0%,#131a2c 55%,#2f2216 100%)", display: "flex", alignItems: subtitlePos === "top" ? "flex-start" : subtitlePos === "middle" ? "center" : "flex-end", justifyContent: "center" }} title="Prévia em escala real: a proporção do quadro e o tamanho da legenda são os do vídeo final">
-                        <span style={{ fontFamily: ({ sans: "sans-serif", serif: "serif", mono: "monospace", dejavu: "sans-serif", "dejavu-serif": "serif", noto: "sans-serif" } as Record<string, string>)[subtitleFont] || "sans-serif", fontSize: subtitleSize, lineHeight: 1.2, fontWeight: 700, textAlign: "center" as const, color: subtitleColor, opacity: 1 - subtitleOpacity / 100, WebkitTextStroke: `${Math.max(0.5, subtitleBorder * 0.7)}px ${subtitleBorderColor}`, textShadow: "1px 1px 2px rgba(0,0,0,.55)", background: subtitleBg ? `${subtitleBgColor}${Math.round(subtitleBgOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent", padding: subtitleBg ? "2px 8px" : 0, borderRadius: 4, margin: subtitlePos === "middle" ? 0 : "14px 8px", maxWidth: "94%" }}>SUA LEGENDA</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Voz + idioma — narração no modo Padrão OU "minha narração" no vídeo premium */}
-                {((narration && !premium) || (premium && veoNarration)) && (
-                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Voz</label>
-                      <select value={voice} onChange={(e) => setVoice(e.target.value)} style={sel}>
-                        {voices.map((v) => {
-                          const g = v.gender === "female" ? "feminina" : v.gender === "male" ? "masculina" : v.gender;
-                          const det = [g, v.accent].filter(Boolean).join(", ");
-                          return <option key={v.id} value={v.id}>🎙️ {v.name}{det ? ` — ${det}` : ""}</option>;
-                        })}
-                        {myVoice && <option value={myVoice}>🎙️ Minha voz (clonada)</option>}
-                      </select>
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Idioma</label>
-                      <select value={lang} onChange={(e) => setLang(e.target.value)} style={sel}>
-                        {LANGS.map(([v, label]) => <option key={v} value={v}>🗣️ {label}</option>)}
-                      </select>
-                    </div>
-                    <label className="btn edit" style={{ flex: "none", padding: "9px 12px", cursor: "pointer", fontSize: ".82rem" }} title="Clonar sua voz a partir de uma amostra de áudio">{busy === "voice" ? "Clonando..." : (myVoice ? "↻ Reclonar voz" : "🎙️ Clonar minha voz")}<input type="file" accept="audio/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && clonarVoz(e.target.files[0])} /></label>
-                  </div>
-                )}
-
-                {/* Premium (premium): opção de trocar o áudio nativo pela narração própria */}
-                {premium && (
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <button type="button" onClick={() => setVeoNarration((v) => !v)} style={tgl(veoNarration)} title="Gera o vídeo premium SEM o áudio nativo e coloca a SUA narração (voz) por cima, com legenda">🎙️ Minha narração{veoNarration ? " ✓" : ""}</button>
-                    <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem" }}>{veoNarration ? "Veo mudo + sua voz + legenda (a IA escreve um roteiro curto da referência)." : "Padrão: 1 cena com o áudio nativo do Veo."}</span>
-                  </div>
-                )}
-
+                <Etapa n={1} icone={ImagePlus} titulo="Ponto de partida" ajuda="Só texto, ou uma foto que vira o primeiro quadro">
                 {/* 🖼️ Partir de uma imagem (i2v) — os controles ficam AQUI DENTRO, e não só no
                     card azul acima, porque quem quer "vídeo a partir de foto" olha este painel e
                     não encontrava o botão: ele morava num card separado, e o "+ Upload imagem"
@@ -1841,27 +1762,310 @@ export function Studio({ step }: { step: Step }) {
                       <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
                         🖼️ Gerando <strong>a partir desta imagem</strong> (i2v) — o vídeo começa nela.
                       </span>
-                      <button type="button" className="btn edit" style={{ flex: "none", padding: "7px 12px" }} onClick={limparInput}>✕ Usar só texto</button>
+                      <button type="button" className="btn edit sm" onClick={limparInput}>✕ Usar só texto</button>
                     </>
                   ) : (
                     <>
                       <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
                         🖼️ Quer o vídeo <strong>a partir de uma foto</strong>? Escolha a imagem inicial:
                       </span>
-                      <label className="btn edit" style={{ flex: "none", padding: "7px 12px", cursor: "pointer" }}>
+                      <label className="btn edit sm">
                         {busy === "up-input" ? "Enviando…" : "⬆️ Enviar foto"}
                         <input type="file" accept="image/*" style={{ display: "none" }} disabled={anyBusy} onChange={(e) => e.target.files?.[0] && uploadInput(e.target.files[0])} />
                       </label>
-                      <button type="button" className="btn edit" style={{ flex: "none", padding: "7px 12px" }} onClick={() => setPickerOpen(true)}>🖼️ Da galeria</button>
+                      <button type="button" className="btn edit sm" onClick={() => setPickerOpen(true)}>🖼️ Da galeria</button>
                     </>
                   )}
                 </div>
+                </Etapa>
 
-                {/* Botão único */}
-                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <Etapa n={2} icone={Cpu} titulo="Modelo e qualidade">
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <button type="button" onClick={() => setPremium(false)} className={!premium ? "chip on" : "chip"}><Layers size={14} /> Escolher modelo</button>
+                    {/* "Premium com áudio nativo" escondido em 2026-12-10: o modelo que o engine chama foi retirado pelo provedor (404 em toda tentativa). Volta com PREMIUM_DISPONIVEL quando o engine apontar para o modelo novo. */}
+                    {PREMIUM_DISPONIVEL && <button type="button" onClick={() => setPremium(true)} className={premium ? "chip on" : "chip"} title="Qualidade Premium (premium): 1 cena com áudio nativo"><Star size={14} /> Premium com áudio nativo</button>}
+                  </div>
+                  {!premium && (
+                    <div style={GRADE}>
+                      {videoModels.length > 1 && (
+                        <Campo icone={Layers} rotulo="Modelo" largo>
+                          <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} style={sel} title="Modelo de IA do vídeo — cada um tem qualidade e custo diferentes">
+                            {/* Separados por onde rodam, igual ao card de Imagem e ao Personagem (lib/gruposModelo.ts). */}
+                            {gruposDeModelo(videoModels, nomeModelo).map(([grupo, itens]) => (
+                              <optgroup key={grupo} label={grupo}>
+                                {itens.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </Campo>
+                      )}
+                  {!premium && selVideoModel?.qualities && selVideoModel.qualities.length > 1 && (
+                    <Campo icone={Gem} rotulo="Qualidade">
+                      <select value={videoQuality} onChange={(e) => setVideoQuality(e.target.value)} style={sel} title="Resolução — mais alta = melhor qualidade e mais créditos">
+                        {selVideoModel.qualities.map((q) => {
+                          const p = duration === "10" ? q.p10 : q.p5;
+                          return <option key={q.key} value={q.key}>{q.label}{p != null ? ` · ${p} créd` : ""}</option>;
+                        })}
+                      </select>
+                    </Campo>
+                  )}
+                    </div>
+                  )}
+                {/* Premium (premium): opção de trocar o áudio nativo pela narração própria */}
+                {premium && (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <button type="button" onClick={() => setVeoNarration((v) => !v)} className={veoNarration ? "chip on" : "chip"} title="Gera o premium SEM o áudio nativo e coloca a SUA narração (voz) por cima, com legenda">🎙️ Minha narração{veoNarration ? " ✓" : ""}</button>
+                    <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem" }}>{veoNarration ? "premium mudo + sua voz + legenda (a IA escreve um roteiro curto da referência)." : "Padrão: 1 cena com o áudio nativo do premium."}</span>
+                  </div>
+                )}
+                </Etapa>
+
+                <Etapa n={3} icone={Film} titulo="Formato e duração">
+                  <div style={GRADE}>
+                    <Campo icone={Ratio} rotulo="Formato">
+                      <select value={vidAspect} onChange={(e) => setVidAspect(e.target.value)} disabled={premium} style={{ ...sel, opacity: premium ? 0.55 : 1 }} title="Vertical (9:16) ou horizontal (16:9)">
+                        {VID_ASPECTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      </select>
+                    </Campo>
+                    {secao !== "video" && (
+                      <Campo icone={Layers} rotulo={`Cenas (1–${maxScenes})`}>
+                        <input type="number" min={1} max={maxScenes} value={effScenes} disabled={premium}
+                          onChange={(e) => setScenes(Math.max(1, Math.min(maxScenes, Number(e.target.value) || 1)))}
+                          style={{ ...sel, backgroundImage: "none", opacity: premium ? 0.55 : 1 }} title={`Quantas cenas/clipes o vídeo terá (1 = curto; até ${maxScenes} para ~5 min). Cada cena gasta uma geração.`} />
+                      </Campo>
+                    )}
+                    <Campo icone={Clock} rotulo="Duração de cada clipe">
+                      <select value={duration} onChange={(e) => setDuration(e.target.value)} style={sel} title="Duração (em segundos) de cada cena/clipe">
+                        {DURATIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      </select>
+                    </Campo>
+                  </div>
+                <p className="txt" style={{ color: "var(--muted)", fontSize: ".75rem", margin: "-4px 0 0" }}>
+                  ⏳ Duração total ≈ <strong style={{ color: "var(--peach)" }}>{totalSec >= 60 ? `${Math.floor(totalSec / 60)}min${totalSec % 60 ? ` ${totalSec % 60}s` : ""}` : `${totalSec}s`}</strong> ({effScenes} {effScenes === 1 ? "cena" : "cenas"} × {duration}s · máx 5 min){narration && !premium ? " · com narração, cada cena se ajusta à fala (pode variar)" : ""}
+                  {videoCost != null && <span style={{ color: "var(--green)" }}> · 💎 {videoCost} créd{effScenes > 1 && perClip != null ? ` (${perClip}×${effScenes})` : ""}</span>}
+                  {effScenes >= 6 && <span style={{ color: "#f59e0b" }}> · ⚠️ {effScenes} cenas = {effScenes} gerações de IA (mais tempo e custo)</span>}
+                </p>
+                </Etapa>
+
+                <Etapa n={4} icone={Palette} titulo="Visual" ajuda={premium ? "No Premium só a técnica vale" : "Como é filmado, a direção e a cor"}>
+                  <div style={GRADE}>
+                    <Campo icone={Brush} rotulo="Técnica">
+                      <select value={vidStyle} onChange={(e) => setVidStyle(e.target.value)} style={sel} title="Como o vídeo é filmado: cinematográfico, dinâmico, anime, 3D…">
+                        {emOrdem(VIDEO_STYLES, ([, label]) => label).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      </select>
+                    </Campo>
+                    {!premium && gruposVid.length > 0 && (
+                      <Campo icone={Shapes} rotulo="Categoria">
+                        <CategoriaSelect value={categoriaVid} onChange={escolherCatVid} grupos={gruposVid} style={sel} />
+                      </Campo>
+                    )}
+                    {!premium && (
+                      <Campo icone={Sparkles} rotulo="Estilo">
+                        <EstiloSelect
+                          value={vidEstiloSel} onChange={escolherEstiloVid} grupos={gruposVid} categoria={categoriaVid} style={sel} semNenhum
+                          vazio="Automático (cinematográfico)"
+                          title="Movimento de câmera, ritmo e look, dentro da categoria escolhida ('Formato' define a estrutura: gancho, produto 360°…). Crie os seus na aba Prompts."
+                        />
+                      </Campo>
+                    )}
+                    {!premium && (
+                      <Campo icone={Palette} rotulo="Cor">
+                        <select value={grade} onChange={(e) => setGrade(e.target.value)} style={sel} title="Acabamento visual da montagem (color grade)">
+                          {GRADE_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                        </select>
+                      </Campo>
+                    )}
+                    {personagens.length > 0 && (
+                      <Campo icone={UserRound} rotulo="Personagem">
+                        <select value={genChar} onChange={(e) => setGenChar(e.target.value)} style={sel} title="Trava a identidade do personagem no clipe (o servidor injeta o lock no prompt). É o mesmo personagem escolhido no card de Imagem.">
+                          <option value="">Nenhum</option>
+                          {personagens.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+                        </select>
+                      </Campo>
+                    )}
+                  </div>
+                  {!premium && (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button type="button" onClick={() => setGrain((v) => !v)} className={grain ? "chip on" : "chip"} title="Ruído de filme sutil (grain), junto do color grade"><Film size={14} /> Grão de filme{grain ? " ✓" : ""}</button>
+                    </div>
+                  )}
+                {vidEstiloSel === "custom" && !premium && (
+                  <textarea
+                    className="txt"
+                    value={vidPersonaText}
+                    onChange={(e) => setVidPersonaText(e.target.value)}
+                    rows={3}
+                    placeholder="Ex.: Câmera na mão com micro-tremor, dolly lento de aproximação, corte no beat, grade teal and orange."
+                    style={{ width: "100%", resize: "vertical" }}
+                  />
+                )}
+                </Etapa>
+
+                <Etapa n={5} icone={PenLine} titulo="Prompt">
+                {/* Prompt do vídeo (opcional) — gerado SÓ sob demanda, já no formato/duração escolhidos */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>Prompt do vídeo (opcional)</label>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button className="btn edit sm" onClick={() => setPromptTarget("video")} title="Carregar da aba Prompts">📂</button>
+                      <button className="btn edit sm" onClick={() => salvarPrompt(videoPrompt, "Prompt de vídeo")} title="Salvar na aba Prompts">💾</button>
+                      {draftId && (research?.summary || research?.answer) && <Modelo kind="text" title="Modelo de IA que escreve o prompt" />}
+                      {draftId && (research?.summary || research?.answer) && (
+                        <button className="btn edit sm" disabled={anyBusy} onClick={() => gerarPrompt("video")} title="Gera um prompt de vídeo a partir da referência, já no formato/duração escolhidos — cada clique varia">{busy === "vidprompt" ? "Gerando…" : "🎲 Gerar prompt de vídeo"}</button>
+                      )}
+                    </div>
+                  </div>
+                  <AutoTextarea value={videoPrompt} onChange={setVideoPrompt} minHeight={70} style={{ ...inp, lineHeight: 1.5, fontFamily: "inherit" }} placeholder="ex: a empresária caminhando pela loja, câmera acompanhando, luz natural, ritmo dinâmico" />
+                </div>
+                </Etapa>
+
+                {!premium && (
+                  <Etapa n={6} icone={AudioLines} titulo="Som e legenda" ajuda="Cada opção ligada aumenta tempo e custo">
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button type="button" onClick={() => setNarration((v) => !v)} className={narration ? "chip on" : "chip"} title="Adiciona voz narrando o conteúdo"><Mic size={14} /> Narração{narration ? " ✓" : ""}</button>
+                      <button type="button" onClick={() => setSubtitles((v) => !v)} className={subtitles ? "chip on" : "chip"} title="Legenda na tela (permitida mesmo sem narração)"><Captions size={14} /> Legenda{subtitles ? " ✓" : ""}</button>
+                      <button type="button" onClick={() => setMusic((v) => !v)} className={music ? "chip on" : "chip"} title="Trilha musical de fundo"><Music size={14} /> Música{music ? " ✓" : ""}</button>
+                    </div>
+                {/* Voz + idioma — narração no modo Padrão OU "minha narração" no premium */}
+                {((narration && !premium) || (premium && veoNarration)) && (
+                  <NarradorSeletor lang={lang} value={voice} onChange={setVoice} texto={videoPrompt}
+                    extra={myVoice ? { id: myVoice, name: "Minha voz (clonada)" } : undefined}
+                    antes={
+                      <Campo icone={Languages} rotulo="Idioma">
+                        <select value={lang} onChange={(e) => setLang(e.target.value)} style={SEL} title="Idioma da narração. Em inglês, o narrador passa a ser uma voz de inglês.">
+                        {LANGS.map(([v, label]) => <option key={v} value={v}>🗣️ {label}</option>)}
+                        </select>
+                      </Campo>
+                    }
+                    acoes={<label className="btn edit sm" title="Clonar sua voz a partir de uma amostra de áudio">{busy === "voice" ? "Clonando..." : (myVoice ? "↻ Reclonar voz" : "🎙️ Clonar minha voz")}<input type="file" accept="audio/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && clonarVoz(e.target.files[0])} /></label>} />
+                )}
+                {/* Estilo da legenda — só no modo Padrão com Legenda ligada. O vídeo já sai com a legenda
+                    no visual escolhido; o ajuste fino fica pro pós-processamento. Espelha o Histórias. */}
+                {subtitles && !premium && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--line)", borderRadius: 10, background: "var(--bg2)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }} title="Onde a legenda aparece no vídeo">
+                      <span className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>Legenda:</span>
+                      <div style={{ display: "flex", border: "1px solid var(--line)", borderRadius: 16, overflow: "hidden" }}>
+                        {([["top", "⬆️ Em cima"], ["middle", "⏺️ Meio"], ["bottom", "⬇️ Embaixo"]] as const).map(([v, lbl]) => {
+                          const on = subtitlePos === v;
+                          return <button key={v} type="button" onClick={() => setSubtitlePos(v)} className={on ? "seg-item on" : "seg-item"}>{lbl}</button>;
+                        })}
+                      </div>
+                    </div>
+                    {/* 🎞️ ANIMAÇÃO DA LEGENDA — estava IMPLEMENTADA de ponta a ponta e inalcançável:
+                        o engine aceita subtitleAnim/subtitleAccentColor em /v1/video, o Studio já
+                        mandava os dois (ver gerarMidia), mas `setSubtitleAnim` nunca era chamado —
+                        não existia controle nenhum, então o preset ficava "" pra sempre e a legenda
+                        saía sempre queimada. Faltava só isto aqui. */}
+                    <div className="leg-grade">
+                      <label className="leg-campo" title="Queimada: o texto entra fixo no vídeo. Os presets animam a legenda palavra a palavra (estilo Reels/TikTok), realçando a que está sendo falada.">
+                        <span style={{ color: "var(--muted)" }}>Animação</span>
+                        <select value={subtitleAnim} onChange={(e) => setSubtitleAnim(e.target.value)} style={SEL_SM}>
+                          <option value="">Queimada (fixa)</option>
+                          <option value="pop">Pop</option>
+                          <option value="karaoke">Karaokê</option>
+                          <option value="bounce">Bounce</option>
+                        </select>
+                      </label>
+                      {/* A cor de realce só existe no modo animado (é a palavra ATIVA) — fora dele
+                          seria um controle sem efeito, que é o bug que acabamos de corrigir. */}
+                      {subtitleAnim && (
+                        <label className="leg-campo" title="Cor da palavra que está sendo falada naquele instante">
+                          <span style={{ color: "var(--muted)" }}>Realce</span>
+                          <input type="color" value={subtitleAccentColor} onChange={(e) => setSubtitleAccentColor(e.target.value)} />
+                        </label>
+                      )}
+                    </div>
+                    {/* fonte · tamanho · cor · borda (+cor) · transparência */}
+                    <div className="leg-grade">
+                      <label className="leg-campo" title="Fonte da legenda">
+                        <span style={{ color: "var(--muted)" }}>Fonte</span>
+                        <select value={subtitleFont} onChange={(e) => setSubtitleFont(e.target.value)} style={SEL_SM}>
+                          <option value="sans">Padrão</option>
+                          <option value="serif">Serifada</option>
+                          <option value="mono">Mono</option>
+                          <option value="dejavu">Suave</option>
+                          <option value="dejavu-serif">Clássica</option>
+                          <option value="noto">Universal</option>
+                        </select>
+                      </label>
+                      <label className="leg-campo" title="Tamanho da fonte da legenda">
+                        <span style={{ color: "var(--muted)" }}>Tamanho</span>
+                        <input type="range" min={12} max={56} value={subtitleSize} onChange={(e) => setSubtitleSize(Number(e.target.value))} style={{ width: 100 }} />
+                        <span style={{ color: "var(--muted)", minWidth: 24, textAlign: "right" }}>{subtitleSize}</span>
+                      </label>
+                      <label className="leg-campo" title="Cor do texto da legenda">
+                        <span style={{ color: "var(--muted)" }}>Cor</span>
+                        <input type="color" value={subtitleColor} onChange={(e) => setSubtitleColor(e.target.value)} />
+                      </label>
+                      <label className="leg-campo" title="Espessura do contorno do texto (1..10)">
+                        <span style={{ color: "var(--muted)" }}>Borda</span>
+                        <input type="range" min={1} max={10} value={subtitleBorder} onChange={(e) => setSubtitleBorder(Number(e.target.value))} style={{ width: 80 }} />
+                        <span style={{ color: "var(--muted)", minWidth: 16, textAlign: "right" }}>{subtitleBorder}</span>
+                      </label>
+                      <label className="leg-campo" title="Cor do contorno da legenda">
+                        <span style={{ color: "var(--muted)" }}>Cor borda</span>
+                        <input type="color" value={subtitleBorderColor} onChange={(e) => setSubtitleBorderColor(e.target.value)} />
+                      </label>
+                      <label className="leg-campo" title="Transparência do texto (0 = opaco)">
+                        <span style={{ color: "var(--muted)" }}>Transp.</span>
+                        <input type="range" min={0} max={90} value={subtitleOpacity} onChange={(e) => setSubtitleOpacity(Number(e.target.value))} style={{ width: 80 }} />
+                        <span style={{ color: "var(--muted)", minWidth: 30, textAlign: "right" }}>{subtitleOpacity}%</span>
+                      </label>
+                    </div>
+                    {/* Fundo (caixa) atrás do texto — opcional — + prévia ao vivo */}
+                    <div className="leg-grade">
+                      <label className="leg-campo" title="Desenha uma caixa atrás do texto (melhora a leitura sobre fundos claros)">
+                        <input type="checkbox" checked={subtitleBg} onChange={(e) => setSubtitleBg(e.target.checked)} />
+                        <span style={{ color: "var(--muted)" }}>Fundo (caixa)</span>
+                      </label>
+                      {subtitleBg && (
+                        <>
+                          <label className="leg-campo" title="Cor da caixa">
+                            <span style={{ color: "var(--muted)" }}>Cor fundo</span>
+                            <input type="color" value={subtitleBgColor} onChange={(e) => setSubtitleBgColor(e.target.value)} />
+                          </label>
+                          <label className="leg-campo" title="Opacidade da caixa (100 = sólida)">
+                            <span style={{ color: "var(--muted)" }}>Opacidade</span>
+                            <input type="range" min={10} max={100} value={subtitleBgOpacity} onChange={(e) => setSubtitleBgOpacity(Number(e.target.value))} style={{ width: 90 }} />
+                            <span style={{ color: "var(--muted)", minWidth: 30, textAlign: "right" }}>{subtitleBgOpacity}%</span>
+                          </label>
+                        </>
+                      )}
+                      {/* Prévia da legenda em ESCALA REAL: quadro na PROPORÇÃO do vídeo com altura
+                          288px — a MESMA régua da legenda queimada (FontSize sobre PlayRes 288).
+                          O tamanho/posição relativos são os do vídeo final (a prévia antiga, fonte
+                          ×0,5 sem quadro, enganava). */}
+                      <div style={{ gridColumn: "1 / -1", minHeight: 64, padding: "14px 12px", borderRadius: 10, border: "1px dashed var(--line2)", background: "repeating-conic-gradient(#2a2420 0% 25%, #231e1b 0% 50%) 50% / 16px 16px", display: "flex", alignItems: "center", justifyContent: "center" }} title="Como a legenda vai aparecer: fonte, tamanho, cor, borda e caixa">
+                        <span style={{ fontFamily: ({ sans: "sans-serif", serif: "serif", mono: "monospace", dejavu: "sans-serif", "dejavu-serif": "serif", noto: "sans-serif" } as Record<string, string>)[subtitleFont] || "sans-serif", fontSize: subtitleSize, lineHeight: 1.2, fontWeight: 700, textAlign: "center" as const, color: subtitleColor, opacity: 1 - subtitleOpacity / 100, WebkitTextStroke: `${Math.max(0.5, subtitleBorder * 0.7)}px ${subtitleBorderColor}`, textShadow: "1px 1px 2px rgba(0,0,0,.55)", background: subtitleBg ? `${subtitleBgColor}${Math.round(subtitleBgOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent", padding: subtitleBg ? "2px 8px" : 0, borderRadius: 4, maxWidth: "94%" }}>SUA LEGENDA</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                    {subtitles && !narration && <p className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", margin: 0 }}>Sem narração, a legenda usa um tempo estimado por cena.</p>}
+                  </Etapa>
+                )}
+                {premium && (
+                  <>
+                {/* Voz + idioma — narração no modo Padrão OU "minha narração" no premium */}
+                {((narration && !premium) || (premium && veoNarration)) && (
+                  <NarradorSeletor lang={lang} value={voice} onChange={setVoice} texto={videoPrompt}
+                    extra={myVoice ? { id: myVoice, name: "Minha voz (clonada)" } : undefined}
+                    antes={
+                      <Campo icone={Languages} rotulo="Idioma">
+                        <select value={lang} onChange={(e) => setLang(e.target.value)} style={SEL} title="Idioma da narração. Em inglês, o narrador passa a ser uma voz de inglês.">
+                        {LANGS.map(([v, label]) => <option key={v} value={v}>🗣️ {label}</option>)}
+                        </select>
+                      </Campo>
+                    }
+                    acoes={<label className="btn edit sm" title="Clonar sua voz a partir de uma amostra de áudio">{busy === "voice" ? "Clonando..." : (myVoice ? "↻ Reclonar voz" : "🎙️ Clonar minha voz")}<input type="file" accept="audio/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && clonarVoz(e.target.files[0])} /></label>} />
+                )}
+                  </>
+                )}
+
+                <div style={RODAPE}>
                   <button
-                    className="btn ok"
-                    style={{ flex: "none", padding: "10px 18px" }}
+                    className="btn ok auto"
                     disabled={anyBusy}
                     onClick={() => gerarMidia("video", {
                       imageUrl: inputImageUrl || undefined,
@@ -1875,35 +2079,57 @@ export function Studio({ step }: { step: Step }) {
                       },
                     })}
                     title="Gera o vídeo com as opções selecionadas"
-                  >{busy === "video" ? "⏳ Gerando vídeo… (aguarde)" : "🎬 Gerar vídeo"}</button>
+                  >{busy === "video" ? "⏳ Gerando vídeo… (aguarde)" : <><Clapperboard size={15} /> Gerar vídeo</>}</button>
+                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {premium
+                    ? <span className="badge" title="Qualidade Premium: 1 cena com áudio nativo, por uma rota própria — o modelo do seletor não se aplica.">⭐ Premium · áudio nativo</span>
+                    : selVideoModel && (
+                      <span className="badge" title={ajudaMotor(selVideoModel)}>
+                        {rotuloModelo(selVideoModel)}{perClip != null ? ` · ${perClip} créditos/clipe` : ""}
+                      </span>
+                    )}
+                  </span>
                 </div>
-
-                {/* Avisos de custo/tempo */}
-                <p className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", margin: 0 }}>
-                  Cada opção ligada aumenta tempo e custo. Sem narração, a legenda usa um tempo estimado por cena.
-                </p>
               </div>
             );
           })()}
 
           {/* 🎵 Gerar música (RedFox AI · Música) */}
-          <div style={{ ...card, borderColor: "rgba(236,72,153,.4)" }}>
-            <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>🎵 Gerar música</strong>
-            <p className="txt" style={{ color: "var(--muted)", margin: "4px 0 10px", fontSize: ".82rem" }}>Trilha ou tema original a partir de uma descrição (estilo, mood). Aparece na galeria como áudio.</p>
-            <textarea value={musicPrompt} onChange={(e) => setMusicPrompt(e.target.value)} placeholder="Ex.: indie folk melancólico, violão suave, clima introspectivo" rows={2} style={{ width: "100%", resize: "vertical", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "transparent", color: "var(--fg)", fontSize: ".85rem", boxSizing: "border-box" }} />
-            <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 8 }}>
-              <label className="txt" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer" }} title="Sem vocais (só instrumental)">
-                <input type="checkbox" checked={musicInstrumental} onChange={(e) => setMusicInstrumental(e.target.checked)} />
-                <span style={{ color: "var(--muted)" }}>Instrumental (sem vocais)</span>
-              </label>
-              <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={() => gerarMusica()}>{busy === "music" ? "⏳ Gerando música…" : "🎵 Gerar música"}</button>
+          {ver("musica") && <div style={{ ...card, borderColor: "rgba(236,72,153,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ ...ICONE_CARD, background: "rgba(236,72,153,.18)", color: "#f472b6" }}><Music size={18} /></span>
+              <strong style={{ fontSize: "1.02rem" }}>Música</strong>
             </div>
-          </div>
+            <Etapa n={1} icone={PenLine} titulo="Como é a música" ajuda="Estilo, clima e instrumentos">
+              <textarea value={musicPrompt} onChange={(e) => setMusicPrompt(e.target.value)} placeholder="Ex.: indie folk melancólico, violão suave, clima introspectivo" rows={2} style={{ ...INP, resize: "vertical" }} />
+            </Etapa>
+            <Etapa n={2} icone={Cpu} titulo="Modelo e voz">
+              {musicasDisponiveis.length > 0 && (
+                <div style={GRADE}>
+                  <Campo icone={Cpu} rotulo="Modelo">
+                    <select value={musicModel} onChange={(e) => setMusicModel(e.target.value)} disabled={anyBusy} title="Modelo da música" style={SEL}>
+                      <option value="">Padrão (nuvem)</option>
+                      {musicasDisponiveis.map((m) => <option key={m.slug} value={m.slug}>{nomeModelo(m)}</option>)}
+                    </select>
+                  </Campo>
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button type="button" onClick={() => setMusicInstrumental(!musicInstrumental)} className={musicInstrumental ? "chip on" : "chip"} title="Sem vocais (só instrumental)">
+                  <Music size={14} /> Instrumental{musicInstrumental ? " ✓" : ""}
+                </button>
+              </div>
+            </Etapa>
+            <div style={RODAPE}>
+              <button className="btn ok auto" disabled={anyBusy} onClick={() => gerarMusica()}><Music size={16} /> {busy === "music" ? "Gerando música…" : "Gerar música"}</button>
+              <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>A música vai para a Galeria como áudio.</span>
+            </div>
+          </div>}
 
           {/* 🎠 CARROSSEL — plano editorial revisável e só depois o render dos slides.
               Vive em componente próprio porque tem estado e polling próprios: o plano é uma
               geração de texto e o render é uma fila de N imagens com a capa na frente. */}
-          <Carrossel
+          {ver("carrossel") && <Carrossel
             draftId={draftId}
             card={card}
             onDraft={adotarDraft}
@@ -1912,47 +2138,50 @@ export function Studio({ step }: { step: Step }) {
               const rr = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
               if (rr?.ok) setMedia(rr.draft.media || []);
             }}
-          />
+          />}
 
           {/* 🎞️ MOTION — tela estática → aprovação → MP4 de motion graphics.
               Não se anima do nada: primeiro existe um quadro com todos os elementos dentro, e só
               depois de aprovado é que ele vira clipe. Animar de texto puro devolve movimento
               genérico; animar de um quadro aprovado devolve a peça do usuário se mexendo. */}
           {/* 📰 O card VOX que ficava aqui virou a aba própria /video (components/video/VideoStudio.tsx). */}
-          {(() => {
-            const sel = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".82rem" } as const;
+          {ver("motion") && (() => {
+            const sel = SEL;
             const estrutura = MOTION_STRUCTURES.find(([v]) => v === motionStruct);
             return (
-              <div style={{ ...card, borderColor: "rgba(245,158,11,.4)", display: "flex", flexDirection: "column", gap: 12 }}>
-                <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>🎞️ Motion</strong>
+              <div style={{ ...card, borderColor: "rgba(245,158,11,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <span style={{ ...ICONE_CARD, background: "rgba(245,158,11,.18)", color: "#fbbf24" }}><Shapes size={18} /></span>
+                  <strong style={{ fontSize: "1.02rem" }}>Motion</strong>
+                </div>
                 <p className="txt" style={{ color: "var(--muted)", margin: "-4px 0 0", fontSize: ".82rem" }}>
                   Gera uma <strong>tela estática</strong> com todos os elementos da peça. Você aprova, e ela vira um MP4 de motion graphics — camadas entrando uma a uma, segunda composição, quadro limpo no fim.
                 </p>
+                <Etapa n={1} icone={PenLine} titulo="O que a peça mostra">
                 <textarea value={motionDesc} onChange={(e) => setMotionDesc(e.target.value)} rows={2}
                   placeholder="Ex.: como um pedido chega até a sua porta — do clique à entrega"
-                  style={{ width: "100%", resize: "vertical", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "transparent", color: "var(--fg)", fontSize: ".85rem", boxSizing: "border-box" }} />
-                <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Estrutura</label>
+                  style={{ ...INP, resize: "vertical" }} />
+                </Etapa>
+                <Etapa n={2} icone={Shapes} titulo="Estrutura, técnica e modelos">
+                <div style={GRADE}>
+                  <Campo icone={Shapes} rotulo="Estrutura">
                     <select value={motionStruct} onChange={(e) => setMotionStruct(e.target.value)} style={sel} title="Como a peça se move. Cada estrutura é um roteiro de tempos montado pelo servidor — você escolhe a intenção, não o prompt.">
                       {MOTION_STRUCTURES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                     </select>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {/* Mesma Técnica do card de Imagem, de propósito: motion não precisa de catálogo
+                  </Campo>
+                  {/* Mesma Técnica do card de Imagem, de propósito: motion não precisa de catálogo
                         próprio de estilo, e é na técnica que o look se trava. */}
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Técnica</label>
+                    <Campo icone={Brush} rotulo="Técnica">
                     <select value={motionStyle} onChange={(e) => setMotionStyle(e.target.value)} style={sel} title="Do que a peça é feita. A colagem editorial é a linguagem do jornalismo explicativo em motion graphics.">
-                      {STYLES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      {emOrdem(STYLES, ([, label]) => label).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                     </select>
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Formato</label>
+                  </Campo>
+                  <Campo icone={Ratio} rotulo="Formato">
                     <select value={motionAspect} onChange={(e) => setMotionAspect(e.target.value)} style={sel} title="Proporção da peça">
                       <option value="9:16">🖼️ 9:16 vertical</option>
                       <option value="16:9">🖼️ 16:9 horizontal</option>
                     </select>
-                  </div>
+                  </Campo>
                   {/* MODELOS do motion, à vista no próprio card. Eles sempre foram enviados
                       (imageModel na tela, videoModel na animação), mas os selects moravam nos cards
                       de Imagem e Vídeo, lá em cima: quem estava no Motion não via com o que estava
@@ -1963,52 +2192,64 @@ export function Studio({ step }: { step: Step }) {
                     rotulo="Modelo da tela"
                     desabilitadoPor={motionBase ? "A tela veio da sua imagem — não há geração a fazer." : undefined} />
                   {videoModels.length > 1 && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                      <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Modelo da animação</label>
+                    <Campo icone={Cpu} rotulo="Modelo da animação">
                       <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} style={sel} title="Modelo que ANIMA a tela aprovada (passo 2) — é onde o custo do motion mora. Mesmo seletor do card de Vídeo.">
-                        {videoModels.map((m) => <option key={m.slug} value={m.slug}>{marcaMotor(m)} · {nomeModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
+                        {videoModels.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
                       </select>
-                    </div>
+                    </Campo>
                   )}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Duração · {motionSecs}s</label>
+                  <Campo icone={Clock} rotulo={`Duração · ${motionSecs}s`}>
                     <input type="range" min={MOTION_DUR_MIN} max={MOTION_DUR_MAX} value={motionSecs}
-                      onChange={(e) => setMotionSecs(Number(e.target.value))} style={{ width: 150 }}
+                      onChange={(e) => setMotionSecs(Number(e.target.value))} style={{ width: "100%", height: 40, accentColor: "var(--red)" }}
                       title="Duração do clipe (4 a 15s — o limite do modelo de vídeo). O servidor entrega a duração mais próxima que o motor produz e avisa qual foi." />
-                  </div>
+                  </Campo>
                 </div>
                 {motionStruct === "cartelas" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Frases (uma por linha, até 6)</label>
+                  <Campo icone={PenLine} rotulo="Frases (uma por linha, até 6)">
                     <textarea value={motionLines} onChange={(e) => setMotionLines(e.target.value)} rows={3}
                       placeholder={"Você não precisa de mais tempo.\nVocê precisa de menos ruído.\nComece hoje."}
-                      style={{ width: "100%", resize: "vertical", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "transparent", color: "var(--fg)", fontSize: ".85rem", boxSizing: "border-box" }} />
-                  </div>
+                      style={{ ...INP, resize: "vertical" }} />
+                  </Campo>
                 )}
                 {estrutura && <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>{estrutura[2]}</span>}
+                </Etapa>
                 {/* Motor da tela — o card já mandava `imageModel` ao servidor, mas não deixava
                     escolher: a decisão ficava presa no default da aba Imagem. Com imagem de
                     partida a escolha não se aplica (a tela já existe, não há o que gerar). */}
+                <Etapa n={3} icone={ImagePlus} titulo="Imagem de partida" ajuda="Opcional: a sua imagem já vira a tela, sem gerar nada">
                 <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Imagem de partida</label>
+                  <>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <button type="button" className="btn edit" style={{ flex: "none", padding: "8px 12px" }} onClick={() => setMotionEscolher(true)}
-                        title="Usar uma imagem da galeria ou do computador em vez de gerar a tela">
-                        {motionBase ? "Trocar imagem" : "🖼️ Escolher imagem"}
+                      <button type="button" className="btn edit sm" onClick={() => setMotionEscolher(true)}
+                        title={motionTela ? "Põe mais uma imagem na fila: ela abre sozinha depois que você aprovar a tela atual" : "Usar uma imagem da galeria ou do computador: ela já vira a tela, sem gerar nada"}>
+                        {motionTela ? "➕ Mais uma imagem" : "🖼️ Escolher imagem"}
                       </button>
-                      {motionBase && (
-                        <button type="button" className="btn" style={{ flex: "none", padding: "8px 10px" }} onClick={() => setMotionBase("")}
-                          title="Voltar a gerar a tela pelo texto">Limpar</button>
+                      {(motionBase || motionFila.length > 0) && (
+                        <button type="button" className="btn sm"
+                          onClick={() => { setMotionBase(""); setMotionFila([]); if (motionBase && motionTela === motionBase) setMotionTela(null); }}
+                          title="Tira as imagens e volta a gerar a tela pelo texto">Limpar</button>
                       )}
                     </div>
-                  </div>
+                  </>
                 </div>
                 {motionBase && (
                   <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>
-                    A tela virá da sua imagem — o texto acima segue valendo para a ANIMAÇÃO, não para desenhar o quadro.
+                    A tela vem da sua imagem: o texto acima vale para a ANIMAÇÃO, não para desenhar o quadro.
                   </span>
                 )}
+                {motionFila.length > 0 && (
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>Na fila ({motionFila.length}):</span>
+                    {motionFila.map((u, i) => (
+                      <button key={u + i} type="button" onClick={() => setMotionFila((f) => f.filter((_, j) => j !== i))}
+                        title="Tirar da fila" style={{ padding: 0, border: "1px solid var(--line2)", borderRadius: 6, background: "none", cursor: "pointer" }}>
+                        <img src={u} alt="" style={{ height: 44, display: "block", borderRadius: 5 }} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                </Etapa>
+                <Etapa n={4} icone={Clapperboard} titulo="Aprovar a tela e animar" ajuda="A tela custa uma imagem; o vídeo só é cobrado depois de aprovar">
                 {/* FICHA DA PEÇA — o que sai no fim, à vista antes de gastar. O motion não dizia o
                     tamanho nem quanto ia durar: o operador só descobria na galeria. */}
                 <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>
@@ -2019,21 +2260,26 @@ export function Studio({ step }: { step: Step }) {
                 {motionClipes.length > 0 && (
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 8 }}>
                     <span className="txt" style={{ fontSize: ".8rem" }}>🎬 Sequência: {motionClipes.length} clipe{motionClipes.length > 1 ? "s" : ""}</span>
-                    <button type="button" className="btn ok" style={{ flex: "none", padding: "7px 12px" }}
+                    <button type="button" className="btn ok sm"
                       disabled={anyBusy || motionClipes.length < 2} onClick={juntarMotion}
                       title={motionClipes.length < 2 ? "Gere pelo menos 2 clipes para juntar" : "Monta os clipes na ordem num vídeo só. Não gasta crédito de IA — os clipes já foram pagos."}>
                       {busy === "motion-join" ? "Juntando…" : "🎬 Juntar num vídeo"}
                     </button>
-                    <button type="button" className="btn" style={{ flex: "none", padding: "7px 10px" }} onClick={() => setMotionClipes([])}
+                    <button type="button" className="btn sm" onClick={() => setMotionClipes([])}
                       title="Esvazia a fila. Os clipes continuam na galeria.">Limpar fila</button>
                   </div>
                 )}
                 <EscolherImagem aberto={motionEscolher} onFechar={() => setMotionEscolher(false)}
-                  titulo="Imagem de partida do motion" onEscolher={(u) => { setMotionBase(u); setMotionEscolher(false); }} />
+                  titulo="Imagem de partida do motion" onEscolher={(u) => {
+                    setMotionEscolher(false);
+                    // Sem tela aberta: a imagem JÁ é a tela (abre a aprovação na hora). Com tela aberta: vai pra fila.
+                    if (motionTela) setMotionFila((f) => [...f, u]);
+                    else { setMotionBase(u); setMotionTela(u); setMsg("🎞️ Tela da sua imagem: confira e aprove para animar."); }
+                  }} />
                 {!motionTela ? (
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={gerarTelaMotion}>
-                      {busy === "motion-tela" ? "Gerando a tela…" : motionBase ? "🎞️ Usar esta tela" : "🎞️ Gerar a tela"}
+                    <button className="btn ok auto" disabled={anyBusy} onClick={gerarTelaMotion}>
+                      {busy === "motion-tela" ? "Gerando a tela…" : motionBase ? "Abrir a tela" : "Gerar a tela"}
                     </button>
                     <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>Custa uma imagem. O vídeo só é cobrado depois que você aprovar.</span>
                   </div>
@@ -2045,30 +2291,61 @@ export function Studio({ step }: { step: Step }) {
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 220 }}>
                       <span className="txt" style={{ fontSize: ".82rem" }}>Esta é a tela que vai ser animada. Confira os elementos — o clipe só os revela, move e remove; não redesenha nada.</span>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={animarTelaMotion}>
+                        <button className="btn ok auto" disabled={anyBusy} onClick={animarTelaMotion}>
                           {busy === "motion-clip" ? "Animando…" : "✅ Aprovar e animar"}
                         </button>
-                        <button className="btn edit" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={() => { setMotionTela(null); setMsg(null); }} title="Descarta esta tela e volta aos campos. Não cobra vídeo.">↺ Refazer</button>
+                        <button className="btn edit auto" disabled={anyBusy} onClick={() => { setMotionTela(null); setMsg(null); }} title="Descarta esta tela e volta aos campos. Não cobra vídeo.">↺ Refazer</button>
                       </div>
                     </div>
                   </div>
                 )}
+                </Etapa>
               </div>
             );
           })()}
 
           {/* ✂️ Shorts Clipper: vídeo longo → vários shorts */}
-          <div style={{ ...card, borderColor: "rgba(124,58,237,.4)" }}>
-            <strong>✂️ Clipar vídeo longo → shorts</strong>
-            <p className="txt" style={{ color: "var(--muted)", margin: "4px 0 10px" }}>Cole a URL de um vídeo (MP4) ou suba o arquivo em &quot;+ Arquivar vídeo&quot;, na barra da galeria abaixo. A IA transcreve, acha os melhores trechos e gera shorts 9:16 legendados. (Pro)</p>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input style={{ ...inp, flex: 1, minWidth: 240 }} placeholder="https://.../video-longo.mp4" value={clipUrl} onChange={(e) => setClipUrl(e.target.value)} />
-              <select value={clipN} onChange={(e) => setClipN(Number(e.target.value))} style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".88rem" }}>
-                {[1, 2, 3, 4, 5].map((k) => <option key={k} value={k}>{k} short{k > 1 ? "s" : ""}</option>)}
-              </select>
-              <button className="btn ok" style={{ flex: "none", padding: "9px 16px" }} disabled={anyBusy} onClick={clipar}>{busy === "clip" ? "Cortando..." : "✂️ Gerar shorts"}</button>
+          {ver("cortes") && <div style={{ ...card, borderColor: "rgba(124,58,237,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ ...ICONE_CARD, background: "rgba(124,58,237,.18)", color: "#a78bfa" }}><Film size={18} /></span>
+              <strong style={{ fontSize: "1.02rem" }}>Cortes</strong>
             </div>
-          </div>
+            <Etapa n={1} icone={Film} titulo="Vídeo longo" ajuda="Cole o endereço de um MP4, ou envie o arquivo em “+ Arquivar vídeo”, na barra abaixo">
+              <input style={INP} placeholder="https://.../video-longo.mp4" value={clipUrl} onChange={(e) => setClipUrl(e.target.value)} />
+            </Etapa>
+            <Etapa n={2} icone={Layers} titulo="Quantos cortes" ajuda="A IA transcreve, acha os melhores trechos e corta em vertical">
+              <div style={GRADE}>
+                <Campo icone={Layers} rotulo="Cortes">
+                  <select value={clipN} onChange={(e) => setClipN(Number(e.target.value))} style={SEL}>
+                    {[1, 2, 3, 4, 5].map((k) => <option key={k} value={k}>{k} corte{k > 1 ? "s" : ""}</option>)}
+                  </select>
+                </Campo>
+              </div>
+            </Etapa>
+            <div style={RODAPE}>
+              <button className="btn ok auto" disabled={anyBusy} onClick={clipar}><Film size={16} /> {busy === "clip" ? "Cortando…" : "Gerar cortes"}</button>
+            </div>
+          </div>}
+
+          {/* MÍDIA DO POST (2026-12-05): aqui não se gera nada — junta-se ao post o que já foi criado
+              nas abas do grupo Criar (tudo cai na Galeria). */}
+          {secao === "post" && (
+            <div style={card}>
+              <strong style={{ fontSize: ".95rem" }}>➕ Adicionar mídia a este post</strong>
+              <p className="txt" style={{ color: "var(--muted)", fontSize: ".8rem", margin: "4px 0 10px" }}>
+                Escolha algo que já está na Galeria, suba um arquivo pronto ou crie uma peça nova — o que você criar com este post aberto já entra nele.
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="btn ok sm" disabled={!draftId}
+                  title={draftId ? "Pegar uma imagem ou vídeo da Galeria" : "Abra um post primeiro (Esteira ou Pesquisar)"}
+                  onClick={() => setAnexarOpen(true)}>🗂️ Escolher da Galeria</button>
+                {([["/imagem", "🖼️ Imagem"], ["/imagem?modo=carrossel", "🎠 Carrossel"], ["/video", "🎬 Vídeo"], ["/video?modo=motion", "🎞️ Animar foto"], ["/video?modo=cortes", "✂️ Cortes"], ["/audio", "🎙️ Áudio"]] as const).map(([href, rot]) => (
+                  <a key={href} href={href} className="btn edit sm">{rot}</a>
+                ))}
+              </div>
+            </div>
+          )}
+          {anexarOpen && <GalleryPicker kind="all" onPick={anexarDaGaleria} onClose={() => setAnexarOpen(false)} />}
 
           {/* Filtro da galeria por rede (só quando há redes com texto e mídia gerada) */}
           {media.length > 0 && pubPlatforms.length > 0 && (
@@ -2078,8 +2355,7 @@ export function Studio({ step }: { step: Step }) {
                 const on = galleryFilter === p;
                 const c = p ? (NET[p]?.color || "var(--red)") : "var(--red)";
                 return (
-                  <button key={p || "all"} type="button" onClick={() => setGalleryFilter(p)} style={{ padding: "4px 11px", borderRadius: 16, fontSize: ".76rem", cursor: "pointer", textTransform: "capitalize",
-                    border: "1px solid " + (on ? c : "var(--line)"), background: on ? c + "22" : "var(--bg2)", color: on ? "var(--peach)" : "var(--muted)" }}>
+                  <button key={p || "all"} type="button" onClick={() => setGalleryFilter(p)} className={on ? "chip sm on" : "chip sm"}>
                     {p ? (NET[p]?.name || p) : "Todas"}
                   </button>
                 );
@@ -2090,14 +2366,14 @@ export function Studio({ step }: { step: Step }) {
               Mora AQUI (colada na grade que ela manipula) e não no card de geração de Imagem. */}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", marginRight: 2 }}>Mídias desta sessão:</span>
-            <label className="btn edit" style={{ flex: "none", padding: "7px 12px", cursor: "pointer" }} title="Envia um arquivo pronto do computador direto pra esta galeria — não gera nada.">+ Arquivar imagem<input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && upload("image", e.target.files[0])} /></label>
-            <label className="btn edit" style={{ flex: "none", padding: "7px 12px", cursor: "pointer" }} title="Envia um vídeo pronto do computador direto pra esta galeria — não gera nada.">+ Arquivar vídeo<input type="file" accept="video/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && upload("video", e.target.files[0])} /></label>
-            <button className="btn edit" style={{ flex: "none", padding: "7px 12px" }} onClick={refreshMedia}>↻ Atualizar</button>
-            {media.length > 0 && <button className="btn no" style={{ flex: "none", padding: "7px 12px" }} onClick={limparMidia} title="Limpar as mídias desta sessão da galeria">🧹 Limpar</button>}
+            <label className="btn edit sm" title="Envia um arquivo pronto do computador direto pra esta galeria — não gera nada.">+ Arquivar imagem<input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && upload("image", e.target.files[0])} /></label>
+            <label className="btn edit sm" title="Envia um vídeo pronto do computador direto pra esta galeria — não gera nada.">+ Arquivar vídeo<input type="file" accept="video/*" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && upload("video", e.target.files[0])} /></label>
+            <button className="btn edit sm" onClick={refreshMedia}>↻ Atualizar</button>
+            {media.length > 0 && <button className="btn no sm" onClick={limparMidia} title="Limpar as mídias desta sessão da galeria">🧹 Limpar</button>}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(180px, 100%), 1fr))", gap: 14 }}>
-            {media.length === 0 && <span className="txt">Nenhuma mídia. Gere com IA acima, ou use &quot;+ Arquivar&quot; pra subir um arquivo pronto.</span>}
-            {media.filter((m) => { if (!galleryFilter) return true; const ns = mediaNetsOf(m); return ns.length === 0 || ns.includes(galleryFilter); }).map((m) => (
+            {media.length === 0 && <span className="txt" style={{ gridColumn: "1 / -1", color: "var(--muted)" }}>Nenhuma mídia. Gere com IA acima, ou use &quot;+ Arquivar&quot; pra subir um arquivo pronto.</span>}
+            {media.filter((m) => tipoDaSecao(secao, m.kind)).filter((m) => { if (!galleryFilter) return true; const ns = mediaNetsOf(m); return ns.length === 0 || ns.includes(galleryFilter); }).map((m) => (
               <div key={m.id} style={{ ...card, padding: 8, position: "relative" }}>
                 <button onClick={() => excluirMidia(m.id)} title="Excluir" style={{ position: "absolute", top: 6, right: 6, width: 26, height: 26, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.6)", color: "#fff", cursor: "pointer", fontWeight: 700, zIndex: 5 }}>✕</button>
                 {m.kind === "image" ? <img src={m.url} alt="" style={{ width: "100%", borderRadius: 8, display: "block" }} /> : m.kind === "audio" ? <audio src={m.url} controls style={{ width: "100%", marginTop: 26 }} /> : <video src={m.url} controls preload="metadata" style={{ width: "100%", borderRadius: 8 }} />}
@@ -2109,8 +2385,8 @@ export function Studio({ step }: { step: Step }) {
                     : mediaNetsOf(m).map((p) => { const c = NET[p]?.color || "var(--red)"; return <span key={p} style={{ fontSize: ".64rem", color: c, border: "1px solid " + c, borderRadius: 10, padding: "0 7px", lineHeight: "16px", textTransform: "capitalize" }}>{NET[p]?.name || p}</span>; })}
                 </div>
                 {m.kind === "image" && (m.style !== "gif") && <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
-                  <button className="btn edit" style={{ flex: 1, padding: "5px 0", fontSize: ".72rem" }} disabled={anyBusy} onClick={() => enhanceMidia(m, "upscale")} title="Aumenta a nitidez/resolução">{enhancing === `upscale:${m.id}` ? "…" : `✨ Melhorar${editCosts.upscale != null ? ` ${editCosts.upscale}` : ""}`}</button>
-                  <button className="btn edit" style={{ flex: 1, padding: "5px 0", fontSize: ".72rem" }} disabled={anyBusy} onClick={() => enhanceMidia(m, "remove_bg")} title="Remove o fundo (PNG transparente)">{enhancing === `remove_bg:${m.id}` ? "…" : `✂️ Fundo${editCosts.remove_bg != null ? ` ${editCosts.remove_bg}` : ""}`}</button>
+                  <button className="btn edit xs" style={{ flex: 1 }} disabled={anyBusy} onClick={() => enhanceMidia(m, "upscale")} title="Dobra a resolução recriando detalhes (no GPU pequena, leva uns 4 minutos; não feche a página)">{enhancing === `upscale:${m.id}` ? "Melhorando… ~4 min" : `✨ Melhorar${editCosts.upscale != null ? ` ${editCosts.upscale}` : ""}`}</button>
+                  <button className="btn edit xs" style={{ flex: 1 }} disabled={anyBusy} onClick={() => enhanceMidia(m, "remove_bg")} title="Remove o fundo (PNG transparente)">{enhancing === `remove_bg:${m.id}` ? "…" : `✂️ Fundo${editCosts.remove_bg != null ? ` ${editCosts.remove_bg}` : ""}`}</button>
                 </div>}
                 {/* ⚡ EasyApps 1-clique (aba Rápido): reiluminar / trocar o fundo do produto (i2i, preserva o sujeito). */}
                 {m.kind === "image" && (m.style !== "gif") && <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
@@ -2138,14 +2414,14 @@ export function Studio({ step }: { step: Step }) {
                         <input value={ajuste.valor} onChange={(e) => setAjuste({ ...ajuste, valor: e.target.value })} placeholder={cfg.paramLabel} style={{ padding: "4px 6px", fontSize: ".72rem", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 6 }} />
                       )}
                       <div style={{ display: "flex", gap: 4 }}>
-                        <button className="btn ok" style={{ flex: 1, padding: "4px 0", fontSize: ".72rem" }} disabled={anyBusy || faltaChar} title={faltaChar ? "Trocar roupa exige um personagem da sua biblioteca" : undefined}
+                        <button className="btn ok xs" style={{ flex: 1 }} disabled={anyBusy || faltaChar} title={faltaChar ? "Trocar roupa exige um personagem da sua biblioteca" : undefined}
                           onClick={() => { const a = ajuste; setAjuste(null); easyappMidia(m, a.kind, a.valor); }}>Aplicar</button>
-                        <button className="btn edit" style={{ flex: "none", padding: "4px 9px", fontSize: ".72rem" }} onClick={() => setAjuste(null)}>✕</button>
+                        <button className="btn edit xs" onClick={() => setAjuste(null)}>✕</button>
                       </div>
                     </div>
                   );
                 })()}
-                {m.kind === "image" && m.style !== "gif" && !m.composed && <button className="btn edit" style={{ width: "100%", marginTop: 4, padding: "5px 0", fontSize: ".78rem" }} onClick={() => abrirCompor(m)} title="Compõe título, logo e CTA sobre a imagem, no formato da rede">🎨 Vestir com a marca</button>}
+                {m.kind === "image" && m.style !== "gif" && !m.composed && <button className="btn edit xs" style={{ width: "100%", marginTop: 4 }} onClick={() => abrirCompor(m)} title="Compõe título, logo e CTA sobre a imagem, no formato da rede">🎨 Vestir com a marca</button>}
                 {/* 🎨 F2 — filtro Instagram na FOTO (2 créd): gera uma NOVA imagem filtrada na galeria. */}
                 {/* Mesmo catálogo do 🎨 Cor do card, de propósito: é a MESMA cor. A diferença é
                     QUANDO — lá entra junto da geração (incluso); aqui é uma operação nova sobre
@@ -2153,20 +2429,20 @@ export function Studio({ step }: { step: Step }) {
                     senão parecem dois recursos diferentes com preços inexplicavelmente distintos. */}
                 {m.kind === "image" && m.style !== "gif" && (
                   <select value="" disabled={anyBusy} onChange={(e) => { if (e.target.value) filtrarMidia(m, e.target.value); }} style={{ width: "100%", marginTop: 4, padding: "5px 6px", fontSize: ".74rem", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8 }} title="Troca a cor DESTA imagem já pronta e salva como uma nova (a original fica). Na geração, a mesma cor sai inclusa pelo seletor 🎨 Cor.">
-                    <option value="">{enhancing === `filter:${m.id}` ? "Aplicando cor…" : "🎨 Trocar a cor… · 2 créd"}</option>
+                    <option value="">{enhancing === `filter:${m.id}` ? "Aplicando cor…" : "🎨 Trocar a cor…"}</option>
                     {GRADE_OPTIONS.filter(([v]) => v !== "natural").map(([v, label]) => <option key={v} value={v}>{label}</option>)}
                   </select>
                 )}
-                {m.kind === "video" && <button className="btn edit" style={{ width: "100%", marginTop: 6, padding: "5px 0", fontSize: ".78rem" }} disabled={anyBusy} onClick={() => gerarThumb(m.url)}>{busy === "thumb" ? "..." : "🖼️ Gerar thumbnail"}</button>}
+                {m.kind === "video" && <button className="btn edit xs" style={{ width: "100%", marginTop: 6 }} disabled={anyBusy} onClick={() => gerarThumb(m.url)}>{busy === "thumb" ? "..." : "🖼️ Gerar thumbnail"}</button>}
                 {m.kind === "video" && <div style={{ display: "flex", gap: 4, marginTop: 4 }}>
-                  <button className="btn edit" style={{ flex: 1, padding: "5px 0", fontSize: ".74rem" }} disabled={anyBusy} onClick={() => dublar(m.url, "en")} title="Dublar para inglês">🌎 EN</button>
-                  <button className="btn edit" style={{ flex: 1, padding: "5px 0", fontSize: ".74rem" }} disabled={anyBusy} onClick={() => dublar(m.url, "es")} title="Dublar para espanhol">🌎 ES</button>
+                  <button className="btn edit xs" style={{ flex: 1 }} disabled={anyBusy} onClick={() => dublar(m.url, "en")} title="Dublar para inglês">🌎 EN</button>
+                  <button className="btn edit xs" style={{ flex: 1 }} disabled={anyBusy} onClick={() => dublar(m.url, "es")} title="Dublar para espanhol">🌎 ES</button>
                 </div>}
-                {(m.kind === "image" || m.kind === "video") && m.style !== "gif" && <button className="btn edit" style={{ width: "100%", marginTop: 4, padding: "5px 0", fontSize: ".72rem" }} disabled={anyBusy} onClick={() => salvarNosAssets(m)} title="Guardar no Hub Meus Assets pra reusar depois">⭐ Salvar nos Assets</button>}
+                {(m.kind === "image" || m.kind === "video") && m.style !== "gif" && <button className="btn edit xs" style={{ width: "100%", marginTop: 4 }} disabled={anyBusy} onClick={() => salvarNosAssets(m)} title="Guardar no Hub Meus Assets pra reusar depois">⭐ Salvar nos Assets</button>}
               </div>
             ))}
           </div>
-          <button className="btn ok" style={{ maxWidth: 150 }} onClick={() => go("/aprovar")}>Ir pra Aprovar →</button>
+          {ver("post") && <button className="btn ok" style={{ maxWidth: 150 }} onClick={() => go("/aprovar")}>Ir pra Aprovar →</button>}
 
           {pickerOpen && <GalleryPicker onPick={escolherDaGaleria} onClose={() => setPickerOpen(false)} />}
           {promptTarget && <PromptPicker onPick={aplicarPrompt} onClose={() => setPromptTarget("")} />}
@@ -2258,7 +2534,8 @@ export function Studio({ step }: { step: Step }) {
                       <span style={{ fontSize: ".66rem", color: "var(--muted)", border: "1px solid var(--line)", borderRadius: 8, padding: "0 7px", lineHeight: "16px" }}>{langOf(cur) === "en-US" ? "EN" : "PT"}</span>
                       <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         {roteiristaSelect}
-                        <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".8rem" }} disabled={anyBusy} onClick={() => gerarTexto(cur)}
+                        <TextModelSelect value={textModel} onChange={setTextModel} />
+                        <button className="btn edit sm" disabled={anyBusy} onClick={() => gerarTexto(cur)}
                           title="Regera SÓ o texto desta rede com o roteirista escolhido — as outras redes ficam como estão">
                           {busy === "t-" + cur ? "Regerando…" : "↻ Regerar esta rede"}
                         </button>
@@ -2291,9 +2568,9 @@ export function Studio({ step }: { step: Step }) {
             );
           })()}
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button className="btn ok" style={{ flex: "none", padding: "10px 18px" }} onClick={() => go("/publicar")}>Aprovar e ir pra Publicar →</button>
-            <button className="btn edit" style={{ flex: "none", padding: "10px 18px" }} onClick={() => go("/editar")}>✏️ Editar no editor completo</button>
-            <button className="btn no" style={{ flex: "none", padding: "10px 18px" }} onClick={async () => {
+            <button className="btn ok auto" onClick={() => go("/publicar")}>Aprovar e ir pra Publicar →</button>
+            <button className="btn edit auto" onClick={() => go("/editar")}>✏️ Editar no editor completo</button>
+            <button className="btn no auto" onClick={async () => {
               if (!(await perguntar({ titulo: "Descartar este rascunho?", mensagem: "Ele não será publicado.", confirmar: "Descartar", perigo: true }))) return;
               setDraftId(null); setResearch(null); setTexts({}); setMedia([]);
               localStorage.removeItem(KEY);
@@ -2325,7 +2602,7 @@ export function Studio({ step }: { step: Step }) {
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8 }}>
                 <strong style={{ fontSize: ".95rem" }}>👁 Como vai ficar</strong>
-                <button className="btn edit" style={{ flex: "none", padding: "6px 12px" }} onClick={() => go("/editar")}>✏️ Editar conteúdo</button>
+                <button className="btn edit sm" onClick={() => go("/editar")}>✏️ Editar conteúdo</button>
               </div>
               <NetworkPreviewTabs
                 platforms={pubPlatforms}
@@ -2342,7 +2619,7 @@ export function Studio({ step }: { step: Step }) {
             <div style={card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 8, flexWrap: "wrap" }}>
                 <strong>👥 Perfis — onde publicar</strong>
-                <a className="btn edit" style={{ flex: "none", padding: "6px 12px", textDecoration: "none" }} href="/conexoes">Gerenciar perfis</a>
+                <a className="btn edit sm" href="/conexoes">Gerenciar perfis</a>
               </div>
               {conns.profiles.map((prof) => {
                 const on = selectedProfiles.includes(prof.id);
@@ -2367,9 +2644,9 @@ export function Studio({ step }: { step: Step }) {
               <strong>🔗 Publicar em — selecione as redes</strong>
               <div style={{ display: "flex", gap: 8 }}>
                 {pubPlatforms.length > 1 && (
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} onClick={() => setPubSel(selectedPubs.length === pubPlatforms.length ? [] : null)}>{selectedPubs.length === pubPlatforms.length ? "Limpar seleção" : "Selecionar todas"}</button>
+                  <button className="btn edit sm" onClick={() => setPubSel(selectedPubs.length === pubPlatforms.length ? [] : null)}>{selectedPubs.length === pubPlatforms.length ? "Limpar seleção" : "Selecionar todas"}</button>
                 )}
-                <a className="btn edit" style={{ flex: "none", padding: "6px 12px", textDecoration: "none" }} href="/conexoes">Gerenciar</a>
+                <a className="btn edit sm" href="/conexoes">Gerenciar</a>
               </div>
             </div>
             {pubPlatforms.length === 0 ? (
@@ -2378,7 +2655,7 @@ export function Studio({ step }: { step: Step }) {
                   ⚠️ Nenhuma rede tem <strong>legenda</strong> ainda — e um post precisa de <strong>mídia + texto</strong>. Sua mídia está pronta; falta o texto por rede pra poder publicar.
                 </p>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <a className="btn ok" style={{ flex: "none", padding: "8px 15px", textDecoration: "none" }} href="/editar">✍️ Escrever / gerar as legendas</a>
+                  <a className="btn ok sm" href="/editar">✍️ Escrever / gerar as legendas</a>
                 </div>
                 <p className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", margin: 0 }}>
                   Numa <strong>história</strong>, o texto se gera no rodapé <strong>“🎬 Juntar tudo → ✍️ Gerar textos do post”</strong>. Em qualquer rascunho, dá pra escrever/gerar em <strong>Conteúdo / Legendas</strong>.
@@ -2391,10 +2668,13 @@ export function Studio({ step }: { step: Step }) {
                   <span style={{ display: "flex", alignItems: "center", gap: 8, textTransform: "capitalize" }}>
                     <input type="checkbox" checked={on} onChange={() => togglePub(p)} style={{ accentColor: NET[p]?.color || "var(--red)", width: 16, height: 16, cursor: "pointer" }} />
                     {meta?.icon ? meta.icon + " " : ""}{meta?.label || p}
+                    {jaPublicadas.includes(p) && (
+                      <span title="Esta rede já recebeu esta peça — não será enviada de novo" style={{ fontSize: ".66rem", fontWeight: 700, textTransform: "none", padding: "1px 7px", borderRadius: 999, background: "rgba(52,168,83,.16)", color: "#7bd18a" }}>já publicado</span>
+                    )}
                   </span>
                   {ok
                     ? <span style={{ fontSize: ".78rem", color: "var(--green,#3fb950)" }}>✅ conectada</span>
-                    : <a className="btn ok" style={{ flex: "none", padding: "4px 12px", fontSize: ".76rem", textDecoration: "none" }} href={p === "blog" ? "/conexoes" : `${CONSOLE}/connect/${p}`} onClick={(e) => e.stopPropagation()}>Conectar →</a>}
+                    : <a className="btn ok xs" href={p === "blog" ? "/conexoes" : `${CONSOLE}/connect/${p}`} onClick={(e) => e.stopPropagation()}>Conectar →</a>}
                 </label>
               );
             })}
@@ -2456,10 +2736,58 @@ export function Studio({ step }: { step: Step }) {
               </span>
             </div>
           )}
+          {selectedPubs.includes("youtube") && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 5, margin: "2px 0" }}>
+              <label className="txt" style={{ color: "var(--muted)", fontSize: ".8rem" }}>▶️ Título do vídeo no YouTube</label>
+              <input value={youtubeTitulo} onChange={(e) => setYoutubeTitulo(e.target.value.slice(0, 100))} placeholder={keyword || "Em branco = o tema da peça"} style={{ ...inp, padding: "9px 12px", maxWidth: 640 }} />
+              <span className="txt" style={{ color: "var(--muted)", fontSize: ".72rem" }}>
+                {youtubeTitulo.length}/100 · em branco = vai o tema da peça ({keyword || "—"}).
+              </span>
+              {tituloNota && (
+                <div style={{ ...card, padding: 10, maxWidth: 640 }}>
+                  <strong style={{ fontSize: ".85rem", color: tituloNota.pontos >= 80 ? "#7bd18a" : tituloNota.pontos >= 50 ? "#e8c766" : "#ff9b8a" }}>Nota do título: {tituloNota.pontos}/100</strong>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2 }}>
+                    {tituloNota.itens.map((it) => (
+                      <li key={it.criterio} className="txt" style={{ fontSize: ".76rem", color: it.pontos > 0 ? "var(--muted)" : "var(--text)" }}>
+                        {it.pontos > 0 ? "✅" : "▫️"} {it.criterio} <span style={{ opacity: 0.7 }}>({it.pontos}/{it.max})</span>{it.dica ? ` — ${it.dica}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          <label className="txt" style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: ".84rem", cursor: "pointer", maxWidth: 640 }}>
+            <input type="checkbox" checked={seloIa} onChange={(e) => setSeloIa(e.target.checked)} style={{ width: 16, height: 16, marginTop: 2, cursor: "pointer" }} />
+            <span>
+              Declarar que a mídia foi gerada por IA.
+              <span style={{ display: "block", color: "var(--muted)", fontSize: ".76rem" }}>YouTube, Instagram, Facebook, TikTok, X e Pinterest mostram o selo de conteúdo de IA. Desmarque só se a imagem ou o vídeo forem seus (foto ou gravação).</span>
+            </span>
+          </label>
+          {selectedPubs.some((p) => jaPublicadas.includes(p)) && (
+            <label className="txt" style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: ".84rem", cursor: "pointer", maxWidth: 640 }}>
+              <input type="checkbox" checked={republicar} onChange={(e) => setRepublicar(e.target.checked)} style={{ width: 16, height: 16, marginTop: 2, cursor: "pointer" }} />
+              <span>
+                Publicar de novo em {selectedPubs.filter((p) => jaPublicadas.includes(p)).join(", ")}.
+                <span style={{ display: "block", color: "var(--muted)", fontSize: ".76rem" }}>Desmarcado, {selectedPubs.filter((p) => jaPublicadas.includes(p)).length > 1 ? "essas redes já receberam esta peça e ficam" : "essa rede já recebeu esta peça e fica"} de fora — só vai o que ainda não foi ao ar.</span>
+              </span>
+            </label>
+          )}
           {pubPlatforms.length > 0 && !selectedPubs.some(isConnected) && (
             <p className="txt" style={{ color: "#ff9b8a", fontSize: ".85rem", margin: 0 }}>⚠ Nenhuma rede selecionada está conectada — marque ao menos uma rede conectada para publicar.</p>
           )}
-          <button className="btn ok" style={{ maxWidth: 260 }} disabled={anyBusy || !selectedPubs.some(isConnected)} onClick={publicar}>{busy === "submit" ? "Publicando..." : `🚀 Publicar agora${selectedPubs.length > 0 ? ` (${selectedPubs.filter(isConnected).length})` : ""}`}</button>
+          {agendadoPara && (
+            <div style={{ ...card, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", borderColor: "var(--line2)" }}>
+              <span className="txt" style={{ fontSize: ".9rem" }}>🗓️ Agendado para <strong>{new Date(agendadoPara).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</strong></span>
+              <button className="btn no sm" disabled={anyBusy} onClick={desagendar}>Cancelar agendamento</button>
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <button className="btn ok auto" style={{ minWidth: 200 }} disabled={anyBusy || aEnviar.length === 0} onClick={publicar}>{busy === "submit" ? "Publicando..." : `🚀 Publicar agora${aEnviar.length > 0 ? ` (${aEnviar.length})` : ""}`}</button>
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>ou</span>
+            <input type="datetime-local" value={agendarEm} onChange={(e) => setAgendarEm(e.target.value)} style={{ ...inp, width: "auto", padding: "9px 10px" }} aria-label="Data e hora da publicação" />
+            <button className="btn edit auto" disabled={anyBusy || !agendarEm || aEnviar.length === 0} onClick={agendar}>{busy === "schedule" ? "Agendando..." : agendadoPara ? "🗓️ Reagendar" : "🗓️ Agendar"}</button>
+          </div>
         </div>
       )}
 

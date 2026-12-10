@@ -3,6 +3,7 @@ package gerr
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -72,5 +73,26 @@ func TestWrapQuota_PreservaOriginalParaOLog(t *testing.T) {
 	}
 	if WrapQuota(nil) != nil {
 		t.Fatalf("WrapQuota(nil) devia continuar nil")
+	}
+}
+
+func TestWrapConfig(t *testing.T) {
+	inner := errors.New("provedor X: parâmetro inválido (2013)")
+	err := WrapConfig("pedido recusado pelo provedor de mídia", inner)
+	if KindOf(err) != Config {
+		t.Fatalf("classe=%v, queria Config", KindOf(err))
+	}
+	if !errors.Is(err, inner) {
+		t.Fatal("o erro original deve seguir no Unwrap (log interno)")
+	}
+	// Config vai LITERAL ao cliente (writeErr): o texto do provedor não pode estar em Error().
+	if err.Error() != "pedido recusado pelo provedor de mídia" {
+		t.Fatalf("Error() vazou o erro interno: %q", err.Error())
+	}
+	if !strings.Contains(Detail(err), "provedor X") {
+		t.Fatalf("Detail() deve trazer o erro interno pro log: %q", Detail(err))
+	}
+	if WrapConfig("x", nil) != nil {
+		t.Fatal("WrapConfig(nil) deve ser nil")
 	}
 }

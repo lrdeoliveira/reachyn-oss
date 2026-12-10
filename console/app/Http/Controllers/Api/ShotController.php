@@ -10,6 +10,7 @@ use App\Models\Prompt;
 use App\Models\Scenario;
 use App\Models\Scene;
 use App\Models\Shot;
+use App\Rules\MidiaDaCasa;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use App\Support\GenPayload;
@@ -109,7 +110,7 @@ class ShotController extends Controller
             ? Scenario::where('id', $cena->scenario_id)->where('tenant_id', $cena->tenant_id)->value('name')
             : null;
 
-        $msg = "CENA: ".trim(implode(' / ', array_filter([$cena->int_ext, $cena->local, $cena->tempo])))
+        $msg = 'CENA: '.trim(implode(' / ', array_filter([$cena->int_ext, $cena->local, $cena->tempo])))
             ."\nCENÁRIO: ".($cenario ?: '—')
             ."\nAÇÃO: ".trim((string) $cena->resumo)
             ."\nOBJETIVO: ".trim((string) $cena->objetivo_cena)
@@ -323,7 +324,7 @@ class ShotController extends Controller
     {
         $regras = $extra + [
             'acao' => 'nullable|string|max:600',
-            'ancora_url' => 'nullable|string|max:500',
+            'ancora_url' => ['nullable', 'string', 'max:500', new MidiaDaCasa],
             'duracao' => 'nullable|integer|min:1|max:30',
         ];
         foreach (['funcao', 'enquadramento', 'angulo', 'altura', 'movimento'] as $campo) {

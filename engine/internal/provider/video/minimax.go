@@ -22,9 +22,10 @@ import (
 const minimaxVideoBase = "https://api.minimax.io"
 
 type MinimaxVideoClient struct {
-	key  string
-	base string
-	http *http.Client
+	key       string
+	base      string
+	http      *http.Client
+	pollEvery time.Duration // intervalo entre consultas de status; testes encurtam
 }
 
 func NewMinimaxVideo(key, baseURL string) *MinimaxVideoClient {
@@ -32,7 +33,7 @@ func NewMinimaxVideo(key, baseURL string) *MinimaxVideoClient {
 	if base == "" {
 		base = minimaxVideoBase
 	}
-	return &MinimaxVideoClient{key: key, base: base, http: &http.Client{Timeout: 30 * time.Second}}
+	return &MinimaxVideoClient{key: key, base: base, http: &http.Client{Timeout: 30 * time.Second}, pollEvery: 6 * time.Second}
 }
 
 // HailuoVideo — gera vídeo (async). firstFrame != "" = i2v. subjectImage != "" = S2V-01 (consistência
@@ -74,11 +75,14 @@ func (c *MinimaxVideoClient) HailuoVideo(ctx context.Context, model, prompt, dur
 	if err != nil {
 		return "", err
 	}
-	fileID, err := c.poll(ctx, taskID, 110, 6*time.Second) // vídeo é lento (~11 min)
+	// Daqui em diante o pedido já foi aceito e cobrado: falha não pode virar reenvio.
+	fileID, err := c.poll(ctx, taskID, 110, c.pollEvery) // vídeo é lento (~11 min)
 	if err != nil {
-		return "", err
+		return "", gerr.Accepted(err)
 	}
-	return c.retrieve(ctx, fileID)
+	url, err := c.retrieve(ctx, fileID)
+
+	return url, gerr.Accepted(err)
 }
 
 // submit — POST /v1/video_generation → task_id.

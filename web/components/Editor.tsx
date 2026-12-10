@@ -170,9 +170,9 @@ export function Editor() {
         <h1 className="h1">Conteúdo / Legendas{keyword ? <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "1rem" }}> · {keyword}</span> : ""}</h1>
         <p className="sub" style={{ marginBottom: 14 }}>Escreva ou gere a legenda de cada rede — este é o texto que sai na publicação.</p>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn ok" style={{ flex: "none", padding: "7px 14px" }} disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando..." : "💾 Salvar rascunho"}</button>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 13px" }} disabled={busy === "receita"} onClick={salvarReceita} title="Salva este rascunho como receita reutilizável da equipe (aba Rápido)">{busy === "receita" ? "..." : "⭐ Receita"}</button>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 13px" }} onClick={novo}>+ Novo</button>
+          <button className="btn ok sm" disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando..." : "💾 Salvar rascunho"}</button>
+          <button className="btn edit sm" disabled={busy === "receita"} onClick={salvarReceita} title="Salva este rascunho como receita reutilizável da equipe (aba Rápido)">{busy === "receita" ? "..." : "⭐ Receita"}</button>
+          <button className="btn edit sm" onClick={novo}>+ Novo</button>
         </div>
       </div>
 
@@ -250,13 +250,13 @@ export function Editor() {
                     const on = langOf(curNet) === v;
                     return (
                       <button key={v} type="button" onClick={() => setTextLangs((a) => ({ ...a, [curNet]: v }))}
-                        style={{ padding: "5px 12px", fontSize: ".74rem", cursor: "pointer", border: 0, background: on ? NET[curNet].color : "transparent", color: on ? "#fff" : "var(--muted)", fontWeight: on ? 700 : 400 }}>{lbl}</button>
+                        className={on ? "seg-item on" : "seg-item"}>{lbl}</button>
                     );
                   })}
                 </div>
                 <TextModelSelect value={textModel} onChange={setTextModel} />
-                <button className="btn edit" style={{ flex: "none", padding: "6px 12px" }} disabled={busy === "t-" + curNet} onClick={() => gerarTexto(curNet)}>{busy === "t-" + curNet ? "Gerando..." : texts[curNet] ? "Regerar IA" : "Gerar texto IA"}</button>
-                <button className="btn no" style={{ flex: "none", padding: "6px 11px" }} title={"Remover " + NET[curNet].name + " do conjunto"} onClick={() => { const rest = platforms.filter((x) => x !== curNet); setPlatforms(rest); setActiveNet(rest[0] || ""); }}>✕</button>
+                <button className="btn edit sm" disabled={busy === "t-" + curNet} onClick={() => gerarTexto(curNet)}>{busy === "t-" + curNet ? "Gerando..." : texts[curNet] ? "Regerar IA" : "Gerar texto IA"}</button>
+                <button className="btn no sm" title={"Remover " + NET[curNet].name + " do conjunto"} onClick={() => { const rest = platforms.filter((x) => x !== curNet); setPlatforms(rest); setActiveNet(rest[0] || ""); }}>✕</button>
               </div>
             </div>
             <RichTextArea value={texts[curNet] || ""} onChange={(v) => editar(curNet, v)} placeholder="Gere com IA ou escreva aqui..." limit={netLimit(curNet)} />
@@ -291,8 +291,8 @@ export function Editor() {
         })()}
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <button className="btn ok" style={{ flex: "none", padding: "10px 18px" }} onClick={() => go("/midia")}>Ir pra Mídia →</button>
-          <button className="btn edit" style={{ flex: "none", padding: "10px 18px" }} onClick={() => go("/aprovar")}>👁 Revisar e aprovar →</button>
+          <button className="btn ok auto" onClick={() => go("/midia")}>Ir pra Mídia →</button>
+          <button className="btn edit auto" onClick={() => go("/aprovar")}>👁 Revisar e aprovar →</button>
         </div>
       </div>
 

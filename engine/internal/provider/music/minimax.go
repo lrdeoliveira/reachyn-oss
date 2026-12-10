@@ -19,9 +19,15 @@ import (
 const minimaxBase = "https://api.minimax.io"
 
 type Client struct {
-	key  string
-	base string
-	http *http.Client
+	key          string
+	base         string
+	comfyURL     string
+	bridgeURL    string // reachyn-cli-bridge: música pela assinatura do mmx (ver clibridge.go)
+	bridgeToken  string
+	kieKey       string // KIE.ai: música na nuvem (ver kie.go)
+	kieBase      string
+	kieIntervalo int // ms entre consultas; 0 = padrão (testes encurtam)
+	http         *http.Client
 }
 
 func New(key, baseURL string) *Client {
@@ -30,6 +36,18 @@ func New(key, baseURL string) *Client {
 		base = minimaxBase
 	}
 	return &Client{key: key, base: base, http: &http.Client{Timeout: 180 * time.Second}}
+}
+
+// WithComfy habilita geração de música local gratuita via ComfyUI (YuE2 3B INT8).
+func (c *Client) WithComfy(baseURL string) *Client {
+	c.comfyURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	return c
+}
+
+// ComfyAlvo — ponto de extensão para escolher o servidor ComfyUI pelo id do modelo. Nesta edição há um
+// único servidor (COMFY_URL): devolve o próprio client e o id inalterado.
+func (c *Client) ComfyAlvo(model string) (*Client, string, error) {
+	return c, model, nil
 }
 
 // Generate — gera UMA faixa. instrumental=true → sem vocais. Senão: lyrics não-vazio = canta a letra

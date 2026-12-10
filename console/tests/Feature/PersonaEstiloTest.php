@@ -231,9 +231,10 @@ class PersonaEstiloTest extends TestCase
 
         $ids = array_column($r->json('refiners'), 'id');
         sort($ids);
-        $this->assertSame(['cursor', 'mmx'], $ids);
-        // Nome real desde 2026-07-20 (era "Studio B/C" white-label) — ordem do Luciano.
-        $this->assertSame(['mmx', 'cursor'], array_column($r->json('refiners'), 'label'));
+        // mmx fora desde 2026-12-09 (MiniMax fora do Reachyn): mesmo presente na ponte, não lista.
+        $this->assertSame(['cursor'], $ids);
+        // Nome real desde 2026-07-20 (era "Studio B/C" white-label) — ordem do dono.
+        $this->assertSame(['cursor'], array_column($r->json('refiners'), 'label'));
     }
 
     public function test_cliente_pode_salvar_a_propria_persona(): void
@@ -248,5 +249,43 @@ class PersonaEstiloTest extends TestCase
         ]);
         // E passa a aparecer no select de imagem.
         $this->actingAs($this->cliente)->getJson('/api/prompts?kind=image')->assertOk()->assertJsonCount(1);
+    }
+
+    // ——— "Automático" do Estúdio (2026-12-06): sem persona escolhida, foto leva o BUDO ———
+
+    public function test_automatico_aplica_o_budo_em_foto(): void
+    {
+        $this->persona('🎬 Diretor de Fotografia', 'image', 'describe physics, not adjectives');
+        Http::fake(['*/v1/image' => Http::response(['url' => 'https://example.com/x.jpg'])]);
+
+        $this->actingAs($this->cliente)->postJson('/api/studio/media', [
+            'kind' => 'image', 'prompt' => 'uma barista sorrindo',
+        ])->assertOk();
+
+        Http::assertSent(fn ($req) => ($req['persona'] ?? '') === 'describe physics, not adjectives');
+    }
+
+    public function test_nenhum_explicito_manda_sem_budo(): void
+    {
+        $this->persona('🎬 Diretor de Fotografia', 'image', 'describe physics, not adjectives');
+        Http::fake(['*/v1/image' => Http::response(['url' => 'https://example.com/x.jpg'])]);
+
+        $this->actingAs($this->cliente)->postJson('/api/studio/media', [
+            'kind' => 'image', 'prompt' => 'uma barista sorrindo', 'semPersona' => true,
+        ])->assertOk();
+
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/v1/image') && ! isset($req['persona']));
+    }
+
+    public function test_estilo_estilizado_nao_leva_budo(): void
+    {
+        $this->persona('🎬 Diretor de Fotografia', 'image', 'describe physics, not adjectives');
+        Http::fake(['*/v1/image' => Http::response(['url' => 'https://example.com/x.jpg'])]);
+
+        $this->actingAs($this->cliente)->postJson('/api/studio/media', [
+            'kind' => 'image', 'prompt' => 'um samurai', 'style' => 'anime',
+        ])->assertOk();
+
+        Http::assertSent(fn ($req) => str_contains($req->url(), '/v1/image') && ! isset($req['persona']));
     }
 }

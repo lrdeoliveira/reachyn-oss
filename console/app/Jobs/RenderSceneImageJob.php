@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\GenModel;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Log;
  */
 class RenderSceneImageJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // Um t2i/i2i leva ~20-45s; o teto cobre modelo lento (nano-banana-pro em 2K) com folga.

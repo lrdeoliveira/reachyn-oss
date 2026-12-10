@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/redfoxcode/reachyn/engine/internal/identity"
 	"log"
 	"net/http"
 	"os"
@@ -36,7 +37,7 @@ type Server struct {
 
 	// Estúdio Local (ComfyUI/mesh/sprite) — OPCIONAL por topologia: sem COMFY_URL configurado
 	// (caso da VPS, sem GPU) estes clients ficam vazios e os handlers respondem com erro claro
-	// ("não configurado"), nunca panic. Só existem de fato no Mac do Luciano (dev local).
+	// ("não configurado"), nunca panic. Só existem de fato no máquina local do dono (dev local).
 	spriteCl    atomic.Pointer[sprite.Client] // motor de sprites (aba Sprites) — swap junto com as gen-keys
 	spriteMedia *media.Client                 // persistência de artefatos de sprite (Scality via ffmpeg-service)
 }
@@ -105,16 +106,14 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/story", s.requireAdmin(s.story))
 	mux.HandleFunc("POST /v1/storystructure", s.requireAdmin(s.storystructure))         // 🎬 espinha dramática (S2 passo 1)
 	mux.HandleFunc("POST /v1/storyreview", s.requireAdmin(s.storyreview))               // 🎬 script doctor (S2)
-	mux.HandleFunc("POST /v1/ideas", s.requireAdmin(s.ideas))                           // 💡 gerador de ideias (F1 da Fábrica de Conteúdo)
-	mux.HandleFunc("POST /v1/optimize", s.requireAdmin(s.optimize))                     // 🚀 pacote de otimização (F4 da Fábrica de Conteúdo)
-	mux.HandleFunc("POST /v1/repurpose", s.requireAdmin(s.repurpose))                   // ♻️ transformação de formato (F6 da Fábrica de Conteúdo)
-	mux.HandleFunc("POST /v1/calendar", s.requireAdmin(s.calendar))                     // 🗓️ calendário editorial + séries (F5 da Fábrica de Conteúdo)
+	mux.HandleFunc("POST /v1/hooks", s.requireAdmin(s.hooks))                           // 🎣 três aberturas para a 1ª cena (texto puro)
 	mux.HandleFunc("POST /v1/carousel", s.requireAdmin(s.carousel))                     // 🎠 plano editorial do carrossel (headline + narrativa + brief por slide)
 	mux.HandleFunc("POST /v1/visualbrief", s.requireAdmin(s.visualbrief))               // 🖼️ lê as referências da marca (visão) → briefing que comanda os briefs de imagem
 	mux.HandleFunc("POST /v1/describe", s.requireAdmin(s.rateLimited(s.describeMedia))) // 👁️ lê a MÍDIA do post (imagem ou vídeo) → descrição que ancora a legenda no /v1/text
 	mux.HandleFunc("POST /v1/characterbible", s.requireAdmin(s.characterbible))
 	mux.HandleFunc("POST /v1/image", s.requireAdmin(s.rateLimited(s.image)))
 	mux.HandleFunc("GET /v1/comfy/health", s.requireAdmin(s.comfyHealth))                // 🟢 luz de status do Estúdio Local (ComfyUI): de pé? checkpoint ativo + instalados — sem COMFY_URL, responde "não configurado"
+	mux.HandleFunc("POST /v1/comfy/interrupt", s.requireAdmin(s.comfyInterrupt))         // ⛔ cancelar: para a geração e esvazia a fila das máquinas locais
 	mux.HandleFunc("GET /v1/stylewrap", s.requireAdmin(s.stylewrap))                     // prefixo+sufixo de estilo (StyledPrompt) — pro console montar o prompt EXATO pra copiar/usar fora
 	mux.HandleFunc("POST /v1/anglessheet", s.requireAdmin(s.rateLimited(s.anglessheet))) // turnaround (prancha de ângulos): KIE por vista, ou órbita de câmera (vídeo) se o KIE cair
 	mux.HandleFunc("POST /v1/imageprompt", s.requireAdmin(s.imageprompt))
@@ -129,6 +128,8 @@ func (s *Server) Routes() http.Handler {
 	// 📰 UMA cena do Vox (imagem + clipe do beat) — regeneração beat a beat do storyboard da aba /video (V2).
 	// A montagem final das cenas prontas é o /v1/filmassemble de sempre.
 	mux.HandleFunc("POST /v1/voxscene", s.requireAdmin(s.rateLimited(s.voxscene)))
+	// 🖼️ SÓ o quadro da cena Vox (etapa Storyboard do Vídeo — aprovar antes de animar).
+	mux.HandleFunc("POST /v1/voximage", s.requireAdmin(s.rateLimited(s.voximage)))
 	mux.HandleFunc("POST /v1/gif", s.requireAdmin(s.rateLimited(s.gif)))
 	mux.HandleFunc("POST /v1/enhance", s.requireAdmin(s.rateLimited(s.enhance)))
 	mux.HandleFunc("POST /v1/motiontransfer", s.requireAdmin(s.rateLimited(s.motionTransfer)))
@@ -145,8 +146,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/filmclip", s.requireAdmin(s.rateLimited(s.filmclip)))
 	mux.HandleFunc("POST /v1/filmquick", s.requireAdmin(s.rateLimited(s.filmquick))) // ⚡ Filme rápido (multi_shots)
 	mux.HandleFunc("POST /v1/filmassemble", s.requireAdmin(s.rateLimited(s.filmassemble)))
+	mux.HandleFunc("POST /v1/voxassemble", s.requireAdmin(s.rateLimited(s.voxassemble)))
 	mux.HandleFunc("POST /v1/lipsync", s.requireAdmin(s.rateLimited(s.lipsync))) // 🎬 lip sync: talking-head (imagem+áudio → boca sincronizada)
 	mux.HandleFunc("POST /v1/lastframe", s.requireAdmin(s.lastframe))
+	mux.HandleFunc("POST /v1/transition", s.requireAdmin(s.rateLimited(s.transition))) // 🎥 câmera do plano-sequência escrita a partir dos dois quadros
 	mux.HandleFunc("POST /v1/imagefilter", s.requireAdmin(s.imagefilter))
 	mux.HandleFunc("POST /v1/tts", s.requireAdmin(s.rateLimited(s.tts)))
 	mux.HandleFunc("POST /v1/veo", s.requireAdmin(s.rateLimited(s.veo)))
@@ -377,70 +380,6 @@ func (s *Server) storystructure(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// ideas — F1 da Fábrica de Conteúdo: GERADOR DE IDEIAS. nicho → banco de 20-30 ideias de vídeo viral
-// (título + gatilho + formato + dificuldade + nota). Texto puro (a cota é gateada no console).
-func (s *Server) ideas(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Niche    string           `json:"niche"`
-		Mode     string           `json:"mode"`  // ""|sazonal|dor|desbloqueio|maluca
-		Month    string           `json:"month"` // usado no modo sazonal
-		Lang     string           `json:"lang"`
-		Persona  string           `json:"persona"` // roteirista escolhido (aba Prompts); vazio = estrategista padrão
-		Count    int              `json:"count"`   // nº de ideias (clamp 1..40 no service; 0 = default 24)
-		GenLines content.GenLines `json:"gen_lines"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.svc().GenerateIdeas(r.Context(), in.Niche, in.Mode, in.Month, in.Lang, in.Persona, in.Count, in.GenLines)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// optimize — F4 da Fábrica de Conteúdo: PACOTE DE OTIMIZAÇÃO. tema/título + rede → 5 títulos com nota,
-// descrição SEO, hashtags, tags (YouTube) e conceitos de thumbnail. Texto puro (cota no console).
-func (s *Server) optimize(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Topic    string           `json:"topic"`
-		Platform string           `json:"platform"`
-		Lang     string           `json:"lang"`
-		Persona  string           `json:"persona"`
-		GenLines content.GenLines `json:"gen_lines"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.svc().GenerateOptimizationPack(r.Context(), in.Topic, in.Platform, in.Lang, in.Persona, in.GenLines)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// repurpose — F6 da Fábrica de Conteúdo: TRANSFORMAÇÃO DE FORMATO. conteúdo longo → 5 shorts + carrossel
-// + thread + pin. Texto puro (cota no console).
-func (s *Server) repurpose(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Source   string           `json:"source"`
-		Lang     string           `json:"lang"`
-		Persona  string           `json:"persona"`
-		GenLines content.GenLines `json:"gen_lines"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.svc().GenerateRepurpose(r.Context(), in.Source, in.Lang, in.Persona, in.GenLines)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // carousel — 🎠 CARROSSEL: tema (ou texto colado) → headline vencedora + arquitetura narrativa de
 // N slides + brief de imagem por slide. TEXTO PURO: não gera imagem nenhuma aqui. O console mostra
 // o plano pra revisão e só depois dispara o render, que é a parte que custa crédito.
@@ -497,28 +436,6 @@ func (s *Server) describeMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "description": desc})
 }
 
-// calendar — F5 da Fábrica de Conteúdo: CALENDÁRIO EDITORIAL + SÉRIES. nicho → plano de 30 dias (mode
-// "mes") ou série de N episódios (mode "serie"). Texto puro (cota no console).
-func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Niche    string           `json:"niche"`
-		Mode     string           `json:"mode"` // "mes" (default) | "serie"
-		Days     int              `json:"days"` // dias do calendário OU nº de episódios da série
-		Lang     string           `json:"lang"`
-		Persona  string           `json:"persona"`
-		GenLines content.GenLines `json:"gen_lines"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	out, err := s.svc().GenerateCalendar(r.Context(), in.Niche, in.Mode, in.Days, in.Lang, in.Persona, in.GenLines)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // storyreview — SCRIPT DOCTOR (S2): critica o roteiro (títulos + voiceover) e devolve notas por
 // cena + veredito geral. Texto puro (sem cota de mídia — a cota é gateada no console). Não regenera.
 func (s *Server) storyreview(w http.ResponseWriter, r *http.Request) {
@@ -532,6 +449,29 @@ func (s *Server) storyreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.svc().ReviewStory(r.Context(), in.Theme, in.Lang, in.Scenes, in.GenLines)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// hooks — propõe três aberturas (pergunta, choque, cena) para a 1ª cena de um roteiro. Texto
+// puro, sem cota de mídia: a cobrança de texto e o throttle ficam no console. `maxChars` é o
+// teto da fala, calculado pelo chamador a partir da duração do clipe da cena.
+func (s *Server) hooks(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Brief    string           `json:"brief"`
+		Opening  string           `json:"opening"`
+		Script   string           `json:"script"`
+		Lang     string           `json:"lang"`
+		MaxChars int              `json:"maxChars"`
+		GenLines content.GenLines `json:"gen_lines"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	out, err := s.svc().OpeningHooks(r.Context(), in.Brief, in.Opening, in.Script, in.Lang, in.MaxChars, in.GenLines)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -591,6 +531,9 @@ func (s *Server) anglessheet(w http.ResponseWriter, r *http.Request) {
 		// ver a nota em NonHumanSubject no /v1/image: pula o fallback subject_reference, que num
 		// personagem não-humano devolve outro personagem em vez de falhar.
 		NonHumanSubject bool `json:"nonHumanSubject"`
+		// sex: "female" | "male" — sexo TRAVADO do personagem (ver identity.ComSexo). Liga o juiz
+		// de visão que confere cada vista pronta e manda refazer se aparecer o sexo oposto.
+		Sex string `json:"sex"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -605,7 +548,7 @@ func (s *Server) anglessheet(w http.ResponseWriter, r *http.Request) {
 	for i, sh := range in.Shots {
 		shots[i] = content.ShotPrompt{Label: sh.Label, Prompt: sh.Prompt}
 	}
-	urls, mode, err := s.svc().AnglesSheet(r.Context(), in.Identity, in.BaseImageURL, in.Aspect, in.Style, shots, in.Provider, in.Model, in.NonHumanSubject)
+	urls, mode, err := s.svc().AnglesSheet(identity.ComSexo(r.Context(), in.Sex), in.Identity, in.BaseImageURL, in.Aspect, in.Style, shots, in.Provider, in.Model, in.NonHumanSubject)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -628,7 +571,7 @@ func (s *Server) comfyHealth(w http.ResponseWriter, r *http.Request) {
 		"ok": ok, "checkpoint": ckpt, "checkpoints": disponiveis,
 		"loras": loras, "loras_disponiveis": lorasDisp,
 		// `ok` = o servidor respondeu. `checkpoint_instalado` = ele tem o modelo que vamos pedir.
-		// Servidor de pé com a pasta de modelos vazia é o estado normal de um Colab recém-aberto,
+		// Servidor de pé com a pasta de modelos vazia é o estado normal de um servidor remoto recém-aberto,
 		// e antes disso a luz acendia verde do mesmo jeito.
 		"checkpoint_instalado": ckptOk,
 		"remoto":               remoto,
@@ -643,10 +586,12 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		ImageURL  string   `json:"imageUrl"`  // legado: 1 referência i2i (âncora única — retrocompat)
 		ImageURLs []string `json:"imageUrls"` // elenco: até N referências i2i (multi-personagem consistente)
 		Provider  string   `json:"provider"`  // seletor de modelo: cli-bridge|magnific|comfy|minimax. Vazio = roteamento legado.
-		Model     string   `json:"model"`     // provider_model_id do catálogo (ex.: "higgsfield:gpt_image_2", "mystic")
+		Model     string   `json:"model"`     // provider_model_id do catálogo (ex.: "cursor", "mystic")
 		// schema-driven Magnific: mesmo papel do `kie`, para o provider "magnific". Cada
 		// endpoint da API tem params próprios, então o formato vem do catálogo, não do código.
 		Magnific image.MagnificSpec `json:"magnific"`
+		// schema-driven KIE: spec do modelo KIE quando provider == "kie" (capabilities.kie)
+		Kie image.KieSpec `json:"kie"`
 		// anchorIdentity: geração i2i que deve PRESERVAR o sujeito da referência (keyframe do filme,
 		// imagem de cena ancorada no personagem). Cola o IDENTITY LOCK no prompt (anti-drift). NÃO
 		// ligar em EDIÇÕES (ajustar/editar imagem) — lá o usuário quer justamente mudar o sujeito.
@@ -657,6 +602,9 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		// foi assim que a folha da Mel (dachshund) veio com humanos nas células. Com isto ligado o
 		// fallback ancorado é pulado: célula vazia é um resultado honesto, personagem trocado não.
 		NonHumanSubject bool `json:"nonHumanSubject"`
+		// sex: "female" | "male" — sexo TRAVADO do personagem. No caminho ancorado, o juiz de visão
+		// confere a imagem pronta e manda refazer se aparecer o sexo oposto (ver identity.ComSexo).
+		Sex string `json:"sex"`
 		// spec: FICHA DE CENA (S1) — plano/luz/emoção. Compõe a diretiva de cinematografia na geração
 		// (o console passa o spec da cena/beat). Nulo = sem ficha (retrocompatível).
 		Spec *content.SceneSpec `json:"spec"`
@@ -692,7 +640,7 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	if len(refs) == 0 && in.ImageURL != "" {
 		refs = []string{in.ImageURL}
 	}
-	url, err := s.svc().GenerateImage(r.Context(), in.Prompt, in.Aspect, in.Style, refs, in.Provider, in.Model, in.Magnific, in.AnchorIdentity, in.NonHumanSubject, in.Spec, in.Palette, in.Persona, in.Refiner, in.Seed, in.MaskURL)
+	url, err := s.svc().GenerateImage(identity.ComSexo(r.Context(), in.Sex), in.Prompt, in.Aspect, in.Style, refs, in.Provider, in.Model, in.Magnific, in.Kie, in.AnchorIdentity, in.NonHumanSubject, in.Spec, in.Palette, in.Persona, in.Refiner, in.Seed, in.MaskURL)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -706,12 +654,17 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 func (s *Server) enhance(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ImageURL string `json:"imageUrl"` // imagem de origem (URL pública da galeria/S3)
-		Model    string `json:"model"`    // provider_model_id do catálogo (ex. "image-upscaler-creative")
-		Ext      string `json:"ext"`      // extensão de saída: "png" (remover fundo) | "jpg" (upscale)
+		// videoUrl — vídeo de origem, para o fluxo de MELHORAR VÍDEO (model "servidor:relayvsr-2x",
+		// provider "comfy"). Usado só quando imageUrl vem vazio.
+		VideoURL string `json:"videoUrl"`
+		Model    string `json:"model"` // provider_model_id do catálogo (ex. "image-upscaler-creative")
+		Ext      string `json:"ext"`   // extensão de saída: "png" (remover fundo) | "jpg" (upscale)
 		// provider "magnific" → o upscale/remove-bg vai pela API do Magnific (é o produto-núcleo
 		// dele). Vazio = caminho de sempre. Spec própria porque os params do endpoint são outros.
 		Provider string             `json:"provider"`
 		Magnific image.MagnificSpec `json:"magnific"`
+		// schema-driven KIE: spec de edição quando provider == "kie" (capabilities.kie)
+		Kie image.KieEditSpec `json:"kie"`
 		// Params — campos próprios da ferramenta quando ela roda pelo bridge (provider
 		// "cli-bridge"): light_source/brightness/light_quality do relight, output_width/height do
 		// upscale, e assim por diante. O bridge valida cada um contra o schema que o modelo
@@ -721,7 +674,10 @@ func (s *Server) enhance(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	url, err := s.svc().EnhanceImage(r.Context(), in.ImageURL, in.Model, in.Ext, in.Provider, in.Magnific, in.Params)
+	if in.ImageURL == "" {
+		in.ImageURL = in.VideoURL
+	}
+	url, err := s.svc().EnhanceImage(r.Context(), in.ImageURL, in.Model, in.Ext, in.Provider, in.Magnific, in.Kie, in.Params)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -771,17 +727,20 @@ func (s *Server) mediaprompts(w http.ResponseWriter, r *http.Request) {
 		Kind     string   `json:"kind"`     // opcional: "image"|"video" (vazio = ambos)
 		Aspect   string   `json:"aspect"`   // opcional: enquadramento condizente com o tamanho
 		Duration string   `json:"duration"` // opcional: duração do clipe (vídeo) — calibra a ação
+		// gen_lines.text: modelo de texto escolhido na tela (vazio = padrão).
+		GenLines content.GenLines `json:"gen_lines"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	img, vid := s.svc().SuggestMediaPrompts(r.Context(), in.Keyword, in.Summary, in.Texts, in.Kind, in.Aspect, in.Duration)
+	img, vid := s.svc().SuggestMediaPrompts(content.ComLinhaDeTexto(r.Context(), in.GenLines.Text), in.Keyword, in.Summary, in.Texts, in.Kind, in.Aspect, in.Duration)
 	writeJSON(w, http.StatusOK, map[string]string{"imagePrompt": img, "videoPrompt": vid})
 }
 
 // voices — lista as vozes disponíveis na conta do provedor (seletor de narração).
 func (s *Server) voices(w http.ResponseWriter, r *http.Request) {
-	vs, err := s.svc().ListVoices(r.Context())
+	// ?lang=pt-BR|en-US|all — vozes do idioma da narração (sem nada = PT-BR, como antes).
+	vs, err := s.svc().ListVoices(r.Context(), r.URL.Query().Get("lang"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -879,8 +838,9 @@ func (s *Server) video(w http.ResponseWriter, r *http.Request) {
 		Persona:       in.Persona,
 		VideoModel:    vln.Primary,
 		VideoFallback: vln.Fallback,
-		VideoProvider: vln.Provider, // cli-bridge | magnific | minimax; vazio = erro de config no clipe
+		VideoProvider: vln.Provider, // cli-bridge | magnific | minimax | heygen | kie; vazio = erro de config no clipe
 		VideoMagnific: vln.Magnific, // spec do modelo Magnific (quando VideoProvider=="magnific")
+		VideoKie:      vln.Kie,      // spec do modelo KIE (quando VideoProvider=="kie")
 		Preset:        in.Preset,
 		Beats:         in.Beats,
 
@@ -971,16 +931,35 @@ func (s *Server) beats(w http.ResponseWriter, r *http.Request) {
 		// 📰 Regras extras de ESTRUTURA do preset Vox (aba /video (estilo Vox)) — apendadas ao prompt de
 		// segmentação padrão, nunca no lugar dele. Clampado no content (voxExtra).
 		ExtraRules string `json:"extra_rules"`
+		// gen_lines.text: modelo de texto escolhido na tela (vazio = padrão).
+		GenLines content.GenLines `json:"gen_lines"`
+		// 📚 Material da pesquisa do rascunho (plano Physia R1). Vazio = só o tema, como sempre.
+		Material string `json:"material"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.svc().SegmentBeats(r.Context(), in.Prompt, in.Prompt, in.Scenes, in.Lang, in.Duration, in.Aspect, in.Preset, in.ExtraRules)
+	brief := in.Prompt
+	if m := strings.TrimSpace(in.Material); m != "" {
+		brief = m
+	}
+	out, err := s.svc().SegmentBeats(content.ComLinhaDeTexto(r.Context(), in.GenLines.Text), in.Prompt, brief, in.Scenes, in.Lang, in.Duration, in.Aspect, in.Preset, in.ExtraRules)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"beats": out})
+	resp := map[string]any{"beats": out}
+	// ✅ Mesma checagem literal do post (R2), sobre a fala e a legenda de cada beat.
+	if strings.TrimSpace(in.Material) != "" {
+		var fala []string
+		for _, b := range out {
+			fala = append(fala, b.Caption, b.Script)
+		}
+		if f := content.FatosSemLastro(strings.Join(fala, "\n"), in.Material, in.Prompt); len(f) > 0 {
+			resp["fatos_sem_lastro"] = f
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // voxscene — gera UMA cena do preset Vox (imagem em colagem + clipe i2v) pra regeneração beat a
@@ -991,7 +970,11 @@ func (s *Server) beats(w http.ResponseWriter, r *http.Request) {
 // de movimento (ver content.GenerateVoxScene). A montagem final é o /v1/filmassemble de sempre.
 func (s *Server) voxscene(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ImagePrompt string           `json:"image_prompt"`
+		ImagePrompt string `json:"image_prompt"`
+		// ImageURL = quadro JÁ aprovado: o clipe anima ESTA imagem (não gera outra).
+		ImageURL string `json:"image_url"`
+		// EndImageURL = quadro FINAL opcional (motor com last_frame; os demais ignoram).
+		EndImageURL string           `json:"end_image_url"`
 		Aspect      string           `json:"aspect"`   // opcional: default "9:16"
 		Duration    string           `json:"duration"` // opcional: "6"|"10" (default "6")
 		GenLines    content.GenLines `json:"gen_lines"`
@@ -1004,14 +987,17 @@ func (s *Server) voxscene(w http.ResponseWriter, r *http.Request) {
 	}
 	vln := in.GenLines.WithDefaults().Video
 	url, err := s.svc().GenerateVoxScene(r.Context(), in.ImagePrompt, content.VideoOptions{
-		Aspect:   in.Aspect,
-		Duration: in.Duration,
-		Preset:   content.VoxPreset,
+		Aspect:      in.Aspect,
+		Duration:    in.Duration,
+		Preset:      content.VoxPreset,
+		ImageURL:    in.ImageURL,
+		EndImageURL: in.EndImageURL,
 
 		VideoModel:    vln.Primary,
 		VideoFallback: vln.Fallback,
 		VideoProvider: vln.Provider,
 		VideoMagnific: vln.Magnific,
+		VideoKie:      vln.Kie,
 
 		VoxStyleExtra:     in.VoxStyleExtra,
 		VoxDirectionExtra: in.VoxDirectionExtra,
@@ -1021,6 +1007,26 @@ func (s *Server) voxscene(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+// voximage — gera SÓ o quadro (colagem) de uma cena do preset Vox, sem animar. Body
+// {image_prompt, aspect?, vox_style_extra?}. Resposta {"url": <imagem durável>}.
+func (s *Server) voximage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ImagePrompt   string `json:"image_prompt"`
+		ImagePromptB  string `json:"image_prompt_b"` // 2ª arte da cena (opcional, tolerante)
+		Aspect        string `json:"aspect"`
+		VoxStyleExtra string `json:"vox_style_extra"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	url, urlB, err := s.svc().GenerateVoxImages(r.Context(), in.ImagePrompt, in.ImagePromptB, in.Aspect, in.VoxStyleExtra)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": url, "url_b": urlB})
 }
 
 // music — gera UMA faixa (MiniMax) e persiste no S3. Body {prompt, lyrics?, instrumental?, model?}.
@@ -1176,7 +1182,7 @@ func (s *Server) filmclip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := in.GenLines.Video
-	url, err := s.svc().GenerateFilmClip(r.Context(), in.Prompt, in.ImageURL, in.EndImageURL, in.Duration, in.Aspect, v.Provider, v.Primary, v.Fallback, v.Magnific)
+	url, err := s.svc().GenerateFilmClip(r.Context(), in.Prompt, in.ImageURL, in.EndImageURL, in.Duration, in.Aspect, v.Provider, v.Primary, v.Fallback, v.Magnific, v.Kie)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1198,7 +1204,7 @@ func (s *Server) lipsync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := in.GenLines.Video
-	url, err := s.svc().GenerateLipSyncClip(r.Context(), in.ImageURL, in.AudioURL, v.Primary, v.Provider, v.Magnific)
+	url, err := s.svc().GenerateLipSyncClip(r.Context(), in.ImageURL, in.AudioURL, v.Primary, v.Provider, v.Magnific, v.Kie)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1306,6 +1312,37 @@ func (s *Server) filmassemble(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
 
+// voxassemble — monta as cenas aprovadas do Vídeo no preset Vox, com o mesmo acabamento do filme
+// completo (ver content.AssembleVox). Resposta {"url": <mp4 durável>}.
+func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Cenas       []content.VoxCenaPronta `json:"cenas"`
+		Aspect      string                  `json:"aspect"`
+		Lang        string                  `json:"lang"`
+		Narration   bool                    `json:"narration"`
+		VoiceID     string                  `json:"voiceId"`
+		Subtitles   bool                    `json:"subtitles"`
+		Music       bool                    `json:"music"`
+		MusicPrompt string                  `json:"musicPrompt"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Cenas) < 2 || len(in.Cenas) > 12 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "monte de 2 a 12 cenas"})
+		return
+	}
+	url, err := s.svc().AssembleVox(r.Context(), in.Cenas, in.MusicPrompt, content.VideoOptions{
+		Aspect: in.Aspect, Lang: in.Lang, Narration: in.Narration, VoiceID: in.VoiceID,
+		Subtitles: in.Subtitles, Music: in.Music,
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
 // imagefilter — F2: aplica um filtro Instagram (color grade + intensidade) numa FOTO já gerada.
 // Determinístico (ffmpeg), sem custo de API. Resposta {"url": <jpg durável>}.
 func (s *Server) imagefilter(w http.ResponseWriter, r *http.Request) {
@@ -1323,6 +1360,30 @@ func (s *Server) imagefilter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+// transition — 🎥 lê o quadro inicial e o final de um clipe de plano-sequência e devolve o
+// movimento de câmera que liga os dois. Contrato: {imageUrl, endImageUrl, hint?} → {prompt}.
+// Texto puro; quem chama (AnimationSceneJob) segue com a câmera do roteiro quando isto falha.
+func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ImageURL    string `json:"imageUrl"`
+		EndImageURL string `json:"endImageUrl"`
+		Hint        string `json:"hint"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.ImageURL) == "" || strings.TrimSpace(in.EndImageURL) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "informe o quadro inicial e o final"})
+		return
+	}
+	out, err := s.svc().TransitionPrompt(r.Context(), in.ImageURL, in.EndImageURL, in.Hint)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"prompt": out})
 }
 
 // lastframe — último frame REAL de um clipe (JPG durável) — re-âncora de keyframe do filme.
@@ -1545,7 +1606,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // jamais iam passar (modelo incompatível, conta sem saldo). Agora só o que é de fato transitório
 // devolve 5xx; o resto vira 4xx e o job desiste na primeira, estornando a cota do cliente.
 func writeErr(w http.ResponseWriter, err error) {
-	log.Printf("erro de geração: %v", err)
+	log.Printf("erro de geração: %s", gerr.Detail(err))
 	switch gerr.KindOf(err) {
 	case gerr.Config:
 		// A mensagem de Config é escrita PARA o cliente (não cita provedor) e diz o que fazer.
@@ -1553,6 +1614,11 @@ func writeErr(w http.ResponseWriter, err error) {
 	case gerr.Quota:
 		writeJSON(w, http.StatusPaymentRequired, map[string]string{"error": "o provedor de mídia está sem saldo ou cota — recarregue para continuar gerando"})
 	default:
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "a IA está indisponível no momento, tente novamente"})
+		body := map[string]any{"error": "a IA está indisponível no momento, tente novamente"}
+		if gerr.IsAccepted(err) {
+			// O pedido pago já foi aceito pelo provedor: quem chamou NÃO deve repetir sozinho.
+			body["ja_cobrado"] = true
+		}
+		writeJSON(w, http.StatusBadGateway, body)
 	}
 }

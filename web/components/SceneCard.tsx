@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ChevronUp, ChevronDown, Trash2, Save } from "lucide-react";
 import { PlanosDaCena, type Shot } from "@/components/PlanosDaCena";
 import { duracaoFala } from "@/lib/roteiro";
+import { confirmar } from "@/components/ui/Dialogo";
 
 type Scene = {
   id: number; ordem: number; ato?: number | null; scenario_id?: number | null; character_ids?: number[] | null;
@@ -78,7 +79,7 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
   }
 
   async function excluir() {
-    if (!confirm("Excluir esta cena?")) return;
+    if (!(await confirmar("Excluir esta cena?", { perigo: true, confirmar: "Excluir" }))) return;
     try {
       const r = await sfetch(`/api/scenes/${s.id}`, { method: "DELETE" });
       if (!r.ok) throw new Error();
@@ -96,9 +97,9 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
           {s.virada && <span className="badge" style={{ marginLeft: 8 }}>virada</span>}
         </div>
         <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" className="btn edit" style={{ flex: "none", padding: "4px 8px" }} onClick={() => onMove(s.id, -1)} title="Subir"><ChevronUp size={14} /></button>
-          <button type="button" className="btn edit" style={{ flex: "none", padding: "4px 8px" }} onClick={() => onMove(s.id, 1)} title="Descer"><ChevronDown size={14} /></button>
-          <button type="button" className="btn no" style={{ flex: "none", padding: "4px 8px" }} onClick={excluir}><Trash2 size={14} /></button>
+          <button type="button" className="btn edit xs" onClick={() => onMove(s.id, -1)} title="Subir"><ChevronUp size={14} /></button>
+          <button type="button" className="btn edit xs" onClick={() => onMove(s.id, 1)} title="Descer"><ChevronDown size={14} /></button>
+          <button type="button" className="btn no xs" onClick={excluir}><Trash2 size={14} /></button>
         </div>
       </div>
 
@@ -262,7 +263,7 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
         <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".82rem", color: "var(--muted)", cursor: "pointer" }}>
           <input type="checkbox" checked={!!s.virada} onChange={(e) => up("virada", e.target.checked)} /> Ponto de virada
         </label>
-        <button type="button" className="btn ok" style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 16px" }} onClick={salvar} disabled={salvando}>
+        <button type="button" className="btn ok sm" onClick={salvar} disabled={salvando}>
           {salvando ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <Save size={14} />} Salvar
         </button>
       </div>

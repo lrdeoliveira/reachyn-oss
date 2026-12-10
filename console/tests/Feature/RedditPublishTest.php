@@ -67,7 +67,7 @@ class RedditPublishTest extends TestCase
     {
         Queue::fake();
 
-        foreach (['r/RedFoxCode', 'u/redfoxcode', 'RedFoxCode'] as $alvo) {
+        foreach (['r/exemplo', 'u/exemplo', 'exemplo'] as $alvo) {
             $this->actingAs($this->cliente)->postJson('/api/studio/submit', [
                 'draftId' => $this->rascunho()->id,
                 'platforms' => ['reddit'],
@@ -90,10 +90,10 @@ class RedditPublishTest extends TestCase
     /** No protocolo do Reddit o PERFIL é o "subreddit" u_<nome>; a comunidade vai sem prefixo. */
     public function test_traduz_o_alvo_para_o_campo_do_protocolo(): void
     {
-        $this->assertSame('RedFoxCode', PublishService::redditSubreddit('r/RedFoxCode'));
-        $this->assertSame('RedFoxCode', PublishService::redditSubreddit('RedFoxCode'));
-        $this->assertSame('u_redfoxcode', PublishService::redditSubreddit('u/redfoxcode'));
-        $this->assertSame('u_redfoxcode', PublishService::redditSubreddit('/u/redfoxcode'));
+        $this->assertSame('exemplo', PublishService::redditSubreddit('r/exemplo'));
+        $this->assertSame('exemplo', PublishService::redditSubreddit('exemplo'));
+        $this->assertSame('u_exemplo', PublishService::redditSubreddit('u/exemplo'));
+        $this->assertSame('u_exemplo', PublishService::redditSubreddit('/u/exemplo'));
     }
 
     /**
@@ -105,11 +105,11 @@ class RedditPublishTest extends TestCase
         $texto = "## Título da peça\n\nO corpo que precisa aparecer.";
         $midia = [['type' => 'image', 'url' => 'https://s3.exemplo/foto.jpg']];
 
-        $data = PublishService::redditPlatformData('r/RedFoxCode', $texto, true, PublishService::REDDIT_TEXTO);
+        $data = PublishService::redditPlatformData('r/exemplo', $texto, true, PublishService::REDDIT_TEXTO);
 
         $this->assertTrue($data['forceSelf'], 'com corpo + mídia o post tem que ser self, senão o texto some');
         $this->assertSame('Título da peça', $data['title']);
-        $this->assertSame('RedFoxCode', $data['subreddit']);
+        $this->assertSame('exemplo', $data['subreddit']);
 
         $content = PublishService::redditContent($texto, $midia, true);
         $this->assertStringContainsString('O corpo que precisa aparecer.', $content);
@@ -124,7 +124,7 @@ class RedditPublishTest extends TestCase
     {
         $texto = "## Título da peça\n\nO corpo que NÃO vai ser publicado neste formato.";
 
-        $data = PublishService::redditPlatformData('r/RedFoxCode', $texto, true, PublishService::REDDIT_IMAGEM);
+        $data = PublishService::redditPlatformData('r/exemplo', $texto, true, PublishService::REDDIT_IMAGEM);
 
         $this->assertArrayNotHasKey('forceSelf', $data);
         $this->assertSame('Título da peça', $data['title']);
@@ -145,7 +145,7 @@ class RedditPublishTest extends TestCase
     /** Sem formato explícito, peça com imagem + corpo NÃO vira self post — a foto continua no feed. */
     public function test_default_publica_a_imagem_e_nao_forca_self(): void
     {
-        $data = PublishService::redditPlatformData('r/RedFoxCode', "Título\n\nCorpo longo.", true);
+        $data = PublishService::redditPlatformData('r/exemplo', "Título\n\nCorpo longo.", true);
 
         $this->assertArrayNotHasKey('forceSelf', $data);
     }
@@ -175,7 +175,7 @@ class RedditPublishTest extends TestCase
     public function test_titulo_escrito_pelo_cliente_vence_a_primeira_linha(): void
     {
         $data = PublishService::redditPlatformData(
-            'r/RedFoxCode',
+            'r/exemplo',
             "Linha original da peça\n\ncorpo",
             true,
             PublishService::REDDIT_IMAGEM,
@@ -188,7 +188,7 @@ class RedditPublishTest extends TestCase
     /** Título vazio mantém o comportamento de sempre: 1ª linha útil do texto da rede. */
     public function test_titulo_vazio_cai_na_primeira_linha(): void
     {
-        $data = PublishService::redditPlatformData('r/RedFoxCode', "## Linha original\n\ncorpo", true, PublishService::REDDIT_IMAGEM, '   ');
+        $data = PublishService::redditPlatformData('r/exemplo', "## Linha original\n\ncorpo", true, PublishService::REDDIT_IMAGEM, '   ');
 
         $this->assertSame('Linha original', $data['title']);
     }
@@ -201,7 +201,7 @@ class RedditPublishTest extends TestCase
         $this->actingAs($this->cliente)->postJson('/api/studio/submit', [
             'draftId' => ($d = $this->rascunho())->id,
             'platforms' => ['reddit'],
-            'reddit_subreddit' => 'r/RedFoxCode',
+            'reddit_subreddit' => 'r/exemplo',
             'reddit_title' => str_repeat('a', 500),
         ])->assertOk();
 
@@ -211,7 +211,7 @@ class RedditPublishTest extends TestCase
     /** Sem corpo não há texto a perder: o post de imagem nativo continua sendo o melhor formato. */
     public function test_texto_de_uma_linha_com_imagem_continua_post_de_imagem(): void
     {
-        $data = PublishService::redditPlatformData('r/RedFoxCode', 'Só uma chamada curta', true, PublishService::REDDIT_TEXTO);
+        $data = PublishService::redditPlatformData('r/exemplo', 'Só uma chamada curta', true, PublishService::REDDIT_TEXTO);
 
         $this->assertArrayNotHasKey('forceSelf', $data);
         $this->assertSame('Só uma chamada curta', $data['title']);
@@ -236,7 +236,7 @@ class RedditPublishTest extends TestCase
             'tenant_id' => $this->marca->id,
             'texts' => ['reddit' => "Título da peça\n\nO corpo que precisa aparecer."],
             'media' => [['kind' => 'image', 'url' => 'https://s3.exemplo/foto.jpg', 'platforms' => []]],
-            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/RedFoxCode', 'reddit_formato' => 'imagem'],
+            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/exemplo', 'reddit_formato' => 'imagem'],
         ]);
 
         $res = (new PublishService($zernio))->publishDraft($d);
@@ -258,7 +258,7 @@ class RedditPublishTest extends TestCase
             'tenant_id' => $this->marca->id,
             'texts' => ['reddit' => "Título\n\nCorpo."],
             'media' => [['kind' => 'image', 'url' => 'https://s3.exemplo/foto.jpg', 'platforms' => []]],
-            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/RedFoxCode', 'reddit_formato' => 'texto'],
+            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/exemplo', 'reddit_formato' => 'texto'],
         ]);
 
         (new PublishService($zernio))->publishDraft($d);
@@ -277,7 +277,7 @@ class RedditPublishTest extends TestCase
             'tenant_id' => $this->marca->id,
             'texts' => ['reddit' => "Título\n\nCorpo."],
             'media' => [['kind' => 'image', 'url' => 'https://s3.exemplo/foto.jpg', 'platforms' => []]],
-            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/RedFoxCode', 'reddit_formato' => 'imagem'],
+            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/exemplo', 'reddit_formato' => 'imagem'],
         ]);
 
         $res = (new PublishService($zernio))->publishDraft($d);
@@ -311,7 +311,7 @@ class RedditPublishTest extends TestCase
             'tenant_id' => $this->marca->id,
             'texts' => ['reddit' => "Título\n\nCorpo."],
             'media' => [['kind' => 'image', 'url' => 'https://s3.exemplo/foto.jpg', 'platforms' => []]],
-            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/RedFoxCode', 'reddit_formato' => 'imagem'],
+            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/exemplo', 'reddit_formato' => 'imagem'],
         ]);
 
         (new PublishService($zernio))->publishDraft($d);
@@ -334,7 +334,7 @@ class RedditPublishTest extends TestCase
             'tenant_id' => $this->marca->id,
             'texts' => ['reddit' => "Título\n\nCorpo."],
             'media' => [['kind' => 'image', 'url' => 'https://s3.exemplo/foto.jpg', 'platforms' => []]],
-            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/RedFoxCode', 'reddit_formato' => 'imagem'],
+            'publish' => ['platforms' => ['reddit'], 'reddit_subreddit' => 'r/exemplo', 'reddit_formato' => 'imagem'],
         ]);
 
         (new PublishService($zernio))->publishDraft($d);

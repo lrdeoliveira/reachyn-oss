@@ -3,8 +3,8 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
-// HIGGSFIELD ganha VÍDEO e ÁUDIO no catálogo (2026-08-02, pedido do Luciano). Até aqui a conta
-// de assinatura Plus só servia IMAGEM (img-higgsfield-nano2 / -soul) — o sidecar tools/cli-bridge
+// HIGGSFIELD ganha VÍDEO e ÁUDIO no catálogo (2026-08-02, pedido do dono). Até aqui a conta
+// de assinatura Plus só servia IMAGEM (img-higgsfield-nano2 / -soul) — o sidecar
 // passou a expor também POST /v1/generate-video e POST /v1/generate-audio (ver media.go).
 //
 // Por que migration e não só o seeder: o CurrentModelsSeeder é NÃO-DESTRUTIVO de propósito

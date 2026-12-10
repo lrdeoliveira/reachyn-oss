@@ -49,7 +49,7 @@ class GenerateVideoTool extends Tool
                 ->description('Descrição do vídeo a gerar (texto livre).')
                 ->required(),
             'model' => $schema->string()
-                ->description('Slug do modelo de vídeo (gen_models), opcional.'),
+                ->description('Slug do modelo de vídeo (gen_models), opcional — omitido usa o modelo de vídeo padrão (i2v com imageUrl, t2v sem).'),
             'duration' => $schema->string()
                 ->description('Duração de cada clipe em segundos.')
                 ->enum(['5', '10'])

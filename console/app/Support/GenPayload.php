@@ -96,6 +96,8 @@ final class GenPayload
         $line = ['primary' => $vm->provider_model_id, 'provider' => (string) $vm->provider];
         if ($vm->provider === 'magnific') {
             $line['magnific'] = self::motorSpec($vm, $quality) ?: new \stdClass;
+        } elseif ($vm->provider === 'kie') {
+            $line['kie'] = self::motorSpec($vm, $quality) ?: new \stdClass;
         }
 
         return ['video' => $line];
@@ -104,12 +106,6 @@ final class GenPayload
     /**
      * Payload do /v1/enhance (upscale, remoção de fundo) a partir do modelo de EDIÇÃO.
      *
-     * Estava escrito 3× à mão (StudioController, CharacterController, AnimationFlow) e as três
-     * cópias mandavam `kie` — campo que o engine não tem mais desde a saída do agregador — e
-     * NENHUMA mandava `provider`. Como o enhance roteia por `provider` ("magnific" → API do
-     * Magnific), o upscale ia continuar caindo no caminho de sempre mesmo depois da chave chegar:
-     * um bug que só apareceria como "melhorou menos do que devia", sem erro nenhum no log.
-     *
      * @param  string  $ext  extensão de saída: "png" (remove fundo) | "jpg" (upscale)
      */
     public static function enhancePayload(GenModel $gm, string $imageUrl, string $ext = 'jpg'): array
@@ -117,6 +113,8 @@ final class GenPayload
         $out = ['imageUrl' => $imageUrl, 'model' => $gm->provider_model_id, 'ext' => $ext, 'provider' => $gm->provider];
         if ($gm->provider === 'magnific') {
             $out['magnific'] = self::motorSpec($gm) ?: new \stdClass;
+        } elseif ($gm->provider === 'kie') {
+            $out['kie'] = self::motorSpec($gm) ?: new \stdClass;
         }
 
         return $out;
@@ -131,6 +129,8 @@ final class GenPayload
         $base = ['provider' => $gm->provider, 'model' => $gm->provider_model_id];
         if ($gm->provider === 'magnific') {
             $base['magnific'] = self::motorSpec($gm, $quality) ?: new \stdClass;
+        } elseif ($gm->provider === 'kie') {
+            $base['kie'] = self::motorSpec($gm, $quality) ?: new \stdClass;
         }
 
         return $base;

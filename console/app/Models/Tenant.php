@@ -28,7 +28,7 @@ class Tenant extends Model
         'brand_primary', 'brand_ink', 'brand_logo_url', 'brand_handle', 'visual_brief', 'visual_brief_at',
     ];
 
-    /** Cor default da marca RedFoxCode/Reachyn (vermelho) quando o tenant não configurou a sua. */
+    /** Cor default da marca Reachyn (vermelho) quando o tenant não configurou a sua. */
     public const BRAND_PRIMARY_DEFAULT = '#E23744';
 
     public const BRAND_INK_DEFAULT = '#141414';

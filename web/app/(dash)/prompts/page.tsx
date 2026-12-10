@@ -3,6 +3,8 @@
 import { sfetch } from "@/lib/api";
 import { SkeletonCards } from "@/components/ui/Spinner";
 import { useEffect, useRef, useState } from "react";
+import { confirmar } from "@/components/ui/Dialogo";
+import { INP } from "@/components/ui/Etapas";
 
 type Prompt = { id: number; title: string; kind?: string | null; content: string; updated_at?: string };
 
@@ -139,7 +141,7 @@ export default function PromptsPage() {
   }
 
   async function excluir(p: Prompt) {
-    if (!confirm(`Excluir o prompt "${p.title}"?`)) return;
+    if (!(await confirmar(`Excluir o prompt "${p.title}"?`, { perigo: true, confirmar: "Excluir" }))) return;
     setItems((prev) => prev.filter((x) => x.id !== p.id));
     await sfetch(`/api/prompts/${p.id}`, { method: "DELETE" }).catch(() => {});
     if (editId === p.id) fechar();
@@ -158,7 +160,7 @@ export default function PromptsPage() {
     return !s || p.title.toLowerCase().includes(s) || (p.content || "").toLowerCase().includes(s);
   });
 
-  const inp = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", fontSize: ".95rem", width: "100%" } as const;
+  const inp = INP;
 
   return (
     <>
@@ -167,7 +169,7 @@ export default function PromptsPage() {
           <h1 className="h1">Prompts</h1>
           <p className="sub">Sua biblioteca de prompts — crie, edite, salve e copie pra reusar.</p>
         </div>
-        <button className="btn ok" style={{ flex: "0 0 auto", padding: "9px 16px" }} onClick={novo}>+ Novo prompt</button>
+        <button className="btn ok auto" onClick={novo}>+ Novo prompt</button>
       </div>
 
       {/* 🗣️ VOZ DA MARCA — colapsada por padrão; expande pra editar */}
@@ -177,7 +179,7 @@ export default function PromptsPage() {
             <strong style={{ fontSize: ".95rem" }}>🗣️ Voz da Marca {bvSaved && <span style={{ fontSize: ".72rem", color: "var(--green, #22c55e)", border: "1px solid currentColor", borderRadius: 10, padding: "1px 8px", marginLeft: 6 }}>ativa</span>}</strong>
             <p className="sub" style={{ margin: "4px 0 0", fontSize: ".8rem" }}>Tom, vocabulário e restrições da SUA marca — aplicados automaticamente em todo texto gerado: posts, resumos, roteiros e locuções.</p>
           </div>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 14px", fontSize: ".82rem" }} onClick={() => setBvOpen((o) => !o)}>{bvOpen ? "Recolher" : bvSaved ? "✏️ Editar" : "＋ Definir"}</button>
+          <button className="btn edit sm" onClick={() => setBvOpen((o) => !o)}>{bvOpen ? "Recolher" : bvSaved ? "✏️ Editar" : "＋ Definir"}</button>
         </div>
         {bvOpen && (
           <>
@@ -185,7 +187,7 @@ export default function PromptsPage() {
               placeholder={"Ex.: Fale como a [marca]: tom acolhedor e direto, sempre 'você', frases curtas. Nunca usar gírias nem promessas de resultado. Palavras da marca: 'praticidade', 'sem complicação'. Proibido: 'barato', 'grátis'."}
               style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", fontSize: ".9rem", width: "100%", minHeight: 110, lineHeight: 1.5, resize: "vertical" }} />
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <button className="btn ok" style={{ flex: "none", padding: "8px 16px" }} disabled={bvBusy} onClick={salvarVozDaMarca}>{bvBusy ? "Salvando…" : "💾 Salvar Voz da Marca"}</button>
+              <button className="btn ok sm" disabled={bvBusy} onClick={salvarVozDaMarca}>{bvBusy ? "Salvando…" : "💾 Salvar Voz da Marca"}</button>
               <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>{brandVoice.length}/1200 · deixe em branco e salve pra desativar</span>
             </div>
           </>
@@ -199,7 +201,7 @@ export default function PromptsPage() {
             <strong style={{ fontSize: ".95rem" }}>🎨 Brand Kit visual</strong>
             <p className="sub" style={{ margin: "4px 0 0", fontSize: ".8rem" }}>Cor, logo e @ da SUA marca — aplicados quando você usa “Vestir com a marca” numa imagem da Mídia (título, logo e CTA sobre o post).</p>
           </div>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 14px", fontSize: ".82rem" }} onClick={() => setBkOpen((o) => !o)}>{bkOpen ? "Recolher" : "✏️ Editar"}</button>
+          <button className="btn edit sm" onClick={() => setBkOpen((o) => !o)}>{bkOpen ? "Recolher" : "✏️ Editar"}</button>
         </div>
         {bkOpen && (
           <>
@@ -220,7 +222,7 @@ export default function PromptsPage() {
             <input value={bkHandle} onChange={(e) => setBkHandle(e.target.value)} placeholder="@ da marca (ex: @auroracafe)" maxLength={40} style={inp} />
             <input value={bkLogo} onChange={(e) => setBkLogo(e.target.value)} placeholder="URL do logo (opcional — precisa estar na sua Mídia)" style={inp} />
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <button className="btn ok" style={{ flex: "none", padding: "8px 16px" }} disabled={bkBusy} onClick={salvarBrandKit}>{bkBusy ? "Salvando…" : "💾 Salvar Brand Kit"}</button>
+              <button className="btn ok sm" disabled={bkBusy} onClick={salvarBrandKit}>{bkBusy ? "Salvando…" : "💾 Salvar Brand Kit"}</button>
               <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>a cor vira o selo/etiqueta/CTA dos posts compostos</span>
             </div>
           </>
@@ -233,8 +235,8 @@ export default function PromptsPage() {
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Título (ex: Estilo pixel — herói)" style={inp} />
           <textarea value={content} onChange={(e) => setContent(e.target.value)} placeholder="Escreva o prompt aqui…" style={{ ...inp, minHeight: 160, lineHeight: 1.5, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", resize: "vertical" }} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button className="btn ok" style={{ flex: "none", padding: "9px 16px" }} disabled={busy || !content.trim()} onClick={salvar}>{busy ? "Salvando…" : "💾 Salvar"}</button>
-            <button className="btn edit" style={{ flex: "none", padding: "9px 14px" }} onClick={fechar}>Cancelar</button>
+            <button className="btn ok auto" disabled={busy || !content.trim()} onClick={salvar}>{busy ? "Salvando…" : "💾 Salvar"}</button>
+            <button className="btn edit auto" onClick={fechar}>Cancelar</button>
           </div>
         </div>
       )}
@@ -246,10 +248,7 @@ export default function PromptsPage() {
             const n = k === "" ? items.length : items.filter((it) => catOfPrompt(it) === k).length;
             const on = catFilter === k;
             return (
-              <button key={k || "all"} type="button" onClick={() => setCatFilter(k)} style={{
-                padding: "8px 15px", borderRadius: 999, fontSize: ".82rem", fontWeight: 700, cursor: "pointer",
-                border: "1px solid " + (on ? "var(--red)" : "var(--line)"),
-                background: on ? "var(--red)" : "var(--bg2)", color: on ? "#fff" : "var(--text)" }}>
+              <button key={k || "all"} type="button" onClick={() => setCatFilter(k)} className={on ? "chip on" : "chip"}>
                 {lbl} ({n})
               </button>
             );
@@ -272,9 +271,9 @@ export default function PromptsPage() {
               <strong style={{ fontSize: ".95rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.title || "(sem título)"}</strong>
               <p className="txt" style={{ color: "var(--muted)", fontSize: ".82rem", lineHeight: 1.5, margin: 0, whiteSpace: "pre-wrap", maxHeight: 120, overflow: "hidden", maskImage: "linear-gradient(180deg,#000 65%,transparent)", WebkitMaskImage: "linear-gradient(180deg,#000 65%,transparent)" }}>{p.content}</p>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 2 }}>
-                <button className="btn ok" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} onClick={() => copiar(p)}>📋 Copiar</button>
-                <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} onClick={() => editar(p)}>✏️ Editar</button>
-                <button className="btn no" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} onClick={() => excluir(p)}>🗑️ Excluir</button>
+                <button className="btn ok sm" onClick={() => copiar(p)}>📋 Copiar</button>
+                <button className="btn edit sm" onClick={() => editar(p)}>✏️ Editar</button>
+                <button className="btn no sm" onClick={() => excluir(p)}>🗑️ Excluir</button>
               </div>
             </div>
                 ))}

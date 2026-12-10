@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Api\StudioController;
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -44,6 +45,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateCarouselVideoJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     /** Montagem de vídeo é lenta (TTS por quadro + concat): o teto acompanha o do Short. */

@@ -50,7 +50,7 @@ class StudioMotionClipTest extends TestCase
         // descreve catálogo morto é teste que protege o bug.
         GenModel::create([
             'slug' => 'vid-motion', 'kind' => 'video', 'provider' => 'cli-bridge',
-            'provider_model_id' => 'higgsfield:seedance_2_0', 'display_name' => 'Motion', 'is_active' => true,
+            'provider_model_id' => 'mmx-hailuo', 'display_name' => 'Motion', 'is_active' => true,
             'cost_credits' => 5,
         ]);
     }

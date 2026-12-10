@@ -33,13 +33,14 @@ const (
 // Error — erro de geração com a classe embutida. Preserva o erro original em Unwrap para o log
 // interno (que PODE citar o provedor) sem vazá-lo na mensagem pública.
 type Error struct {
-	kind Kind
-	msg  string
-	err  error
+	kind   Kind
+	msg    string
+	err    error
+	public bool // Error() devolve SÓ msg (vai literal ao cliente); o erro interno fica no Unwrap/Detail
 }
 
 func (e *Error) Error() string {
-	if e.err != nil {
+	if e.err != nil && !e.public {
 		return e.msg + ": " + e.err.Error()
 	}
 	return e.msg
@@ -67,8 +68,54 @@ func WrapQuota(err error) error {
 	return &Error{kind: Quota, msg: "sem saldo ou cota no provedor de mídia", err: err}
 }
 
+// WrapConfig — marca um erro de provedor já formado como Config (retentar nunca adianta: pedido
+// recusado, credencial inválida, moderação). `msg` é o texto PÚBLICO (sem nome de provedor); o
+// erro original fica no Unwrap para o log interno.
+func WrapConfig(msg string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{kind: Config, msg: msg, err: err, public: true}
+}
+
+// Detail — texto COMPLETO para o log interno (msg pública + erro do provedor), mesmo quando o
+// Error() só expõe a parte pública. Erro que não é gerr volta como Error().
+func Detail(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.err != nil {
+		return e.msg + ": " + e.err.Error()
+	}
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
 // KindOf — classe de um erro em qualquer profundidade da cadeia. Desconhecido = Transient, que é o
 // comportamento histórico (retentar) para tudo que ninguém classificou.
+// Accepted — o provedor ACEITOU (e cobrou) o pedido e a falha veio depois (acompanhamento,
+// tempo esgotado, download). Repetir aqui é enviar de novo e pagar duas vezes: quem tenta de novo
+// precisa parar (ver content.retry).
+func Accepted(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &acceptedErr{err: err}
+}
+
+// IsAccepted — a falha aconteceu depois de o pedido pago ter sido aceito?
+func IsAccepted(err error) bool {
+	var a *acceptedErr
+
+	return errors.As(err, &a)
+}
+
+type acceptedErr struct{ err error }
+
+func (a *acceptedErr) Error() string { return a.err.Error() }
+func (a *acceptedErr) Unwrap() error { return a.err }
+
 func KindOf(err error) Kind {
 	var e *Error
 	if errors.As(err, &e) {

@@ -36,12 +36,6 @@ parameters:
         # NÃO adicionar nada aqui que envolva método/propriedade do NOSSO código:
         # é exatamente o que essa ferramenta existe pra pegar.
 
-        # Cashier\Checkout expõe url/id/etc. via __get (vendor/laravel/cashier/src/Checkout.php:175).
-        -
-            identifier: property.notFound
-            message: '#Access to an undefined property Laravel\\Cashier\\Checkout::#'
-            path: routes/api.php
-
         # laravel/mcp declara schema(): array<string, JsonSchema> mas os tipos concretos
         # que a própria fluent API devolve (StringType, IntegerType…) não implementam esse
         # contrato. Bug de tipagem do pacote, não nosso — o runtime funciona.

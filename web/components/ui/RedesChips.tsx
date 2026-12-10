@@ -100,11 +100,11 @@ export function RedesChips({
         })}
       </div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button type="button" className="btn edit" style={{ flex: "none", padding: "4px 10px", fontSize: ".72rem" }} disabled={disabled} onClick={() => onChange(sel.length === todas.length ? [] : todas)}>
+        <button type="button" className="btn edit xs" disabled={disabled} onClick={() => onChange(sel.length === todas.length ? [] : todas)}>
           {sel.length === todas.length ? "Limpar" : "Marcar todas"}
         </button>
         {conectadas.length > 0 && (
-          <button type="button" className="btn edit" style={{ flex: "none", padding: "4px 10px", fontSize: ".72rem" }} disabled={disabled} onClick={() => onChange(conectadas)}>
+          <button type="button" className="btn edit xs" disabled={disabled} onClick={() => onChange(conectadas)}>
             Só as conectadas ({conectadas.length})
           </button>
         )}

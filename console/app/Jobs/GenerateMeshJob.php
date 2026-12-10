@@ -49,7 +49,16 @@ class GenerateMeshJob implements ShouldQueue
         public array $payload,      // body do /v1/mesh/generate (imageUrl + lock/style)
         public int $weight = 1,
         public ?int $costCredits = null,
-    ) {}
+    ) {
+        // Malha COM TEXTURA (TRELLIS.2 no máquina local) leva ~21 min e o engine espera até 30: o job tem
+        // de esperar mais que ele. Este $timeout vale sobre o --timeout do worker (1300 s), e o
+        // retry_after da fila (config/queue.php) precisa ficar acima dele.
+        if (($payload['model'] ?? '') === 'trellis2') {
+            $this->timeout = self::TIMEOUT_TEXTURA;
+        }
+    }
+
+    public const TIMEOUT_TEXTURA = 1900;
 
     public function handle(UsageService $usage): void
     {
@@ -60,7 +69,8 @@ class GenerateMeshJob implements ShouldQueue
             return;
         }
 
-        $res = EngineClient::make(EngineClient::TIMEOUT_ESTUDIO_LOCAL)->post('/v1/mesh/generate', $this->payload);
+        $prazo = ($this->payload['model'] ?? '') === 'trellis2' ? self::TIMEOUT_TEXTURA - 40 : EngineClient::TIMEOUT_ESTUDIO_LOCAL;
+        $res = EngineClient::make($prazo)->post('/v1/mesh/generate', $this->payload);
         $url = $res->successful() ? (string) $res->json('url') : '';
 
         if ($url === '') {
@@ -83,13 +93,18 @@ class GenerateMeshJob implements ShouldQueue
         // parte faltando). Não é falha — a malha vale, e a decisão de regerar é do usuário. Vai como
         // status próprio pra tela poder avisar sem confundir com erro.
         $aviso = trim((string) $res->json('aviso'));
+        $fbxUrl = trim((string) $res->json('fbxUrl'));
         // A ressalva vai pro banco junto com o status: sem o texto, "aviso" na tela é um alerta
         // sem conteúdo — o usuário sabe que tem ALGO errado com a malha e não sabe o quê.
-        $dono->update([
+        $upd = [
             'mesh_url' => $url,
             'mesh_status' => $aviso !== '' ? 'aviso' : null,
             'mesh_msg' => $aviso ?: null,
-        ]);
+        ];
+        if ($fbxUrl !== '') {
+            $upd['fbx_url'] = $fbxUrl;
+        }
+        $dono->update($upd);
 
         if ($aviso !== '') {
             Log::info('[mesh] malha entregue com ressalva do juiz', ['tipo' => $this->tipo, 'id' => $this->donoId, 'aviso' => $aviso]);

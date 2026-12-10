@@ -149,12 +149,12 @@ export function InpaintModal({ url, draftId, onClose, onQueued }: {
           pincel
           <input type="range" min={8} max={120} value={pincel} onChange={(e) => setPincel(Number(e.target.value))} />
         </label>
-        <button type="button" className="btn edit" onClick={limpar} style={{ flex: "none", padding: "7px 12px", fontSize: ".8rem" }}>Limpar</button>
+        <button type="button" className="btn edit sm" onClick={limpar}>Limpar</button>
         <input value={prompt} onChange={(e) => setPrompt(e.target.value)}
           placeholder="o que entra na área pintada — ex: casaco amarelo de chuva"
           style={{ flex: "1 1 260px", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)", borderRadius: 8, padding: "8px 10px", fontSize: ".82rem", fontFamily: "inherit" }} />
-        <button type="button" className="btn ok" onClick={() => void aplicar()} disabled={busy}
-          style={{ flex: "none", padding: "8px 14px", fontSize: ".82rem" }}>
+        <button type="button" className="btn ok sm" onClick={() => void aplicar()} disabled={busy}
+         >
           {busy ? "Enviando…" : "Aplicar conserto"}
         </button>
       </div>

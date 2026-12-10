@@ -1,5 +1,5 @@
 // magnific.go — geração e edição de imagem via API HTTP do Magnific (api.magnific.com).
-// Entra no lugar do agregador que saiu (decisão Luciano 2026-08-03), ao lado do Higgsfield
+// Entra no lugar do agregador que saiu (decisão dono 2026-08-03), ao lado do Higgsfield
 // (assinatura, via CLI Bridge) e do mmx.
 //
 // Contrato da API, e ele é o motivo do desenho deste arquivo:

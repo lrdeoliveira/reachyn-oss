@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Model;
  * Cenário reutilizável da biblioteca do tenant (F5 — "Elementos" do storyboard): imagem-âncora +
  * descrição. Entra como ref i2i de cena nas Histórias/Quadrinhos pra manter o MESMO ambiente/luz
  * entre cenas e episódios (mesmo papel da base do personagem, mas pro cenário).
+ *
+ * @property string|null $style
  */
 class Scenario extends Model
 {

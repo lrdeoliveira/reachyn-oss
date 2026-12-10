@@ -8,7 +8,9 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Scopes\TenantScope;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Jobs\GenerateImageJob;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 /**
@@ -66,16 +68,24 @@ class GenerateImageTest extends TestCase
         Http::assertSent(fn ($req) => str_contains($req->url(), '/v1/image') && $req['aspect'] === '1:1');
     }
 
-    public function test_modelo_async_recusa_sem_chamar_o_engine(): void
+    public function test_modelo_async_vai_pra_fila_sem_chamar_o_engine(): void
     {
         $this->modelo('img-cli-mmx', ['async' => true]);
         Http::fake();
+        Queue::fake();
 
-        $this->actingAs($this->cliente)
+        $j = $this->actingAs($this->cliente)
             ->postJson('/api/generate/image', ['prompt' => 'uma raposa', 'model' => 'img-cli-mmx'])
-            ->assertStatus(422);
+            ->assertOk()->json();
 
-        Http::assertNothingSent(); // a guarda corta ANTES do proxy — é o que salva o PHP-FPM
+        $this->assertTrue($j['ok']);
+        $this->assertTrue($j['async']);
+        $this->assertSame('img-cli-mmx', $j['model']);
+        // rascunho novo da marca, onde o job vai pôr a imagem (e por isso ela cai na Galeria)
+        $this->assertDatabaseHas('drafts', ['id' => $j['draftId'], 'tenant_id' => $this->marca->id]);
+        Queue::assertPushed(GenerateImageJob::class, fn ($job) => $job->draftId === $j['draftId']
+            && $job->tenantId === $this->marca->id && $job->costCredits === 5);
+        Http::assertNothingSent(); // não vira proxy síncrono — é o que salva o PHP-FPM
     }
 
     public function test_sem_auth_da_401(): void

@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\DB;
 
 // Marca o img-referencia (i2i, ancoragem de personagem) como ASSÍNCRONO.
 //
-// CONTEXTO: o Luciano recolocou saldo no KIE em 2026-07-20. Medido logo depois, o i2i leva **98s**
+// CONTEXTO: o dono recolocou saldo no KIE em 2026-07-20. Medido logo depois, o i2i leva **98s**
 // — colado no corte de ~100s do Cloudflare. Síncrono, isso falharia de forma INTERMITENTE com
 // HTTP 524: às vezes passa, às vezes não. É o pior tipo de bug, porque some quando se vai
 // investigar e a imagem ainda por cima aparece na galeria depois (o backend conclui).

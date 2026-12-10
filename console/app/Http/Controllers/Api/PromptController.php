@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Prompt;
+use App\Support\EstiloCatalogo;
 use Illuminate\Http\Request;
 
 /**
@@ -24,6 +25,16 @@ class PromptController extends Controller
         return $q->latest('updated_at')
             ->limit(500)
             ->get(['id', 'title', 'kind', 'content', 'updated_at']);
+    }
+
+    /** GET /api/estilos?kind=image|video — catálogo único de estilos (em código, igual p/ todas as marcas).
+     *  Sem o texto da direção: o cliente escolhe pelo `id` e o servidor resolve na geração. */
+    public function estilos(Request $r)
+    {
+        $kind = (string) $r->query('kind', 'image');
+        abort_unless(in_array($kind, ['image', 'video'], true), 422);
+
+        return response()->json(['ok' => true, 'kind' => $kind, 'grupos' => EstiloCatalogo::agrupado($kind)]);
     }
 
     public function store(Request $r)

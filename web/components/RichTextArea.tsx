@@ -73,16 +73,15 @@ export function RichTextArea({ value, onChange, placeholder, limit }: { value: s
   }
 
   const over = typeof limit === "number" && limit > 0 && value.length > limit;
-  const btn = { background: "var(--bg)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 7, padding: "5px 10px", cursor: "pointer", fontSize: ".9rem" } as const;
 
   return (
     <div>
       <div style={{ display: "flex", gap: 6, marginBottom: 6, position: "relative", alignItems: "center" }}>
-        <button type="button" style={{ ...btn, fontWeight: 800 }} title="Negrito" onMouseDown={(e) => { e.preventDefault(); applyStyle(toBold); }}>B</button>
-        <button type="button" style={{ ...btn, fontStyle: "italic" }} title="Itálico" onMouseDown={(e) => { e.preventDefault(); applyStyle(toItalic); }}>I</button>
-        <button type="button" style={btn} title="Lista com marcadores" onMouseDown={(e) => { e.preventDefault(); bulletList(); }}>• Lista</button>
-        <button type="button" style={btn} title="Inserir hashtag" onMouseDown={(e) => { e.preventDefault(); insert("#"); }}>#</button>
-        <button type="button" style={btn} title="Emoji" onMouseDown={(e) => { e.preventDefault(); setEmoji((v) => !v); }}>😊</button>
+        <button type="button" className="btn xs" style={{ fontWeight: 800 }} title="Negrito" onMouseDown={(e) => { e.preventDefault(); applyStyle(toBold); }}>B</button>
+        <button type="button" className="btn xs" style={{ fontStyle: "italic" }} title="Itálico" onMouseDown={(e) => { e.preventDefault(); applyStyle(toItalic); }}>I</button>
+        <button type="button" className="btn xs" title="Lista com marcadores" onMouseDown={(e) => { e.preventDefault(); bulletList(); }}>• Lista</button>
+        <button type="button" className="btn xs" title="Inserir hashtag" onMouseDown={(e) => { e.preventDefault(); insert("#"); }}>#</button>
+        <button type="button" className="btn xs" title="Emoji" onMouseDown={(e) => { e.preventDefault(); setEmoji((v) => !v); }}>😊</button>
         {typeof limit === "number" && (
           <span style={{ marginLeft: "auto", fontSize: ".78rem", color: over ? "#ef4444" : "var(--muted)", fontWeight: over ? 700 : 400 }} title={over ? "Passou do limite da plataforma" : "Caracteres"}>
             {value.length}{limit > 0 ? `/${limit}` : ""}

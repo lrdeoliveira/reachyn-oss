@@ -12,8 +12,9 @@ use App\Models\Prompt;
  * erra de um jeito diferente — criança sai como adulto em miniatura, objeto sai em escala de
  * vitrine — então o texto que guia a descrição é por categoria, não um só pra tudo.
  *
- * Sem molde reconhecido (um animal, uma criatura), a extração fica só com a identidade: melhor
- * nenhuma descrição do que uma descrição empurrada pro molde errado.
+ * Animal tem dois moldes, fêmea e macho (2026-12-09): o sexo dito na descrição é o que impede o
+ * gerador de escolher sozinho. Sem molde reconhecido (uma criatura, um animal sem sexo dito), a
+ * extração fica só com a identidade: melhor nenhuma descrição do que uma no molde errado.
  */
 final class MoldePersonagem
 {
@@ -57,6 +58,18 @@ final class MoldePersonagem
             return null;
         }
 
+        // ANIMAL: só quando a vision CLASSIFICOU o sujeito como animal (`subject`). Decidir por
+        // palavra solta no texto trocaria "mulher com um cachorro" por molde de bicho. O sexo sai
+        // do texto inteiro; sem sexo dito, nenhum molde (melhor nada do que o sexo errado).
+        $sujeito = self::normalizar(is_string($bible['subject'] ?? null) ? $bible['subject'] : '');
+        if (preg_match('/\b(animal|dog|cat|cachorro|cadela|gato|gata)\b/u', $sujeito)) {
+            return match (self::sexoNoTexto($texto)) {
+                'female' => self::ANIMAL_FEMEA,
+                'male' => self::ANIMAL_MACHO,
+                default => null,
+            };
+        }
+
         foreach (self::REGRAS as $molde => $padroes) {
             foreach ($padroes as $p) {
                 if (preg_match('/\b'.preg_quote(self::normalizar($p), '/').'\b/u', $texto)) {
@@ -66,6 +79,23 @@ final class MoldePersonagem
         }
 
         return null;
+    }
+
+    public const ANIMAL_FEMEA = 'Molde: Animal fêmea';
+
+    public const ANIMAL_MACHO = 'Molde: Animal macho';
+
+    /** 'female' | 'male' | '' — o termo que aparece PRIMEIRO decide; cláusula negada não conta. */
+    private static function sexoNoTexto(string $texto): string
+    {
+        $t = (string) preg_replace('/\b(?:no|not|never|without|sem|nunca|nao)\b[^,;.\n]*/u', ' ', $texto);
+        $f = preg_match('/\b(female|femea|feminina|cadela|gata|egua|she|her)\b/u', $t, $m, PREG_OFFSET_CAPTURE) ? $m[0][1] : -1;
+        $h = preg_match('/\b(male|macho|masculino|he|his)\b/u', $t, $m, PREG_OFFSET_CAPTURE) ? $m[0][1] : -1;
+        if ($f < 0 && $h < 0) {
+            return '';
+        }
+
+        return ($f >= 0 && ($h < 0 || $f < $h)) ? 'female' : 'male';
     }
 
     /** Texto da persona do molde, dentro do tenant. Null quando a linha não está na aba Prompts. */

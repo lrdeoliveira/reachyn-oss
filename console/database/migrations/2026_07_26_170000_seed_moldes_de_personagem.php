@@ -4,7 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
- * MOLDES de personagem (pedido do Luciano, 2026-07-26): 4 de gente — homem, mulher, menino,
+ * MOLDES de personagem (pedido do dono, 2026-07-26): 4 de gente — homem, mulher, menino,
  * menina — e 1 de objeto (carro, cadeira, prop). São personas da aba Prompts, editáveis sem
  * deploy, como as 5 do fluxo de filme.
  *

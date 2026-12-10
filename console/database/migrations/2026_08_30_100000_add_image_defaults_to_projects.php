@@ -5,7 +5,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * PADRÃO VISUAL DA HISTÓRIA (pedido do Luciano, 2026-08-30): o modelo e a técnica de imagem
+ * PADRÃO VISUAL DA HISTÓRIA (pedido do dono, 2026-08-30): o modelo e a técnica de imagem
  * passam a ser escolhidos UMA vez, no Roteiro, e valem para todo o elenco derivado dele —
  * personagens, cenários e elementos. Antes cada aba escolhia o seu, então o personagem nascia
  * "realista", o cenário no default do catálogo e o objeto num terceiro modelo: a história saía

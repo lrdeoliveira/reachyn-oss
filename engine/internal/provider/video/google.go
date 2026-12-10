@@ -8,11 +8,13 @@ package video
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -54,11 +56,12 @@ const (
 	veoAuthHeader = "x-goog-api-key"
 )
 
-// VeoGoogle — gera UM vídeo vertical com áudio integrado via operação longa.
+// VeoGoogle — gera UM vídeo com áudio integrado via operação longa (Google AI Studio / Veo).
+// Suporta tanto text-to-video puro quanto image-to-video ancorado em keyframe (imageURL).
 // Retorna a URI do vídeo + o header de auth necessário pra baixá-la. O caller
 // (longform) repassa o header ao ffmpeg-service, que persiste a mídia no Scality.
 // NUNCA loga nem retorna a chave em mensagens de erro (white-label obrigatório).
-func (c *Client) VeoGoogle(ctx context.Context, prompt, aspect string) (string, map[string]string, error) {
+func (c *Client) VeoGoogle(ctx context.Context, prompt, aspect, imageURL string) (string, map[string]string, error) {
 	if c.googleKey == "" {
 		// Sem chave configurada: não chamamos a API. Erro genérico (mascarado a jusante).
 		return "", nil, fmt.Errorf("veo indisponível")
@@ -68,10 +71,37 @@ func (c *Client) VeoGoogle(ctx context.Context, prompt, aspect string) (string, 
 	}
 
 	// 1) Inicia a operação longa de geração.
-	// ATENÇÃO ao formato exigido pela API: durationSeconds é NÚMERO (não string) e
-	// numberOfVideos NÃO é suportado por este modelo (400 se enviado).
+	// Suporta t2v e i2v (keyframe base64 no formato Vertex/AI Studio).
+	// ATENÇÃO: durationSeconds é NÚMERO (não string) e numberOfVideos NÃO é suportado.
+	instance := map[string]any{"prompt": prompt}
+	if imageURL = strings.TrimSpace(imageURL); imageURL != "" {
+		dlCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		dlReq, err := http.NewRequestWithContext(dlCtx, http.MethodGet, imageURL, nil)
+		if err == nil {
+			dlResp, err := c.http.Do(dlReq)
+			if err == nil && dlResp.StatusCode == http.StatusOK {
+				data, rerr := io.ReadAll(io.LimitReader(dlResp.Body, 20<<20))
+				dlResp.Body.Close()
+				cancel()
+				if rerr == nil && len(data) > 0 {
+					mime := http.DetectContentType(data)
+					if !strings.HasPrefix(mime, "image/") {
+						mime = "image/jpeg"
+					}
+					instance["image"] = map[string]any{
+						"bytesBase64Encoded": base64.StdEncoding.EncodeToString(data),
+						"mimeType":           mime,
+					}
+				}
+			} else {
+				cancel()
+			}
+		} else {
+			cancel()
+		}
+	}
 	reqBody := map[string]any{
-		"instances": []map[string]any{{"prompt": prompt}},
+		"instances": []map[string]any{instance},
 		"parameters": map[string]any{
 			"aspectRatio":     aspect,
 			"durationSeconds": 8,

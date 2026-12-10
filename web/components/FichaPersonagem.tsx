@@ -10,9 +10,11 @@
 // Personagens.tsx só monta <FichaPersonagem char=… />.
 
 import { useEffect, useState } from "react";
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { sfetch, Engine } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { Sparkles, Save, ImageIcon } from "lucide-react";
+import { INP } from "@/components/ui/Etapas";
 
 // O `bible` é um JSON livre que carrega DOIS conjuntos: a ficha metodológica (desejo/conflito/
 // arco…, deste form) e a bíblia VISUAL do model sheet (palette/traits/accessories/expressions,
@@ -51,10 +53,7 @@ function parseFicha(raw: string): Dict | null {
   return null;
 }
 
-const inputStyle: React.CSSProperties = {
-  width: "100%", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)",
-  borderRadius: 8, padding: "8px 10px", fontSize: ".88rem", fontFamily: "inherit",
-};
+const inputStyle: React.CSSProperties = INP;
 
 export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: unknown) => void }) {
   const toast = useToast();
@@ -113,7 +112,7 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
       // isso respondia "motor local desativado" e o botão não tinha caminho nenhum.
       const res = await sfetch("/api/characters/persona-chat", {
         method: "POST",
-        body: JSON.stringify({ persona: "Arquiteto de Personagem", message: `PREMISSA: ${premissa.trim()}`, json: true }),
+        body: JSON.stringify({ persona: "Arquiteto de Personagem", message: `PREMISSA: ${premissa.trim()}`, json: true, textModel: modeloEscolhido("text") || undefined }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) {
@@ -174,14 +173,14 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
       const ficha = { name: char.name, style: char.style ?? "realista", archetype, logline, ...bible };
       const pr = await sfetch("/api/characters/persona-chat", {
         method: "POST",
-        body: JSON.stringify({ persona: "Ficha → Prompt", message: `FICHA: ${JSON.stringify(ficha)}` }),
+        body: JSON.stringify({ persona: "Ficha → Prompt", message: `FICHA: ${JSON.stringify(ficha)}`, textModel: modeloEscolhido("text") || undefined }),
       });
       const pj = await pr.json().catch(() => ({}));
       if (!pr.ok || !pj?.ok || !String(pj.text ?? "").trim()) {
         toast.err(pj?.error || "Não foi possível montar o prompt da base.");
         return;
       }
-      const j = await Engine.image({ prompt: String(pj.text).trim(), aspect: "3:4", style: char.style ?? "realista" });
+      const j = await Engine.image({ prompt: String(pj.text).trim(), aspect: "3:4", style: char.style ?? "realista", model: modeloEscolhido("image") || undefined });
       if (!j?.url) {
         toast.err("Não foi possível gerar a base.");
         return;
@@ -237,8 +236,9 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
           placeholder="Ex.: uma caçadora de recompensas que perdeu a filha e busca redenção num mundo pós-apocalíptico"
           style={{ ...inputStyle, resize: "vertical", marginBottom: 8 }}
         />
-        <button type="button" className="btn ok" onClick={arquiteto} disabled={gerando}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 16px" }}>
+        <Modelo kind="text" style={{ marginBottom: 8 }} />
+        <button type="button" className="btn ok auto" onClick={arquiteto} disabled={gerando}
+         >
           {gerando ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Sparkles size={15} />}
           {gerando ? "Montando…" : "Arquiteto preenche"}
         </button>
@@ -292,13 +292,14 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
       </Secao>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16, flexWrap: "wrap" }}>
-        <button type="button" className="btn edit" onClick={gerarBase} disabled={gerandoBase || salvando}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+        <Modelo kind="image" />
+        <button type="button" className="btn edit auto" onClick={gerarBase} disabled={gerandoBase || salvando}
+         >
           {gerandoBase ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ImageIcon size={15} />}
           {gerandoBase ? "Gerando base…" : "Gerar base pela ficha"}
         </button>
-        <button type="button" className="btn ok" onClick={salvar} disabled={salvando || gerandoBase}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 20px" }}>
+        <button type="button" className="btn ok auto" onClick={salvar} disabled={salvando || gerandoBase}
+         >
           {salvando ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Save size={15} />}
           {salvando ? "Salvando…" : "Salvar ficha"}
         </button>

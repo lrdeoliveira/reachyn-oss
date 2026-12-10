@@ -22,9 +22,11 @@ type Client struct {
 	// CLI Bridge (sidecar no host da VPS) — narração por assinatura paga. Ver clibridge.go.
 	bridgeURL   string
 	bridgeToken string
-	bridgeMac   bridgealvo.Alvo // 2º sidecar (Mac): CLIs que só existem lá — ver o pacote
+	bridgeMac   bridgealvo.Alvo // 2º sidecar (máquina local): CLIs que só existem lá — ver o pacote
 	// 🔁 RESERVA de voz (MiniMax). nil = não configurada. Ver WithMinimax em minimax.go.
 	mmx *MinimaxClient
+	// 🎙️ Google Gemini TTS (Google AI Studio / Gemini API). Chave via env GOOGLE_API_KEY / GEMINI_API_KEY.
+	googleKey string
 }
 
 func New(key string) *Client {
@@ -64,11 +66,17 @@ type Voice struct {
 	Accent   string `json:"accent"`
 	Language string `json:"language"`
 	Category string `json:"category"` // premade | cloned | professional | generated
+	// PreviewURL — amostra GRÁTIS que o provedor guarda para cada voz (não gasta caractere).
+	PreviewURL string `json:"preview_url,omitempty"`
 }
 
-// ListVoices — lista as vozes da conta (GET /v1/voices). Prioriza as PT-BR (idioma/sotaque
-// português ou brasileiro nos labels); se nenhuma casar, devolve todas (fallback) — nunca vazio.
-func (c *Client) ListVoices(ctx context.Context) ([]Voice, error) {
+// ListVoices — lista as vozes da conta (GET /v1/voices), filtradas pelo idioma da narração.
+//   - lang "" ou "pt…": as PT-BR (idioma/sotaque português ou brasileiro), como sempre foi;
+//   - lang "en…": as de inglês (2026-12-10, narração em inglês);
+//   - lang "all": todas, sem filtro (validação de id no console).
+//
+// Se o filtro não casar nenhuma, devolve todas (fallback) — nunca vazio.
+func (c *Client) ListVoices(ctx context.Context, lang string) ([]Voice, error) {
 	if c.key == "" {
 		return nil, fmt.Errorf("ELEVENLABS_API_KEY não configurada")
 	}
@@ -85,31 +93,60 @@ func (c *Client) ListVoices(ctx context.Context) ([]Voice, error) {
 	}
 	var d struct {
 		Voices []struct {
-			VoiceID  string            `json:"voice_id"`
-			Name     string            `json:"name"`
-			Category string            `json:"category"`
-			Labels   map[string]string `json:"labels"`
+			VoiceID    string            `json:"voice_id"`
+			Name       string            `json:"name"`
+			Category   string            `json:"category"`
+			Labels     map[string]string `json:"labels"`
+			PreviewURL string            `json:"preview_url"`
 		} `json:"voices"`
 	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, err
 	}
-	var all, ptbr []Voice
+	var all []Voice
 	for _, v := range d.Voices {
-		vc := Voice{ID: v.VoiceID, Name: v.Name, Category: v.Category,
-			Gender: v.Labels["gender"], Accent: v.Labels["accent"], Language: v.Labels["language"]}
-		all = append(all, vc)
-		lang := strings.ToLower(vc.Language)
-		acc := strings.ToLower(vc.Accent)
-		if strings.Contains(lang, "pt") || strings.Contains(lang, "portug") ||
-			strings.Contains(acc, "brazil") || strings.Contains(acc, "portug") {
-			ptbr = append(ptbr, vc)
+		all = append(all, Voice{ID: v.VoiceID, Name: v.Name, Category: v.Category,
+			Gender: v.Labels["gender"], Accent: v.Labels["accent"], Language: v.Labels["language"],
+			PreviewURL: v.PreviewURL})
+	}
+	return filtrarVozes(all, lang), nil
+}
+
+// filtrarVozes — o filtro por idioma de ListVoices, separado para ser testado sem rede.
+func filtrarVozes(all []Voice, lang string) []Voice {
+	l := strings.ToLower(strings.TrimSpace(lang))
+	if l == "all" {
+		return all
+	}
+	ingles := strings.HasPrefix(l, "en")
+	var sel []Voice
+	for _, v := range all {
+		idioma := strings.ToLower(v.Language)
+		sotaque := strings.ToLower(v.Accent)
+		pt := strings.Contains(idioma, "pt") || strings.Contains(idioma, "portug") ||
+			strings.Contains(sotaque, "brazil") || strings.Contains(sotaque, "portug")
+		if ingles {
+			// Vozes de inglês: idioma "en"/"english", ou sem idioma marcado e sotaque de país de língua inglesa.
+			en := strings.HasPrefix(idioma, "en") || strings.Contains(idioma, "english")
+			if idioma == "" {
+				for _, s := range []string{"american", "british", "australian", "irish", "scottish", "canadian", "english", "us", "uk"} {
+					if sotaque == s || strings.Contains(sotaque, s+" ") || strings.HasPrefix(sotaque, s) {
+						en = true
+						break
+					}
+				}
+			}
+			if en && !pt {
+				sel = append(sel, v)
+			}
+		} else if pt {
+			sel = append(sel, v)
 		}
 	}
-	if len(ptbr) > 0 {
-		return ptbr, nil
+	if len(sel) > 0 {
+		return sel
 	}
-	return all, nil
+	return all
 }
 
 type WordTS struct {

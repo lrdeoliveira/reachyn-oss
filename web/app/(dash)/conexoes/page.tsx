@@ -2,6 +2,7 @@
 
 import { sfetch } from "@/lib/api";
 import { useEffect, useState } from "react";
+import { confirmar } from "@/components/ui/Dialogo";
 
 // A seção "Blog & outros" (conexão por chave — só WordPress) saiu em 2026-07-29: o produto não
 // publica mais em blog, não havia nenhuma conexão salva, e o formulário guardava credencial sem
@@ -10,6 +11,14 @@ type Conn = { id: string; platform: string; label: string; status: string; detai
 type Network = { key: string; label: string; icon: string };
 type Account = { id: string; platform: string; name: string };
 type Profile = { id: string; name: string; is_default: boolean; zernio_profile_id: string | null; accounts: Account[] };
+type ContaPropria = { disponivel: boolean; ligada: boolean; vagas_gratis: number };
+
+// Volta do "Ativar minhas redes grátis" (o console redireciona com ?gratis=…).
+const GRATIS_MSG: Record<string, string> = {
+  ok: "✅ Redes grátis ativadas. As próximas redes que você conectar usam as vagas grátis da sua conta.",
+  cancelado: "A ativação foi cancelada. Você pode tentar de novo quando quiser.",
+  erro: "❌ Não conseguimos concluir a ativação. Tente de novo; se continuar, fale com o suporte.",
+};
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
 
@@ -17,25 +26,29 @@ export default function ConexoesPage() {
   const [conns, setConns] = useState<Conn[]>([]);
   const [networks, setNetworks] = useState<Network[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [propria, setPropria] = useState<ContaPropria | null>(null);
+  const [loaded, setLoaded] = useState(false); // a lista leva 1-2 s (consulta as redes de cada perfil)
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [netLimit, setNetLimit] = useState<number | null>(null);
   const [limitWarn, setLimitWarn] = useState<string | null>(null);
   // Adicionar perfil (novo ou registrar um já existente no conector social pelo id)
   const [addOpen, setAddOpen] = useState(false);
   const [addName, setAddName] = useState("");
   const [addExisting, setAddExisting] = useState("");
+  // "+ Adicionar rede": perfil com o seletor aberto e a rede escolhida
+  const [addNet, setAddNet] = useState<string | null>(null);
+  const [netSel, setNetSel] = useState("");
 
   async function load() {
-    const r = await sfetch("/api/connections");
-    const d = await r.json();
+    // Falha de leitura NÃO é "nenhuma rede conectada": dizer isso levava a reconectar o que já estava ligado.
+    const r = await sfetch("/api/connections").catch(() => null);
+    const d = r?.ok ? await r.json().catch(() => null) : null;
+    if (!d) { setMsg("❌ Não foi possível carregar suas conexões agora. Recarregue a página; nada foi alterado."); setLoaded(true); return; }
     setConns(d.connections ?? []);
     setNetworks(d.networks ?? []);
     setProfiles(d.profiles ?? []);
-    try {
-      const u = await (await sfetch("/api/usage")).json();
-      setNetLimit(typeof u?.limits?.networks === "number" ? u.limits.networks : null);
-    } catch { /* usage indisponível não quebra a página */ }
+    setPropria(d.conta_propria ?? null);
+    setLoaded(true);
   }
   useEffect(() => { load(); }, []);
 
@@ -53,6 +66,20 @@ export default function ConexoesPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const g = new URLSearchParams(window.location.search).get("gratis");
+    if (g && GRATIS_MSG[g]) {
+      setMsg(GRATIS_MSG[g]);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
+  async function desligarPropria() {
+    if (!(await confirmar("Desligar sua conta? As redes conectadas nela deixam de publicar pelo Reachyn.", { perigo: true, confirmar: "Desligar" }))) return;
+    await sfetch("/api/connections/conta-propria", { method: "DELETE" });
+    await load();
+  }
+
 
   async function addProfile() {
     if (!addName.trim()) { setMsg("❌ Dê um nome ao perfil."); return; }
@@ -69,7 +96,7 @@ export default function ConexoesPage() {
   }
 
   async function disconnect(accountId: string) {
-    if (!confirm("Desconectar esta rede?")) return;
+    if (!(await confirmar("Desconectar esta rede?", { perigo: true, confirmar: "Desconectar" }))) return;
     await sfetch("/api/connections", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountId }) });
     await load();
   }
@@ -85,7 +112,7 @@ export default function ConexoesPage() {
       <p className="sub">
         Cada <strong>perfil</strong> é um conjunto de contas (ex.: Marca, Pessoal, Cliente X). Crie quantos precisar —
         ao publicar, você escolhe em quais perfis postar.
-        {` ${totalAccounts} rede(s) conectada(s).`}
+        {loaded && ` ${totalAccounts} rede(s) conectada(s).`}
       </p>
 
       {limitWarn && (
@@ -94,10 +121,31 @@ export default function ConexoesPage() {
         </div>
       )}
 
+      {/* ───── Ativar minhas redes grátis: conta própria do cliente no motor de publicação (2026-12-08) ───── */}
+      {loaded && propria?.disponivel && !propria.ligada && (
+        <div className="card" style={{ padding: 16, margin: "10px 0 14px", border: "1px solid rgba(52,211,153,.45)", background: "rgba(52,211,153,.07)" }}>
+          <strong style={{ fontSize: "1.02rem" }}>🆓 Ative suas {propria.vagas_gratis} redes grátis</strong>
+          <p className="txt" style={{ margin: "6px 0 10px", lineHeight: 1.5 }}>
+            Com uma conta sua e gratuita no conector social, o serviço que publica nas redes, as {propria.vagas_gratis} primeiras redes não custam nada.
+          </p>
+          <ol className="txt" style={{ margin: "0 0 12px", paddingLeft: 20, lineHeight: 1.7 }}>
+            <li>Crie sua conta grátis em <a href="https://zernio.com" target="_blank" rel="noopener noreferrer" style={{ textDecoration: "underline" }}>zernio.com</a> com o seu e-mail (Google, GitHub ou e-mail; não precisa de cartão) e confirme o e-mail.</li>
+            <li>Volte aqui e clique em <strong>Ativar</strong>: você entra na sua conta, autoriza o Reachyn e volta para esta tela.</li>
+          </ol>
+          <a className="btn ok sm" style={{ display: "inline-block", width: "auto" }} href={`${CONSOLE}/zernio/conectar`}>Ativar</a>
+        </div>
+      )}
+      {loaded && propria?.ligada && (
+        <div className="txt" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", margin: "6px 0 12px", color: "var(--muted)" }}>
+          <span>🆓 Redes grátis ativas: as {propria.vagas_gratis} primeiras redes da sua conta não são cobradas.</span>
+          <button className="btn edit xs" onClick={desligarPropria}>desligar</button>
+        </div>
+      )}
+
       {/* ───── Adicionar perfil ───── */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0", gap: 8, flexWrap: "wrap" }}>
         <h2 className="h2" style={{ margin: 0 }}>Perfis de redes</h2>
-        <button className="btn ok" style={{ flex: "none", padding: "8px 14px" }} onClick={() => { setAddOpen((o) => !o); setMsg(null); }}>+ Adicionar perfil</button>
+        <button className="btn ok sm" onClick={() => { setAddOpen((o) => !o); setMsg(null); }}>+ Adicionar perfil</button>
       </div>
       {addOpen && (
         <div className="card" style={{ padding: 16, marginBottom: 12, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -116,7 +164,8 @@ export default function ConexoesPage() {
       )}
 
       {/* ───── Perfis: cada um com sua grade de redes (OAuth white-label, 1 clique) ───── */}
-      {profiles.length === 0 && <p className="txt" style={{ color: "var(--muted)" }}>Nenhum perfil ainda. Crie o primeiro acima.</p>}
+      {!loaded && <p className="txt" style={{ color: "var(--muted)" }}>Carregando perfis…</p>}
+      {loaded && profiles.length === 0 && <p className="txt" style={{ color: "var(--muted)" }}>Nenhum perfil ainda. Crie o primeiro acima.</p>}
       {profiles.map((prof) => (
         <section key={prof.id} className="card" style={{ padding: 16, marginBottom: 16 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
@@ -124,38 +173,37 @@ export default function ConexoesPage() {
             {prof.is_default && <span className="badge" style={{ background: "rgba(96,165,250,.15)", color: "#60a5fa" }}>padrão</span>}
             <span className="txt" style={{ color: "var(--muted)", fontSize: ".8rem" }}>· {prof.accounts.length} conta(s)</span>
           </div>
-          <div className="grid">
-            {networks.map((n) => {
-              const accs = prof.accounts.filter((a) => a.platform === n.key);
-              const atLimit = false; // F-pub: sem teto de redes — cada conta conectada custa $8/mês (sem limite)
-              return (
-                <article key={n.key} className="card">
-                  <div className="body">
-                    <span className="title">{n.icon} {n.label}</span>
-                    {accs.length ? (
-                      <span className="badge" style={{ background: "rgba(63,185,80,.15)", color: "var(--green)" }}>✅ {accs.length} conta(s)</span>
-                    ) : (
-                      <span className="badge" style={{ background: "var(--bg2)", color: "var(--muted)" }}>— não conectada</span>
-                    )}
-                    {accs.map((a) => (
-                      <p key={a.id} className="txt" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                        <span>{a.name}</span>
-                        <button className="btn edit" style={{ padding: "2px 8px", fontSize: ".75rem" }} onClick={() => disconnect(a.id)}>remover</button>
-                      </p>
-                    ))}
+          {/* Só o que está conectado; redes novas entram pelo "+ Adicionar rede" (tela enxuta, 2026-12-08). */}
+          {prof.accounts.length === 0 ? (
+            <p className="txt" style={{ color: "var(--muted)", margin: "0 0 10px" }}>Nenhuma rede conectada neste perfil.</p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+              {prof.accounts.map((a) => {
+                const n = networks.find((x) => x.key === a.platform);
+                return (
+                  <div key={a.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 12px", border: "1px solid var(--line)", borderRadius: 8, background: "var(--bg2)" }}>
+                    <span className="txt" style={{ margin: 0 }}>{n?.icon} <strong>{n?.label ?? a.platform}</strong> <span style={{ color: "var(--muted)" }}>· {a.name}</span></span>
+                    <button className="btn edit xs" onClick={() => disconnect(a.id)}>remover</button>
                   </div>
-                  <div className="acts">
-                    {/* Navegação completa → 302 pro OAuth da rede (no PERFIL escolhido) → volta pro Reachyn. */}
-                    {atLimit ? (
-                      <span className="btn" style={{ opacity: 0.5, cursor: "not-allowed" }} title={`Limite de ${netLimit} redes por perfil atingido`}>Limite atingido</span>
-                    ) : (
-                      <a className="btn ok" href={`${CONSOLE}/connect/${n.key}?profile=${prof.id}`}>{accs.length ? "Conectar outra" : "Conectar"}</a>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
+          {addNet === prof.id ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <select value={netSel} onChange={(e) => setNetSel(e.target.value)} style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "8px 10px", fontSize: ".9rem" }}>
+                <option value="">Escolha a rede…</option>
+                {networks.map((n) => <option key={n.key} value={n.key}>{n.icon} {n.label}</option>)}
+              </select>
+              {/* Navegação completa → 302 pro OAuth da rede (no PERFIL escolhido) → volta pro Reachyn. */}
+              {netSel
+                ? <a className="btn ok" style={{ flex: "none" }} href={`${CONSOLE}/connect/${netSel}?profile=${prof.id}`}>Conectar</a>
+                : <span className="btn" style={{ flex: "none", opacity: 0.5, cursor: "not-allowed" }}>Conectar</span>}
+              <button className="btn edit" style={{ flex: "none" }} onClick={() => { setAddNet(null); setNetSel(""); }}>cancelar</button>
+            </div>
+          ) : (
+            <div><button className="btn edit sm" style={{ width: "auto", display: "inline-block" }} onClick={() => { setAddNet(prof.id); setNetSel(""); }}>+ Adicionar rede</button></div>
+          )}
         </section>
       ))}
 

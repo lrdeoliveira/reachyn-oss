@@ -98,20 +98,20 @@ export function EscolherImagem({ aberto, onFechar, onEscolher, titulo = "Escolhe
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: "1px solid var(--line)" }}>
           <strong style={{ flex: 1, fontSize: ".98rem" }}>{titulo}</strong>
           <input ref={arquivo} type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => subir(e.target.files)} />
-          <button type="button" className="btn" onClick={() => arquivo.current?.click()} disabled={enviando} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
+          <button type="button" className="btn sm" onClick={() => arquivo.current?.click()} disabled={enviando}>
             {enviando ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Upload size={15} />}
             {enviando ? "Carregando…" : "Do computador"}
           </button>
-          <button type="button" className="btn no" onClick={onFechar} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
+          <button type="button" className="btn no sm" onClick={onFechar}>
             <X size={15} /> Fechar
           </button>
         </div>
 
         <div style={{ overflow: "auto", padding: 16 }}>
           {carregando ? (
-            <p className="txt" style={{ color: "var(--muted)" }}>Carregando o acervo…</p>
+            <p className="txt" style={{ color: "var(--muted)" }}>Carregando a galeria…</p>
           ) : itens.length === 0 ? (
-            <div className="empty">Nenhuma imagem no acervo ainda. Gere uma na aba Imagem ou carregue do computador.</div>
+            <div className="empty">Nenhuma imagem na galeria ainda. Gere uma na aba Imagem ou carregue do computador.</div>
           ) : (
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fill, minmax(min(150px, 100%), 1fr))" }}>
               {itens.map((it) => (

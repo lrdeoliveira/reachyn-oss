@@ -14,7 +14,8 @@ class Profile extends Model
 {
     use BelongsToTenant; // global scope tenant_id + auto-fill no creating + relação tenant()
 
-    protected $fillable = ['tenant_id', 'name', 'zernio_profile_id', 'is_default'];
+    // zernio_key_id: a conta Zernio onde o profile existe (NULL = a chave original). Ver ZernioKey.
+    protected $fillable = ['tenant_id', 'name', 'zernio_profile_id', 'zernio_key_id', 'is_default'];
 
     protected function casts(): array
     {

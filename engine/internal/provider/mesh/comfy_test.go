@@ -32,7 +32,7 @@ func catalogoFalso(checkpoints ...string) map[string]any {
 }
 
 // O ponto do arquivo inteiro: o grafo tem que ser 100% nó nativo. Um custom node aqui traz de
-// volta a cadeia que custou três sessões de Colab — extensão CUDA, ABI presa ao torch, e o
+// volta a cadeia que custou três sessões de servidor remoto — extensão CUDA, ABI presa ao torch, e o
 // servidor caindo junto com a imagem e o vídeo.
 func TestGrafoUsaApenasNosNativosDoComfyUI(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +136,7 @@ func TestSemCheckpointFalhaAntesDeEnfileirarEDizOQueFazer(t *testing.T) {
 	if err == nil {
 		t.Fatal("aceitou gerar malha sem modelo instalado")
 	}
-	if !strings.Contains(err.Error(), "colab_3d.py") {
+	if !strings.Contains(err.Error(), "o script de preparo do servidor") {
 		t.Errorf("erro não diz como resolver: %v", err)
 	}
 }
@@ -200,7 +200,7 @@ func TestNosReportaOCheckpointInstalado(t *testing.T) {
 }
 
 // Ponta a ponta contra um ComfyUI falso: catálogo → upload → prompt → history → /view → bytes.
-// É o teste que a sessão do Colab nunca conseguiu rodar, e ele não custa GPU nenhuma.
+// É o teste que a sessão do servidor remoto nunca conseguiu rodar, e ele não custa GPU nenhuma.
 func TestMalhaPontaAPontaDevolveOsBytesDoGLB(t *testing.T) {
 	const glb = "glTF\x02\x00\x00\x00conteudo-da-malha"
 	var imagemHospedada *httptest.Server
@@ -270,5 +270,62 @@ func TestMalhaPontaAPontaDevolveOsBytesDoGLB(t *testing.T) {
 	inputs, _ := amostra["inputs"].(map[string]any)
 	if seed, _ := inputs["seed"].(float64); seed != 99 {
 		t.Errorf("seed no KSampler = %v, queria 99", inputs["seed"])
+	}
+}
+
+// O grafo embutido do TRELLIS.2 recebe a imagem, o prefixo e a semente do pedido.
+func TestTrellis2Graph(t *testing.T) {
+	g, err := trellis2Graph("base.png", "fox_1", 77, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vistos := map[string]bool{}
+	for _, v := range g {
+		no := v.(map[string]any)
+		in := no["inputs"].(map[string]any)
+		switch no["class_type"] {
+		case "LoadImage":
+			vistos["img"] = in["image"] == "base.png"
+		case "Save3DAdvanced":
+			vistos["save"] = in["filename_prefix"] == "mesh/fox_1"
+		case "KSampler":
+			if in["seed"] != int64(77) {
+				t.Fatalf("semente não aplicada: %v", in["seed"])
+			}
+		}
+	}
+	if !vistos["img"] || !vistos["save"] {
+		t.Fatalf("imagem/prefixo: %v", vistos)
+	}
+}
+
+// trellis2-hq troca só os quatro números de qualidade pelos do template oficial; o grafo do máquina local
+// (hq=false) fica com os dele.
+func TestTrellis2GraphHQ(t *testing.T) {
+	valores := func(hq bool) map[string]any {
+		g, err := trellis2Graph("base.png", "fox_1", 77, hq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]any{}
+		for _, v := range g {
+			no := v.(map[string]any)
+			if aj, ok := trellis2HQ[no["class_type"].(string)]; ok {
+				out[no["class_type"].(string)] = no["inputs"].(map[string]any)[aj.campo]
+			}
+		}
+		return out
+	}
+	hq, mac := valores(true), valores(false)
+	if len(hq) != len(trellis2HQ) {
+		t.Fatalf("achou %d dos %d nós de qualidade: %v", len(hq), len(trellis2HQ), hq)
+	}
+	for classe, aj := range trellis2HQ {
+		if hq[classe] != aj.valor {
+			t.Errorf("%s hq = %v, queria %d", classe, hq[classe], aj.valor)
+		}
+		if n, _ := mac[classe].(float64); int(n) == aj.valor {
+			t.Errorf("%s do máquina local virou o valor HQ (%v)", classe, mac[classe])
+		}
 	}
 }

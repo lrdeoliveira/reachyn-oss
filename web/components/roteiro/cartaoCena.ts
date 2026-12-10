@@ -1,7 +1,7 @@
 // 🎴 LINGUAGEM VISUAL DO CARTÃO DE CENA — a mesma da MONTAGEM (aba /roteiro, SceneNode.tsx).
 //
 // POR QUE ESTE ARQUIVO EXISTE: o cartão de cena da Montagem (mídia em cima, texto no meio,
-// botões no rodapé) virou o padrão da casa — o Luciano pediu o storyboard da aba /video com essa
+// botões no rodapé) virou o padrão da casa — o dono pediu o storyboard da aba /video com essa
 // mesma cara. O SceneNode NÃO é reusável como componente: ele é um nó do React Flow (recebe
 // `NodeProps`, desenha `Handle`s de ligação, lê as ações do `RoteiroCtx` e edita um `SceneData`
 // do canvas). Emprestar aquele componente pro Vox obrigaria a arrastar o canvas junto.

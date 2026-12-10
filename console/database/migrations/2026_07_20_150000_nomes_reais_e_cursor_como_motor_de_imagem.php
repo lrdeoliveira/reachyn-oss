@@ -3,7 +3,7 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
-// Três mudanças no catálogo de imagem, todas pedidas pelo Luciano em 2026-07-20:
+// Três mudanças no catálogo de imagem, todas pedidas pelo dono em 2026-07-20:
 //
 // 1. NOME REAL no select, no lugar do rótulo white-label ("Studio B" → "mmx"). Ele é o
 //    único usuário do Reachyn hoje, e "Studio B" ao lado de "Imagem" escondia que os dois

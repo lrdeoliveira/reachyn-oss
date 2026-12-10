@@ -20,9 +20,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getActiveTenant, sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
+import { confirmar } from "@/components/ui/Dialogo";
 
 export type JobType = "draft-media" | "character" | "animation" | "film";
-export type JobStatus = "running" | "done" | "failed";
+export type JobStatus = "running" | "done" | "failed" | "canceled";
 /** Sub-tipo do job de Filme — decide qual campo do draft.film sinaliza a conclusão.
  *  plan/board/block entraram com a aba Movies (mesmo draft.film; sinais: status/board_url/blocks). */
 export type FilmKind = "keyframe" | "clip" | "quick" | "assemble" | "plan" | "board" | "block";
@@ -75,6 +76,8 @@ type JobsApi = {
   registerJob: (j: RegisterInput) => string;
   clearFinished: () => void;
   dismiss: (id: string) => void;
+  /** Cancela as tarefas em andamento (todas, ou só as dos ids dados). Devolve quantas parou. */
+  cancelar: (ids?: string[]) => Promise<number>;
 };
 
 const JobsCtx = createContext<JobsApi | null>(null);
@@ -218,13 +221,31 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
   const clearFinished = useCallback(() => setJobs((all) => all.filter((j) => j.status === "running")), []);
   const dismiss = useCallback((id: string) => setJobs((all) => all.filter((j) => j.id !== id)), []);
 
+  // ⛔ Cancelar: marca no servidor (o que está na fila nem começa; o que está gerando é descartado
+  // e a cota volta) e tira a tarefa do acompanhamento. Personagem e projeto de animação ainda não
+  // têm cancelamento no servidor: nesses, só o acompanhamento para.
+  const cancelar = useCallback(async (ids?: string[]): Promise<number> => {
+    const alvo = jobsRef.current.filter((j) => j.status === "running" && (!ids || ids.includes(j.id)));
+    if (alvo.length === 0) return 0;
+    const drafts = [...new Set(alvo.map((j) => j.draftId).filter((d): d is number => d != null))];
+    if (drafts.length > 0) {
+      const r = await sfetch("/api/generation/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftIds: drafts }) }).catch(() => null);
+      if (!r?.ok) { toast.err("Não foi possível cancelar agora. Tente de novo."); return 0; }
+    }
+    const parados = new Set(alvo.map((j) => j.id));
+    setJobs((all) => all.map((x) => (parados.has(x.id) ? { ...x, status: "canceled" as const, doneAt: Date.now() } : x)));
+    toast.ok(alvo.length === 1 ? "Tarefa cancelada." : `${alvo.length} tarefas canceladas.`);
+    return alvo.length;
+  }, [toast]);
+
   const api = useMemo<JobsApi>(() => ({
     jobs,
     running: jobs.filter((j) => j.status === "running").length,
     registerJob,
     clearFinished,
     dismiss,
-  }), [jobs, registerJob, clearFinished, dismiss]);
+    cancelar,
+  }), [jobs, registerJob, clearFinished, dismiss, cancelar]);
 
   return <JobsCtx.Provider value={api}>{children}</JobsCtx.Provider>;
 }
@@ -240,8 +261,22 @@ function ago(ts: number): string {
 
 /** 🔔 Sino da Central de Tarefas — vive na sidebar; badge com nº de jobs rodando. */
 export function JobsBell() {
-  const { jobs, running, clearFinished, dismiss } = useJobs();
+  const { jobs, running, clearFinished, dismiss, cancelar } = useJobs();
   const [open, setOpen] = useState(false);
+  const [parando, setParando] = useState(false);
+  const semServidor = (j: Job) => j.draftId == null;
+  async function parar(ids?: string[]) {
+    const quais = jobs.filter((j) => j.status === "running" && (!ids || ids.includes(j.id)));
+    if (quais.length === 0 || parando) return;
+    const aviso = quais.some(semServidor) ? "\n\nPersonagem e projeto de animação continuam no servidor: nesses, só o acompanhamento para." : "";
+    const ok = await confirmar(
+      quais.length === 1 ? `Cancelar "${quais[0].label}"?\n\nO que já estiver gerando é descartado e a cota volta.${aviso}` : `Cancelar as ${quais.length} tarefas em andamento?\n\nO que já estiver gerando é descartado e a cota volta.${aviso}`,
+      { perigo: true, confirmar: "Cancelar tarefa" + (quais.length > 1 ? "s" : ""), cancelar: "Voltar" },
+    );
+    if (!ok) return;
+    setParando(true);
+    try { await cancelar(quais.map((j) => j.id)); } finally { setParando(false); }
+  }
   if (jobs.length === 0) return null;
 
   return (
@@ -257,16 +292,24 @@ export function JobsBell() {
             <strong>Central de tarefas</strong>
             <button className="jobs-clear" onClick={clearFinished}>limpar concluídas</button>
           </div>
+          {running > 0 && (
+            <button type="button" className="btn perigo xs" style={{ width: "100%", marginBottom: 6 }} disabled={parando} onClick={() => void parar()}
+              title="Para tudo o que está gerando agora">
+              {parando ? "Cancelando…" : running === 1 ? "Cancelar a tarefa em andamento" : `Cancelar as ${running} tarefas em andamento`}
+            </button>
+          )}
           {jobs.slice().reverse().map((j) => (
             <div key={j.id} className={`jobs-item ${j.status}`}>
               <span className="jobs-dot" aria-hidden />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="jobs-label">{j.label}</div>
                 <div className="jobs-meta">
-                  {j.status === "running" ? `gerando… ${ago(j.createdAt)}` : j.status === "done" ? "pronto" : "falhou"}
+                  {j.status === "running" ? `gerando… ${ago(j.createdAt)}` : j.status === "done" ? "pronto" : j.status === "canceled" ? "cancelada" : "falhou"}
                 </div>
               </div>
-              {j.status !== "running" && <a className="jobs-go" href={j.href}>Ver</a>}
+              {j.status === "running"
+                ? <button type="button" className="linkbtn" style={{ flex: "none", fontSize: ".78rem", fontWeight: 700 }} disabled={parando} onClick={() => void parar([j.id])} title="Cancelar esta tarefa">Cancelar</button>
+                : <a className="jobs-go" href={j.href}>Ver</a>}
               <button className="jobs-x" aria-label="Remover da lista" onClick={() => dismiss(j.id)}>×</button>
             </div>
           ))}

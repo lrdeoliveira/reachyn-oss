@@ -10,6 +10,16 @@ configurados por variáveis de ambiente** — o código não fixa nenhum fornece
 
 **IA / agente:** leia [`AGENTS.md`](AGENTS.md) antes de editar. Mapa curto: [`docs/agents/`](docs/agents/README.md).
 
+## Documentação
+
+| Documento | Para quê |
+|---|---|
+| [`docs/MANUAL-DE-USO.md`](docs/MANUAL-DE-USO.md) | Manual completo: instalação, primeira configuração e uso tela a tela. |
+| [`docs/O-QUE-FOI-CONSTRUIDO.md`](docs/O-QUE-FOI-CONSTRUIDO.md) | O projeto hoje: arquitetura, fluxo, estúdios, central de tarefas, multi-tenant, cota e testes. |
+| [`docs/PUBLICACAO-ZERNIO.md`](docs/PUBLICACAO-ZERNIO.md) | Como a publicação nas redes funciona (perfis, contas, pool de chaves, OAuth, status). |
+| [`docs/CONECTAR-MODELOS-PAGOS.md`](docs/CONECTAR-MODELOS-PAGOS.md) | Catálogo de modelos, chaves dos provedores e como adicionar um modelo novo. |
+| [`docs/agents/`](docs/agents/README.md) | Mapa técnico curto para agentes de IA. |
+
 ## Estrutura
 
 | Pasta | Stack | Papel |

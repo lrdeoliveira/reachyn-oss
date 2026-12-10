@@ -21,7 +21,8 @@ const devOnly = (...v: (string | undefined)[]) => (isDev ? v.filter(Boolean) as 
 const csp = [
   "default-src 'self'",
   ["img-src 'self'", MEDIA_ORIGIN, "data: blob:"].join(" "),
-  ["media-src 'self'", MEDIA_ORIGIN, "blob:"].join(" "),
+  // eleven-public-prod: as amostras grátis das vozes do narrador (NarradorSeletor, 2026-12-10). Só esse caminho.
+  ["media-src 'self'", MEDIA_ORIGIN, "blob:", "https://storage.googleapis.com/eleven-public-prod/"].join(" "),
   "style-src 'self' 'unsafe-inline'",
   ["script-src 'self' 'unsafe-inline'", ...devOnly("'unsafe-eval'")].join(" "),
   [
@@ -29,6 +30,9 @@ const csp = [
     MEDIA_ORIGIN,
     ...devOnly(process.env.NEXT_PUBLIC_CONSOLE_URL, "ws://localhost:3210"),
   ].join(" "),
+  // Acabamento (lib/acabamento/motor.ts): a biblioteca de vídeo cria um worker a partir de blob:
+  // para ler vídeo com transparência (WebM). Sem isto o worker cai no script-src e é barrado.
+  "worker-src 'self' blob:",
   "font-src 'self' data:",
   "frame-ancestors 'self'",
   "base-uri 'self'",
@@ -37,6 +41,7 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false, // não anuncia o framework no cabeçalho (white-label)
   // O router do App Router também cacheia o payload RSC no cliente. Sem isto, um
   // deploy novo deixa o webview com o shell velho mesmo depois do HTML deixar de
   // ser estático (force-dynamic no layout).

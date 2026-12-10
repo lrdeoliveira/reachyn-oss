@@ -58,7 +58,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         return in_array($this->role, ['operator', 'admin'], true);
     }
 
-    /** admin = operador RedFoxCode; app = qualquer usuário de tenant. */
+    /** admin = operador; app = qualquer usuário de tenant. */
     public function canAccessPanel(Panel $panel): bool
     {
         return $panel->getId() === 'admin' ? $this->isOperator() : true;

@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\AssembleFilmJob;
+use App\Jobs\GenerateImageJob;
 use App\Jobs\RenderSceneClipJob;
 use App\Jobs\RenderSceneImageJob;
 use App\Models\Draft;
 use App\Models\GenModel;
 use App\Models\Prompt;
 use App\Services\UsageService;
+use App\Support\Audit;
+use App\Support\EstiloCatalogo;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
 use App\Support\Locucao;
@@ -31,6 +34,8 @@ use Illuminate\Validation\Rule;
  */
 class GenerateController extends Controller implements HasMiddleware
 {
+    use Concerns\ResolvesTextModel;
+
     // RBK-002: gate de assinatura nas rotas que gastam crédito de IA. EXCEÇÃO freemium:
     // pesquisa/resumo ficam liberados também no trial (gate 'trial-or-subscribed' + cota diária).
     public static function middleware(): array
@@ -63,12 +68,12 @@ class GenerateController extends Controller implements HasMiddleware
         return $this->chargedText($r, fn () => $this->proxy('/v1/text', $r->only('keyword', 'brief', 'platform')));
     }
 
-    /** Cobra 1 geração de TEXTO (custo default Equilibrado; a API pública não tem seletor) em volta
-     *  do proxy — estornada se a resposta não for 2xx. Espelha a cobrança do fluxo no Studio. */
+    /** Cobra 1 geração de TEXTO em volta do proxy — estornada se a resposta não for 2xx. O preço é
+     *  o do modelo escolhido na tela (`textModel`); sem escolha, o do padrão (ver textModelFor). */
     private function chargedText(Request $r, \Closure $run): JsonResponse
     {
         $t = $r->user()?->tenant;
-        $cost = GenModel::resolveSelectable('txt-equilibrado', 'text', $t?->plan)?->cost_credits;
+        $cost = $this->textModelFor($r, $t?->plan)?->cost_credits;
         if ($t && ! $this->usage->tryConsume($t, 'text', 1, $cost)) {
             return response()->json(['error' => 'insufficient_credits', 'message' => 'Créditos insuficientes para geração de texto.'], 402);
         }
@@ -105,6 +110,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function image(Request $r): JsonResponse
     {
+        EstiloCatalogo::aplicarTecnica($r, 'image'); // técnica vem do estilo do catálogo (se houver)
         $t = $r->user()?->tenant;
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'Sem marca ativa.'], 403);
@@ -138,13 +144,12 @@ class GenerateController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'Nenhum modelo de imagem disponível.'], 422);
         }
 
-        // ⛔ GUARDA: motor lento não pode virar proxy síncrono (era o bug de 600s de PHP-FPM).
-        if ($gm->capabilities['async'] ?? false) {
-            return response()->json([
-                'ok' => false,
-                'error' => 'Este motor leva ~2 min e não roda nesta tela. Gere pela Mídia do Estúdio, que avisa quando ficar pronta.',
-            ], 422);
-        }
+        // Motor lento (`capabilities.async`) NÃO vira proxy síncrono (era o bug de 600s de PHP-FPM e
+        // o 524 do Cloudflare). Desde 2026-12-05 ele não é mais recusado: vai pra FILA no mesmo job
+        // da Mídia do Estúdio (GenerateImageJob), num rascunho novo, e a resposta traz `draftId`
+        // pro front acompanhar. Antes a aba Imagem → Simples recusava TODO motor MiniMax (os três
+        // são async), e só os do ComfyUI geravam ali.
+        $assincrono = (bool) ($gm->capabilities['async'] ?? false);
 
         $refs = array_slice($refs, 0, $gm->refsMax());
 
@@ -169,6 +174,18 @@ class GenerateController extends Controller implements HasMiddleware
             $payload['imageUrl'] = $refs[0];
             $payload['imageUrls'] = $refs;
             $payload['anchorIdentity'] = true;
+        }
+
+        if ($assincrono) {
+            $d = Draft::create(['tenant_id' => $t->id, 'keyword' => mb_substr(trim($data['prompt']), 0, 80)]);
+            // O job estorna sozinho se a geração falhar; ao terminar, a imagem entra no rascunho
+            // (e por isso na Galeria) — o front NÃO salva de novo na galeria.
+            GenerateImageJob::dispatch($d->id, $t->id, $payload, $estilo, $weight, [], $gm->cost_credits, null, $gm->display_name);
+
+            return response()->json([
+                'ok' => true, 'async' => true, 'draftId' => $d->id, 'name' => $gm->display_name, 'model' => $gm->slug,
+                'message' => 'Gerando… este motor leva ~1 a 2 min.',
+            ]);
         }
 
         try {
@@ -220,6 +237,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function video(Request $r): JsonResponse
     {
+        EstiloCatalogo::aplicarTecnica($r, 'video');
         $t = $r->user()?->tenant;
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'Sem marca ativa.'], 403);
@@ -429,7 +447,7 @@ class GenerateController extends Controller implements HasMiddleware
 
         // Âncora em qualquer cena muda o fallback: o lote do roteiro ancora identidade (i2v).
         $temAncora = collect($cenas)->contains(fn ($c) => ! empty($c['imageUrls']) || ! empty($c['imageUrl']));
-        $vm = GenModel::query()->kind('video')->where('slug', (string) $r->input('model'))
+        $vm = GenModel::query()->visivelPara(auth()->user())->kind('video')->where('slug', (string) $r->input('model'))
             ->where(fn ($w) => $w->where('is_active', true)->orWhereNotNull('capabilities->kie'))->first()
             ?? self::maisBaratoComRefs('video', $temAncora);
         if (! $vm) {
@@ -455,7 +473,13 @@ class GenerateController extends Controller implements HasMiddleware
         $prontas = 0;
         $avisos = [];
 
-        foreach ($cenas as $i => $c) {
+        foreach ($cenas as $pos => $c) {
+            // O card "Clipe de IA" manda UMA cena com o índice dela no caminho. Sem isso o
+            // foreach usaria 0 e o clipe da cena 4 sobrescreveria o beat da cena 1.
+            $i = isset($c['index']) ? (int) $c['index'] : (int) $pos;
+            if ($i < 0 || $i > 59) {
+                continue;
+            }
             // IDENTITY LOCK: a Escaleta manda QUEM está na cena (character_ids); o lock atual
             // desses personagens entra no prompt.
             $prompt = IdentityLock::aplicar(
@@ -470,7 +494,11 @@ class GenerateController extends Controller implements HasMiddleware
                 }
             }
             $refs = array_slice($refs, 0, $vm->refsMax());
-            $jaTem = trim((string) ($beats[$i]['clip_url'] ?? '')) !== '';
+            // O card "Editar clipe" manda force: o beat já tem URL e, sem isto, a fila
+            // pulava a cena achando que estava pronta — o modelo escolhido nunca rodava.
+            // A URL antiga fica no beat até o job trocar; o status esconde enquanto clip_pending.
+            $forcar = filter_var($c['force'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $jaTem = ! $forcar && trim((string) ($beats[$i]['clip_url'] ?? '')) !== '';
             if (! $jaTem && ($u = StudioController::ownMediaUrl((string) ($c['clipUrl'] ?? '')))) {
                 $beats[$i]['clip_url'] = $u;
                 $jaTem = true;
@@ -517,6 +545,8 @@ class GenerateController extends Controller implements HasMiddleware
                 continue;
             }
 
+            unset($beats[$i]['clip_error']);
+            $beats[$i]['clip_pending'] = true;
             RenderSceneClipJob::dispatch($draft->id, $i, $payload, $vm->slug, $t->id, $vm->cost_credits);
             $fila++;
         }
@@ -533,29 +563,38 @@ class GenerateController extends Controller implements HasMiddleware
     /** Estilos onde a disciplina de fotografia (câmera/lente/luz física, zero buzzword) do
      *  BUDO faz sentido — "3d"/"anime"/"pintura"/"produto" são ESTILIZADOS de propósito;
      *  aplicar prompt fotográfico ali empurraria de volta pro fotorrealismo (mesma regra de
-     *  roteamento do imageprompts.md/stylized.md em /Volumes/M5SSD/Assets/Human Images). */
+     *  roteamento do imageprompts.md/stylized.md em um acervo local de referências). */
     private const ESTILOS_FOTOGRAFICOS = ['realista', 'cinematico', ''];
 
     /** Persona (estilo) a aplicar na geração — mesmo contrato de StudioController::resolvePersona
      *  (personaId salvo > texto digitado na hora), com UM acréscimo: se o cliente não escolheu
      *  NENHUMA persona e o estilo pede fotografia física, cai na persona BUDO semeada (ver
      *  migration seed_diretor_de_fotografia_budo) — é o que fecha o Roteiro NÃO passar mais
-     *  batido pelo motor sem nenhuma direção de fotografia (pedido do Luciano, 2026-08-01).
+     *  batido pelo motor sem nenhuma direção de fotografia (pedido do dono, 2026-08-01).
      *  Cliente que escolher outra persona (ou "nenhuma" explícito via personaId=0) sempre vence. */
     private function resolvePersona(Request $r, string $kind, int $tenantId, string $estilo): string
     {
+        // 🎨 CATÁLOGO ÚNICO (`estiloId`): direção resolvida no servidor pelo id (ver EstiloCatalogo);
+        // `corPersonaId` = persona de Cor do próprio cliente, anexada dentro do teto.
+        $cor = $kind === 'image' ? Prompt::conteudoDoTenant($tenantId, $r->input('corPersonaId'), 'image') : '';
+        if (($catalogo = EstiloCatalogo::direcaoDoRequest($r, $kind)) !== null) {
+            return EstiloCatalogo::compor($catalogo, $cor);
+        }
         if ($id = $r->input('personaId')) {
-            return (string) (Prompt::where('tenant_id', $tenantId)->personas($kind)->find($id)?->content ?? '');
+            return EstiloCatalogo::compor((string) (Prompt::where('tenant_id', $tenantId)->personas($kind)->find($id)?->content ?? ''), $cor);
         }
         if ($texto = trim((string) $r->input('persona', ''))) {
-            return mb_substr($texto, 0, 4000);
+            return EstiloCatalogo::compor(mb_substr($texto, 0, 4000), $cor);
+        }
+        if ($cor !== '') {
+            return $cor;
         }
         if (! in_array($estilo, self::ESTILOS_FOTOGRAFICOS, true)) {
-            return ''; // estilizado (3d/anime/pintura/produto/…) — BUDO fotográfico não se aplica
+            return ''; // estilizado (3d/anime/pintura/produto/…) — direção fotográfica não se aplica
         }
 
         return (string) (Prompt::where('tenant_id', $tenantId)->personas($kind)
-            ->where('title', $kind === 'video' ? '🎬 Diretor de Fotografia (BUDO — Vídeo)' : '🎬 Diretor de Fotografia (BUDO)')
+            ->whereIn('title', $kind === 'video' ? Prompt::DIRETOR_FOTO_VIDEO : Prompt::DIRETOR_FOTO_IMAGEM)
             ->value('content') ?? '');
     }
 
@@ -570,7 +609,7 @@ class GenerateController extends Controller implements HasMiddleware
      * agora usa refsMax(), que entende os dois formatos de catálogo (o `refs` bool do Higgsfield
      * e o `refs_field` legado), e a seleção é por CAPACIDADE, não por marca de provedor.
      */
-    private static function maisBaratoComRefs(string $kind, bool $comAncora): ?GenModel
+    public static function maisBaratoComRefs(string $kind, bool $comAncora): ?GenModel
     {
         $q = GenModel::query()->active()->kind($kind)->orderBy('cost_credits')->orderBy('id');
         if (! $comAncora) {
@@ -591,6 +630,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function roteiroImagem(Request $r): JsonResponse
     {
+        EstiloCatalogo::aplicarTecnica($r, 'image');
         $t = $r->user()?->tenant;
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'sem workspace'], 422);
@@ -628,7 +668,7 @@ class GenerateController extends Controller implements HasMiddleware
         }
         $temPapeis = $papeisIn !== [];
 
-        $gm = GenModel::query()->kind('image')->where('slug', (string) ($data['model'] ?? ''))
+        $gm = GenModel::query()->visivelPara(auth()->user())->kind('image')->where('slug', (string) ($data['model'] ?? ''))
             ->where(fn ($w) => $w->where('is_active', true)->orWhereNotNull('capabilities->kie'))->first()
             ?? self::maisBaratoComRefs('image', $refs !== []);
         if (! $gm) {
@@ -800,7 +840,11 @@ class GenerateController extends Controller implements HasMiddleware
         return response()->json([
             'ok' => true,
             'draftId' => $d->id,
-            'cenas' => array_map(fn ($b) => ['clipUrl' => $b['clip_url'] ?? null, 'imageUrl' => $b['frame_url'] ?? null], $beats),
+            'cenas' => array_map(fn ($b) => [
+                'clipUrl' => ! empty($b['clip_pending']) ? null : ($b['clip_url'] ?? null),
+                'imageUrl' => $b['frame_url'] ?? null,
+                'error' => $b['clip_error'] ?? null,
+            ], $beats),
             'filmUrl' => $film['final_url'] ?? null,
             'montando' => (bool) ($film['montando'] ?? false),
         ]);
@@ -827,7 +871,36 @@ class GenerateController extends Controller implements HasMiddleware
             'persona' => mb_substr(trim((string) $r->input('persona', '')), 0, 1500),
             'clipDuration' => $clipDur,
             'lang' => (string) $r->input('lang', 'pt-BR'),
-        ])));
+        ] + $this->textLinesFor($r))));
+    }
+
+    /**
+     * POST /api/generate/hooks { brief?, opening?, script?, maxChars?, lang? }
+     * → { hooks: [{ kind: pergunta|choque|cena, text }] }
+     *
+     * 🎣 TRÊS GANCHOS: três aberturas para a 1ª cena do MESMO roteiro, uma por ângulo. A abertura
+     * é o que mais pesa na retenção, e trocá-la aqui custa uma geração de texto — contra um filme
+     * inteiro para descobrir depois que o gancho era fraco. Nada é aplicado sozinho: a tela mostra
+     * as opções e o operador escolhe.
+     *
+     * `maxChars` é o teto da fala, que a tela calcula pela duração do clipe da cena.
+     */
+    public function hooks(Request $r): JsonResponse
+    {
+        $brief = trim((string) $r->input('brief'));
+        $opening = trim((string) $r->input('opening'));
+        $script = trim((string) $r->input('script'));
+        if ($brief === '' && $opening === '' && $script === '') {
+            return response()->json(['ok' => false, 'error' => 'Escreva o roteiro antes de pedir os ganchos.'], 422);
+        }
+
+        return $this->chargedText($r, fn () => $this->relay($this->engine()->timeout(120)->post('/v1/hooks', [
+            'brief' => mb_substr($brief, 0, 800),
+            'opening' => mb_substr($opening, 0, 600),
+            'script' => mb_substr($script, 0, 3000),
+            'maxChars' => (int) $r->input('maxChars', 0),
+            'lang' => (string) $r->input('lang', 'pt-BR'),
+        ] + $this->textLinesFor($r))));
     }
 
     /**
@@ -862,6 +935,11 @@ class GenerateController extends Controller implements HasMiddleware
         if (count($clips) > 60) {
             return response()->json(['ok' => false, 'error' => 'Máximo de 60 cenas por montagem (o filme vai até 5 minutos).'], 422);
         }
+        // Quadros das cenas: só pra carimbar no filme o modelo de imagem (nada é baixado daqui).
+        $quadros = array_slice(array_values(array_filter(array_map(
+            fn ($u) => mb_substr(trim((string) $u), 0, 500),
+            (array) $r->input('imageUrls', []),
+        ))), 0, 60);
 
         $aspect = in_array($r->input('aspect'), ['9:16', '1:1', '16:9'], true) ? (string) $r->input('aspect') : null;
         $scripts = array_map(
@@ -910,7 +988,7 @@ class GenerateController extends Controller implements HasMiddleware
 
                 return response()->json(['ok' => false, 'error' => 'roteiro não encontrado'], 404);
             }
-            AssembleFilmJob::dispatch($d->id, $body, $t->id, $effectCost);
+            AssembleFilmJob::dispatch($d->id, $body, $t->id, $effectCost, $quadros);
 
             return response()->json(['ok' => true, 'queued' => true, 'draftId' => $d->id]);
         }
@@ -924,7 +1002,8 @@ class GenerateController extends Controller implements HasMiddleware
                 $this->usage->refund($t, 'effect', $effectCost);
             }
         } elseif (($url = (string) $res->json('url')) !== '') {
-            $this->attachToGallery($r, (string) $r->input('name', 'filme montado'), $url);
+            $this->attachToGallery($r, (string) $r->input('name', 'filme montado'), $url,
+                ['style' => 'filme'] + Draft::carimboDoFilme((int) $t->id, $clips, $quadros));
         }
 
         return $this->relay($res);
@@ -932,7 +1011,7 @@ class GenerateController extends Controller implements HasMiddleware
 
     /** Anexa a mídia gerada a um rascunho novo → aparece na Galeria (mesmo acervo dos uploads).
      *  Best-effort: falha ao gravar não derruba a geração (a mídia já está no S3). */
-    private function attachToGallery(Request $r, string $prompt, ?string $videoUrl): void
+    private function attachToGallery(Request $r, string $prompt, ?string $videoUrl, array $extra = []): void
     {
         $t = $r->user()?->tenant;
         if (! $t || ! $videoUrl) {
@@ -942,6 +1021,7 @@ class GenerateController extends Controller implements HasMiddleware
             $d = Draft::create(['tenant_id' => $t->id, 'keyword' => mb_substr($prompt, 0, 80) ?: 'vídeo']);
             $d->update(['media' => [array_merge(
                 ['id' => (int) (microtime(true) * 1000).'-'.bin2hex(random_bytes(3)), 'kind' => 'video', 'url' => $videoUrl],
+                $extra,
                 Draft::probeMeta($videoUrl),
             )]]);
         } catch (\Throwable $e) {

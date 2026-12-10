@@ -1,5 +1,12 @@
 "use client";
 
+import { gruposDeModelo } from "@/lib/gruposModelo";
+import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
+import { Selecao } from "@/components/Selecao";
+import { nomeModelo } from "@/lib/motor";
+import { useMaquina } from "@/lib/maquina";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { faChild, faChildDress, faCloud, faCube, faIdCard, faLaptop, faMars, faMicrochip, faPalette, faPaw, faPerson, faPersonDress, faShapes, faVenus, faWandMagicSparkles } from "@fortawesome/free-solid-svg-icons";
 import { sfetch } from "@/lib/api";
 import { TextModelSelect } from "@/components/TextModelSelect";
 import { PromptPicker } from "@/components/PromptPicker";
@@ -8,6 +15,7 @@ import { HistoricoDeVersoes } from "@/components/HistoricoDeVersoes";
 import { useDialogo } from "@/components/ui/Dialogo";
 import { useJobs } from "@/lib/jobs";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { INP } from "@/components/ui/Etapas";
 
 // Biblioteca de PERSONAGENS reutilizáveis. Cada personagem é uma BASE: descrição + estilo →
 // imagem-base (retrato frontal, âncora i2i) → MODEL SHEET híbrido (turnaround + bíblia: lock
@@ -74,6 +82,28 @@ const SHEET_LABELS: Record<string, string> = {
   turnaround: "🔄 Turnaround (8 vistas)",
   expressions: "😀 Expressões & cabeça",
 };
+// Ícone e rótulo do MOLDE. Os títulos vêm da aba Prompts com emoji na frente ("🧍 Molde: Homem");
+// na lista aparece só o nome, com um ícone Font Awesome por categoria.
+const rotuloMolde = (titulo: string) => titulo.replace(/^.*Molde:\s*/, "");
+function iconeMolde(titulo: string): IconDefinition {
+  const t = rotuloMolde(titulo).toLowerCase();
+  if (t.includes("animal")) return t.includes("macho") ? faMars : t.includes("fêmea") || t.includes("femea") ? faVenus : faPaw;
+  if (t.includes("mulher")) return faPersonDress;
+  if (t.includes("homem")) return faPerson;
+  if (t.includes("menina")) return faChildDress;
+  if (t.includes("menino")) return faChild;
+  if (t.includes("objeto")) return faCube;
+  return faShapes;
+}
+const ICONE_GRUPO: Record<string, IconDefinition> = {
+  "Assinatura": faIdCard, "API (crédito avulso)": faCloud, "Local · GPU pequena": faMicrochip, "Local · máquina local": faLaptop, "Local · servidor remoto": faCloud, "GPU grande": faCloud,
+};
+
+// Seletor "Modelo da base" organizado por ONDE o modelo roda: agrupamento em lib/gruposModelo.ts,
+// hoje usado por todos os seletores de imagem e vídeo.
+type ModeloImg = { slug: string; display_name: string; cost_credits: number | null; real_name?: string; own_account?: boolean; origem?: string; maquina?: string };
+const gruposDeModeloImg = (list: ModeloImg[]) => gruposDeModelo(list, nomeModelo);
+
 const PANEL_ORDER = ["angles", "head", "poses", "accessories", "palette", "shots", "lighting", "turnaround", "expressions", "outfit"];
 // Todos os kinds (menos figurino manual) são regeneráveis — os LEGADO regeneram como o grupo novo
 // equivalente (backend mapeia turnaround→angles, expressions→head e substitui a folha antiga).
@@ -85,6 +115,7 @@ const sheetLabel = (k: string) => SHEET_LABELS[k] ?? "📋 Prancha";
 // livro infantil, arquitetura, editorial nem claymation, que a Mídia já oferecia. E ainda listava
 // `vintage`, que é look de COR e migrou pro seletor 🎨 Cor.
 import { IMAGE_STYLES as STYLES, imageStyleLabel as styleLabel } from "@/lib/imageStyles";
+import { emOrdem } from "@/lib/ordem";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -101,6 +132,7 @@ export function Personagens() {
   const [description, setDescription] = useState("");
   const [style, setStyle] = useState("realista");
   const [busy, setBusy] = useState(false);
+  useRedeDeProtecao((m) => { setBusy(false); setMsg("❌ " + m); });
   const [selId, setSelId] = useState<number | null>(null); // card expandido (detalhe)
   const [editBaseText, setEditBaseText] = useState<Record<number, string>>({}); // instrução i2i por personagem
   const [panelEdit, setPanelEdit] = useState<string | null>(null); // `${id}:${kind}` da prancha com editor de ajuste aberto
@@ -131,6 +163,7 @@ export function Personagens() {
   // 🧊 Gerar malha DIRETO daqui (a malha é do personagem — a aba 3D é o acervo/viewer).
   // Só aparece com o gerador instalado no Estúdio (mesma luz da aba 3D).
   const [temGeradorMalha, setTemGeradorMalha] = useState(false);
+  const { ligadasChave } = useMaquina();
   const [gerandoMalhaId, setGerandoMalhaId] = useState<number | null>(null);
   useEffect(() => {
     sfetch("/api/mesh-health").then((r) => r.json()).then((d) => setTemGeradorMalha(!!d?.ok)).catch(() => setTemGeradorMalha(false));
@@ -139,13 +172,14 @@ export function Personagens() {
     sfetch("/api/gen-models?kind=image").then((r) => r.json()).then((j) => {
       const list = (Array.isArray(j) ? j : j?.data ?? []).filter((m: { subtype?: string }) => m.subtype === "text_to_image");
       setImageModels(list);
-      // Default = o TOPO (img-ultra): a base é a ÂNCORA de identidade do personagem inteiro
-      // (model sheet + cenas) — o 1º da lista era o modelo mais simples e o "Regerar base"
-      // do card usava ele silenciosamente (qualidade > custo aqui; gera 1× por personagem).
-      const best = list.find((m: { slug: string }) => m.slug === "img-ultra") ?? list[0];
+      // Padrão = o mesmo motor que ancora as pranchas (img-google-nano2), depois o da assinatura
+      // e por fim o 1º da lista. A base é a âncora de
+      // identidade do personagem inteiro, então o padrão é o motor que as pranchas vão seguir.
+      // (Antes procurava "img-ultra", que saiu do catálogo, e o padrão caía no 1º da lista.)
+      const best = ["img-google-nano2", "img-agy"].map((sl) => list.find((m: { slug: string }) => m.slug === sl)).find(Boolean) ?? list[0];
       if (best) setImageModel((cur) => cur || best.slug);
     }).catch(() => {});
-  }, []);
+  }, [ligadasChave]); // máquina do estúdio ligou/desligou → a lista muda
   const editorRef = useRef<HTMLDivElement | null>(null);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -174,12 +208,12 @@ export function Personagens() {
     setItems((prev) => (prev.some((x) => x.id === c.id) ? prev.map((x) => (x.id === c.id ? { ...x, ...c } : x)) : [c, ...prev]));
   }
 
-  // Polling da geração assíncrona (job): lê /api/characters/{id} até status sair de '' (~10min).
-  // O model sheet v3 são 4 pranchas (jobs) — se o worker for único elas correm em série; janela
-  // folgada cobre o pior caso. Se estourar, o load() retoma o polling na próxima abertura (e o
-  // backend destrava sozinho status preso > 30min).
+  // Polling da geração assíncrona (job): lê /api/characters/{id} até status sair de '' (até ~30 min no model sheet completo).
+  // O model sheet são 7 pranchas (~52 quadros, 20 a 30 min) feitas em série por um job que passa
+  // o bastão para uma continuação; a janela de 35 min cobre o pior caso. Se estourar, o load()
+  // retoma o polling na próxima abertura.
   async function poll(id: number): Promise<Character | null> {
-    for (let n = 0; n < 150 && alive.current; n++) {
+    for (let n = 0; n < 525 && alive.current; n++) {
       await sleep(4000);
       try {
         const r = await sfetch(`/api/characters/${id}`);
@@ -447,6 +481,20 @@ export function Personagens() {
     } catch { upsert({ ...c, status: "" }); setMsg("❌ não foi possível gerar agora."); return null; }
   }
 
+  // Troca o modelo SALVO direto no card (2026-12-09, pedido do dono: com o personagem já criado
+  // não havia como mudar o modelo sem abrir o ✏️ Editar). Só grava a escolha; o próximo "Regerar"
+  // usa o modelo novo. Não gera nada nem gasta crédito.
+  async function trocarModeloNoCard(c: Character, campo: "image_model" | "text_model", valor: string) {
+    if ((c[campo] || "") === valor) return;
+    try {
+      const r = await sfetch(`/api/characters/${c.id}`, { method: "PATCH", body: JSON.stringify({ [campo]: valor }) });
+      const d = await r.json();
+      if (!r.ok || !d?.ok) { setMsg("❌ " + (d?.error || d?.message || "não foi possível trocar o modelo")); return; }
+      upsert(d.character as Character);
+      setMsg(campo === "image_model" ? "✅ Modelo da base trocado. Use ↻ Regerar base para gerar com ele." : "✅ Modelo de texto trocado. Vale no próximo model sheet.");
+    } catch { setMsg("❌ não foi possível trocar o modelo agora."); }
+  }
+
   // Card "Regerar base": manda o modelo SALVO do personagem (servidor também cai no salvo se
   // vazio) — antes usava o estado global do editor e regenerava no modelo mais simples.
   const gerarBase = (c: Character) => gerar(c, "base", c.image_model ? { model: c.image_model } : {}, "✅ Imagem-base gerada.");
@@ -566,7 +614,7 @@ export function Personagens() {
   // EXTRAIR da foto JÁ ENVIADA: a IA (vision) olha a base e escreve o character lock + a bíblia.
   // NÃO gera model sheet — a prancha é outro botão. Antes escolher o arquivo disparava upload +
   // vision + as 3 pranchas de uma vez, e quem ainda ia recortar ou ajustar a foto já tinha gastado
-  // as pranchas na versão errada (pedido do Luciano, 2026-07-26). Agora é: sobe → olha → extrai.
+  // as pranchas na versão errada (pedido do dono, 2026-07-26). Agora é: sobe → olha → extrai.
   async function extrairDaBase(c: Character) {
     if (c.status) { setMsg("⏳ Já existe uma geração em andamento para este personagem."); return; }
     setMsg("🧬 Lendo a foto e escrevendo a identidade…");
@@ -602,7 +650,7 @@ export function Personagens() {
       setMsg("✅ Foto enviada como base. Ajuste a imagem se precisar e clique em 🧬 Extrair da foto quando estiver boa.");
     } catch { setMsg("❌ não foi possível agora."); setBusy(false); }
   }
-  // Criar e gerar deixaram de ser o mesmo clique (2026-07-25, pedido do Luciano): criar só grava
+  // Criar e gerar deixaram de ser o mesmo clique (2026-07-25, pedido do dono): criar só grava
   // a ficha; a base sai no botão do card. Cada geração é uma decisão sua, não um efeito colateral
   // de salvar — mesma razão que já separava o model sheet da base.
 
@@ -627,9 +675,8 @@ export function Personagens() {
   // botões de execução ficam travados. Evita duplo-clique e execuções concorrentes.
   const travado = busy || enhBusy !== null || items.some((c) => !!c.status);
 
-  const inp = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", fontSize: ".95rem", width: "100%" } as const;
+  const inp = INP;
   const chip = { fontSize: ".74rem", padding: "3px 9px", borderRadius: 999, background: "var(--bg2)", border: "1px solid var(--line)", color: "var(--muted)" } as const;
-  const miniBtn = { flex: "none", padding: "5px 10px", fontSize: ".76rem" } as const;
   const statusLabel = (s?: string) => (s === "base" ? "Gerando base…" : s === "sheet" ? "Gerando model sheet…" : s === "edit" ? "Editando base…" : "");
 
   return (
@@ -637,10 +684,10 @@ export function Personagens() {
       {dialogo}
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "12px 20px", flexWrap: "wrap", marginBottom: 8 }}>
         <div style={{ maxWidth: 640, minWidth: 0 }}>
-          <h1 className="h1">Personagens</h1>
+          <h2 className="h1">Personagens</h2>
           <p className="sub" style={{ marginBottom: 0 }}>Crie um personagem-base com todas as opções de estilo e gere o <strong>model sheet</strong> de referência — pra manter a integridade dele em todas as cenas.</p>
         </div>
-        <button className="btn ok" style={{ flex: "0 0 auto", padding: "9px 16px" }} onClick={novo}>+ Novo personagem</button>
+        <button className="btn ok auto" onClick={novo}>+ Novo personagem</button>
       </div>
 
       {open && (
@@ -654,48 +701,48 @@ export function Personagens() {
                   Cada categoria tem os erros dela — por isso não é um molde só pra tudo. */}
               {moldes.length > 0 && (
                 <>
-                  <select value={molde} onChange={(e) => setMolde(e.target.value)} title="Molde da categoria — o que cada tipo de sujeito exige na descrição"
-                    style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)", borderRadius: 8, padding: "5px 9px", fontSize: ".76rem", fontFamily: "inherit" }}>
-                    <option value="">molde…</option>
-                    {moldes.map((m) => <option key={m.id} value={m.title}>{m.title.replace("Molde: ", "")}</option>)}
-                  </select>
-                  <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".76rem" }} disabled={moldeBusy || !molde || !description.trim()}
+<Selecao value={molde} onChange={setMolde} placeholder="Molde…" larguraMinima={170} compacto
+                    title="Molde da categoria — o que cada tipo de sujeito exige na descrição"
+                    opcoes={moldes.map((m) => ({ value: m.title, label: rotuloMolde(m.title), icon: iconeMolde(m.title) }))} />
+                  <button className="btn edit sm" disabled={moldeBusy || !molde || !description.trim()}
                     onClick={() => void detalharComMolde()} title="Escreva a ideia em uma linha e deixe o molde detalhar (anatomia, idade, pele, roupa, mãos)">
                     {moldeBusy ? "🧬 detalhando…" : "🧬 Detalhar"}
                   </button>
                 </>
               )}
-              <button className="btn edit" style={{ flex: "none", padding: "5px 11px", fontSize: ".76rem" }} onClick={() => setPromptPickerOpen(true)} title="Carregar um prompt salvo da aba Prompts">📂 Carregar prompt</button>
+              <button className="btn edit sm" onClick={() => setPromptPickerOpen(true)} title="Carregar um prompt salvo da aba Prompts">📂 Carregar prompt</button>
             </div>
           </div>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descrição visual: traços, cores, roupa, acessórios… (ex: burro cinza antropomórfico, óculos escuros, shorts e chinelos pretos, expressão confiante)" style={{ ...inp, minHeight: 120, lineHeight: 1.5, resize: "vertical" }} />
-          <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
               <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Estilo</label>
-              <select value={style} onChange={(e) => setStyle(e.target.value)} style={{ ...inp, width: "auto", padding: "8px 12px" }}>
-                {STYLES.map(([v, lbl]) => <option key={v} value={v}>{lbl}</option>)}
-              </select>
+<Selecao value={style} onChange={setStyle} title="Estilo visual do personagem" larguraMinima={0} style={{ width: "100%" }}
+                opcoes={emOrdem(STYLES, ([, lbl]) => lbl).map(([v, lbl]) => ({ value: v, label: lbl, icon: faPalette }))} />
             </div>
             {imageModels.length > 1 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                 <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Modelo da base</label>
-                <select value={imageModel} onChange={(e) => setImageModel(e.target.value)} style={{ ...inp, width: "auto", padding: "8px 12px" }} title="Modelo de IA que gera a imagem-base — cada um tem qualidade e custo diferentes. 🔋 = capacidade própria, não afetada quando a geração externa fica indisponível">
-                  {imageModels.map((m) => <option key={m.slug} value={m.slug}>{m.own_account ? "🔋 " : ""}{m.real_name || m.display_name}{m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
-                </select>
+<Selecao value={imageModel} onChange={setImageModel} larguraMinima={0} style={{ width: "100%" }}
+                  title="Modelo de IA que gera a imagem-base — cada um tem qualidade e custo diferentes"
+                  opcoes={gruposDeModeloImg(imageModels).flatMap(([grupo, itens]) => itens.map((m) => ({
+                    value: m.slug, label: nomeModelo(m), grupo, icon: ICONE_GRUPO[grupo] ?? faCube,
+                    detalhe: m.cost_credits == null ? undefined : m.cost_credits ? `${m.cost_credits} créd` : "grátis",
+                  })))} />
               </div>
             )}
-            <TextModelSelect value={textModel} onChange={setTextModel} label="Texto do model sheet"
+            <TextModelSelect value={textModel} onChange={setTextModel} label="Texto do model sheet" cheio
               title="Modelo de IA que escreve a bíblia do personagem (lock, traços, expressões) ao gerar o model sheet" />
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {/* CRIAR ≠ GERAR: o botão principal só cria a ficha. A base sai no card, no botão
                 "Gerar base", quando VOCÊ mandar — encadear gasto na criação tirava de você a
                 decisão de olhar a descrição antes de pagar pela imagem. */}
-            <button className="btn ok" style={{ flex: "none", padding: "9px 16px", background: editId ? undefined : "linear-gradient(135deg,#22c55e,#16a34a)" }} disabled={travado || (!editId && !description.trim())} onClick={salvar} title={editId ? "Salva as alterações" : "Cria o personagem — sem gerar imagem. A base você gera depois, no botão do card."}>{busy ? "Salvando…" : (editId ? "💾 Salvar" : "✨ Criar personagem")}</button>
+            <button className="btn ok auto" style={{ background: editId ? undefined : "linear-gradient(135deg,#22c55e,#16a34a)" }} disabled={travado || (!editId && !description.trim())} onClick={salvar} title={editId ? "Salva as alterações" : "Cria o personagem — sem gerar imagem. A base você gera depois, no botão do card."}>{busy ? "Salvando…" : (editId ? "💾 Salvar" : "✨ Criar personagem")}</button>
             {!editId && (
-              <label className="btn ok" style={{ flex: "none", padding: "9px 16px", cursor: travado ? "not-allowed" : "pointer", opacity: travado ? 0.5 : 1 }} title="Cria o personagem com a foto como base — sem gastar cota. A leitura da identidade (🧬 Extrair da foto) e o model sheet ficam nos botões do card, quando a imagem estiver do jeito que você quer">📤 Criar com uma foto<input type="file" accept="image/*" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) criarComFoto(f); }} /></label>
+              <label className="btn ok auto" aria-disabled={travado} title="Cria o personagem com a foto como base — sem gastar cota. A leitura da identidade (🧬 Extrair da foto) e o model sheet ficam nos botões do card, quando a imagem estiver do jeito que você quer">📤 Criar com uma foto<input type="file" accept="image/*" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) criarComFoto(f); }} /></label>
             )}
-            <button className="btn edit" style={{ flex: "none", padding: "9px 14px" }} onClick={fechar}>Cancelar</button>
+            <button className="btn edit auto" onClick={fechar}>Cancelar</button>
           </div>
         </div>
       )}
@@ -729,7 +776,7 @@ export function Personagens() {
             return (
               <div key={c.id} className="card" style={{ display: "flex", flexDirection: "column", gap: 10, padding: 14 }}>
                 <div style={{ display: "flex", gap: 12 }}>
-                  <div style={{ width: 84, height: 112, borderRadius: 8, overflow: "hidden", flex: "none", background: "#0006", border: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <div style={{ width: 120, height: 160, borderRadius: 8, overflow: "hidden", flex: "none", background: "#0006", border: "1px solid var(--line)", display: "flex", alignItems: "center", justifyContent: "center" }}>
                     {c.base_url ? <img key={c.base_url} src={c.base_url} alt={c.name} title="Ver em tela cheia" onClick={() => setViewer({ url: c.base_url!, title: `${c.name} — base` })} style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "zoom-in" }} /> : <span style={{ fontSize: "1.6rem", opacity: .5 }}>🎭</span>}
                   </div>
                   <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -750,30 +797,74 @@ export function Personagens() {
                       onRestaurado={(a: Record<string, unknown>) => upsert(a as unknown as Character)} />
                   </div>
                 )}
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button className="btn ok" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado} onClick={() => gerarBase(c)}>{c.base_url ? "↻ Regerar base" : "🖼️ Gerar base"}</button>
+                  {/* Ações do card em blocos, um por etapa do trabalho (2026-12-09, pedido do dono: layout mais
+                      moderno, selects e botões do mesmo tamanho e cor, e o nome de cada select em cima). */}
+                <div className="pc-acoes">
+                  <div className="pc-bloco">
+                    <span className="pc-bloco-titulo">🖼️ Imagem-base</span>
+                    {imageModels.length > 1 && (
+                      <label className="pc-campo"><span>Modelo da base</span>
+<Selecao value={c.image_model || imageModel} onChange={(v) => void trocarModeloNoCard(c, "image_model", v)} larguraMinima={0} disabled={travado} compacto
+                      title="Modelo que gera a imagem-base deste personagem. Trocar só salva a escolha; o próximo Gerar/Regerar base usa ele."
+                      opcoes={gruposDeModeloImg(imageModels).flatMap(([grupo, itens]) => itens.map((m) => ({
+                        value: m.slug, label: nomeModelo(m), grupo, icon: ICONE_GRUPO[grupo] ?? faCube,
+                        detalhe: m.cost_credits == null ? undefined : m.cost_credits ? `${m.cost_credits} créd` : "grátis",
+                      })))} />
+                      </label>
+                    )}
+                    <div className="pc-linha">
+                  <button className="btn ok sm" disabled={travado} onClick={() => gerarBase(c)}>{c.base_url ? "↻ Regerar base" : "🖼️ Gerar base"}</button>
                   {/* Round-trip: subir uma base gerada FORA (ferramenta sem API) usando o prompt copiado em 📝 Prompts */}
-                  <label className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem", cursor: travado ? "not-allowed" : "pointer", opacity: travado ? 0.5 : 1 }} title="Já gerou a imagem numa ferramenta externa (sem API)? Suba ela aqui como base — sem gastar cota">📤 Subir base<input type="file" accept="image/*" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) uploadBase(c, f); }} /></label>
-                  {/* Ler a FOTO que já está aqui: identidade (lock + bíblia), sem model sheet. Fica
-                      logo depois do "Subir base" porque é a ordem do trabalho — sobe, olha, ajusta
-                      se precisar, e só então paga a leitura. */}
+                  <label className="btn edit sm" aria-disabled={travado} title="Já gerou a imagem numa ferramenta externa (sem API)? Suba ela aqui como base — sem gastar cota">📤 Subir base<input type="file" accept="image/*" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) uploadBase(c, f); }} /></label>
+                    </div>
+                    {c.base_url && (<div className="pc-linha">
+                  {/* 🛠 preparar a base (sempre visível quando há base) — limpar fundo antes do model sheet */}
+                  {c.base_url && <button className="btn edit sm" disabled={travado} title="Recorta a pessoa e troca por fundo de estúdio liso (evita cenário vazando no model sheet)" onClick={() => void enhanceBase(c, "remove_bg")}>{enhBusy === c.id ? "⏳ processando…" : "🎭 Tirar fundo"}</button>}
+                  {c.base_url && <button className="btn edit sm" disabled={travado} title="Aumenta a resolução e a nitidez da imagem-base" onClick={() => void enhanceBase(c, "upscale")}>{enhBusy === c.id ? "⏳ processando…" : "✨ Melhorar qualidade"}</button>}
+                    </div>)}
+                  </div>
                   {c.base_url && (
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <button className="btn ok" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado} title="A IA olha a foto e escreve o character lock, a bíblia e a descrição do personagem. Não gera pranchas — o model sheet continua no botão dele." onClick={() => void extrairDaBase(c)}>{c.lock ? "↻ Reextrair da foto" : "🧬 Extrair da foto"}</button>
-                      {/* Automático acerta o caso claro (um homem, um carro) e erra o ambíguo.
-                          Aqui você manda o molde direto, sem depender da heurística. */}
+                    <div className="pc-bloco">
+                      <span className="pc-bloco-titulo">🧬 Identidade</span>
                       {moldes.length > 0 && (
-                        <select value={moldeExtrair[c.id] ?? ""} onChange={(e) => setMoldeExtrair((p) => ({ ...p, [c.id]: e.target.value }))}
+                        <label className="pc-campo"><span>Molde da extração</span>
+                        <Selecao value={moldeExtrair[c.id] ?? ""} onChange={(v) => setMoldeExtrair((p) => ({ ...p, [c.id]: v }))} larguraMinima={0} compacto
                           title="Molde usado na extração — automático detecta pela foto; escolha um pra mandar o tipo certo quando a detecção errar"
-                          style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)", borderRadius: 8, padding: "5px 7px", fontSize: ".72rem", fontFamily: "inherit" }}>
-                          <option value="">molde: auto</option>
-                          {moldes.map((m) => <option key={m.id} value={m.title}>{m.title.replace("Molde: ", "")}</option>)}
-                        </select>
+                          opcoes={[{ value: "", label: "Automático", icon: faWandMagicSparkles }, ...moldes.map((m) => ({ value: m.title, label: rotuloMolde(m.title), icon: iconeMolde(m.title) }))]} />
+                        </label>
                       )}
-                    </span>
+                      <div className="pc-linha">
+                      <button className="btn ok sm" disabled={travado} title="A IA olha a foto e escreve o character lock, a bíblia e a descrição do personagem. Não gera pranchas — o model sheet continua no botão dele." onClick={() => void extrairDaBase(c)}>{c.lock ? "↻ Reextrair da foto" : "🧬 Extrair da foto"}</button>
+                      </div>
+                    </div>
                   )}
-                  {temGeradorMalha && (
-                    <button className="btn ok" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }}
+                  <div className="pc-bloco">
+                    <span className="pc-bloco-titulo">📋 Model sheet</span>
+                    <label className="pc-campo"><span>Modelo de texto</span>
+                  <TextModelSelect value={c.text_model || textModel} onChange={(v) => void trocarModeloNoCard(c, "text_model", v)} compacto
+                    title="Modelo que escreve a bíblia deste personagem no model sheet. Trocar só salva a escolha; vale no próximo Gerar/Regerar model sheet." />
+                    </label>
+                    {/* Prancha gerada FORA do Reachyn (ferramenta sem API): cobre o tipo que ainda não
+                        existe ou substitui um já gerado. Ficava escondida no Detalhes (2026-12-09,
+                        pedido do dono: é parte do model sheet). */}
+                    {c.base_url && (
+                      <label className="pc-campo"><span>Tipo de prancha (para subir pronta)</span>
+                        <select value={uploadKind[c.id] || "angles"} onChange={(e) => setUploadKind((u) => ({ ...u, [c.id]: e.target.value }))}
+                          style={{ background: "var(--panel2)", color: "var(--text)", border: "1px solid var(--line2)", borderRadius: 10, padding: "0 12px", height: 36, boxSizing: "border-box", fontSize: ".85rem", width: "100%" }}>
+                          {UPLOAD_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <div className="pc-linha">
+                  <button className="btn ok sm" disabled={travado || !c.base_url} title={!c.base_url ? "Gere a imagem-base primeiro" : undefined} onClick={() => gerarSheet(c)}>{hasSheet ? "↻ Regerar model sheet" : "📋 Gerar model sheet"}</button>
+                  {c.base_url && (<label className="btn edit sm" aria-disabled={travado} title="Prancha gerada fora do Reachyn (ferramenta sem API): 1 imagem = prancha pronta · várias (ex.: 10 do turnaround) = monta a folha automaticamente">📤 Subir prancha<input type="file" accept="image/*" multiple disabled={travado} style={{ display: "none" }} onChange={(e) => { const fs = e.target.files; e.currentTarget.value = ""; if (fs?.length) uploadPanel(c, uploadKind[c.id] || "angles", fs); }} /></label>)}
+                    </div>
+                  </div>
+                  <div className="pc-bloco">
+                    <span className="pc-bloco-titulo">🧊 Malha 3D</span>
+                    <div className="pc-linha">
+                      {temGeradorMalha && (
+                    <button className="btn ok sm"
                       /* "gerando" vem do BANCO (`mesh_status`) além do flag local: a fila corre no
                          servidor e o botão tem que continuar travado após um F5 ou noutra aba. */
                       disabled={travado || gerandoMalhaId === c.id || c.mesh_status === "gerando" || !c.base_url}
@@ -787,24 +878,22 @@ export function Personagens() {
                         ? "🧊 Gerando malha…"
                         : c.mesh_url ? "🧊 Regerar malha" : "🧊 Gerar malha"}
                     </button>
-                  )}
-                  <label className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem", cursor: travado ? "not-allowed" : "pointer", opacity: travado ? 0.5 : 1 }} title="Malha 3D (.glb) gerada fora — com ela, cada plano da decupagem vira um render no ângulo exato pedido">🧊 {c.mesh_url ? "Trocar malha" : "Subir malha"}<input type="file" accept=".glb,model/gltf-binary" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) uploadMalha(c, f); }} /></label>
-                  {/* 🛠 preparar a base (sempre visível quando há base) — limpar fundo antes do model sheet */}
-                  {c.base_url && <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado} title="Recorta a pessoa e troca por fundo de estúdio liso (evita cenário vazando no model sheet)" onClick={() => void enhanceBase(c, "remove_bg")}>{enhBusy === c.id ? "⏳ processando…" : "🎭 Tirar fundo"}</button>}
-                  {c.base_url && <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado} title="Aumenta a resolução e a nitidez da imagem-base" onClick={() => void enhanceBase(c, "upscale")}>{enhBusy === c.id ? "⏳ processando…" : "✨ Melhorar qualidade"}</button>}
-                  <button className="btn ok" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado || !c.base_url} title={!c.base_url ? "Gere a imagem-base primeiro" : undefined} onClick={() => gerarSheet(c)}>{hasSheet ? "↻ Regerar model sheet" : "📋 Gerar model sheet"}</button>
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado || !c.base_url} title={!c.base_url ? "Gere a imagem-base primeiro" : "Prancha extra (opcional): 15 enquadramentos cinematográficos do personagem (close-up, over shoulder, contra-plongée, hero shot…)"} onClick={() => regenerarPrancha(c, "shots")}>{sheets.some((s) => s.kind === "shots") ? "↻ Regerar planos de câmera" : "🎬 Planos de câmera"}</button>
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={travado || !c.base_url} title={!c.base_url ? "Gere a imagem-base primeiro" : "Prancha extra (opcional): o mesmo personagem sob 4 setups de luz (dia suave, tungstênio quente, noite azul, luz lateral dramática) — ajuda a identidade a se segurar em cenas com luzes diferentes"} onClick={() => regenerarPrancha(c, "lighting")}>{sheets.some((s) => s.kind === "lighting") ? "↻ Regerar iluminação" : "💡 Testes de iluminação"}</button>
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} onClick={() => setSelId(aberto ? null : c.id)}>{aberto ? "Recolher" : "🔍 Detalhes"}</button>
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} title="Ver e copiar os prompts (base + model sheet) pra usar numa ferramenta externa sem API" onClick={() => togglePrompts(c)}>{charPromptsOpen[c.id] ? "📝 Ocultar prompts" : "📝 Prompts"}</button>
-                  <button className="btn edit" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} onClick={() => editarCampos(c)}>✏️ Editar</button>
+                      )}
+                  <label className="btn edit sm" aria-disabled={travado} title="Malha 3D (.glb) gerada fora — com ela, cada plano da decupagem vira um render no ângulo exato pedido">🧊 {c.mesh_url ? "Trocar malha" : "Subir malha"}<input type="file" accept=".glb,model/gltf-binary" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) uploadMalha(c, f); }} /></label>
+                    </div>
+                  </div>
+                </div>
+                <div className="pc-rodape">
+                  <button className="btn no sm" onClick={() => setSelId(aberto ? null : c.id)}>{aberto ? "Recolher" : "🔍 Detalhes"}</button>
+                  <button className="btn no sm" title="Ver e copiar os prompts (base + model sheet) pra usar numa ferramenta externa sem API" onClick={() => togglePrompts(c)}>{charPromptsOpen[c.id] ? "📝 Ocultar prompts" : "📝 Prompts"}</button>
+                  <button className="btn no sm" onClick={() => editarCampos(c)}>✏️ Editar</button>
                   {gerando && (
-                    <button className="btn no" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} title="Destravar: cancela uma geração presa/órfã" onClick={() => cancelarGeracao(c)}>⏹️ Cancelar</button>
+                    <button className="btn no sm" title="Destravar: cancela uma geração presa/órfã" onClick={() => cancelarGeracao(c)}>⏹️ Cancelar</button>
                   )}
                   {/* Excluir NÃO é execução: não gasta cota nem concorre com uma geração de OUTRO
                       personagem. Por isso olha só o próprio card (`gerando`) e não a trava global —
                       com a global, um personagem preso deixava o 🗑️ de todos os outros morto. */}
-                  <button className="btn no" style={{ flex: "none", padding: "6px 11px", fontSize: ".78rem" }} disabled={gerando} title={gerando ? "Aguarde a geração deste personagem terminar (ou ⏹️ Cancelar)" : "Excluir personagem"} onClick={() => excluir(c)}>🗑️</button>
+                  <button className="btn no sm" disabled={gerando} title={gerando ? "Aguarde a geração deste personagem terminar (ou ⏹️ Cancelar)" : "Excluir personagem"} onClick={() => excluir(c)}>🗑️</button>
                 </div>
 
                 {charPromptsOpen[c.id] && (
@@ -821,7 +910,7 @@ export function Personagens() {
                             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                                 <span className="txt" style={{ fontSize: ".76rem", color: "var(--muted)" }}>🖼️ Imagem-base</span>
-                                <button className="btn edit" style={miniBtn} onClick={() => copiarTexto(pd.base!)}>📝 Copiar</button>
+                                <button className="btn edit xs" onClick={() => copiarTexto(pd.base!)}>📝 Copiar</button>
                               </div>
                               <pre style={{ whiteSpace: "pre-wrap", fontSize: ".72rem", color: "var(--muted)", background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 8, padding: 10, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>{pd.base}</pre>
                             </div>
@@ -835,7 +924,7 @@ export function Personagens() {
                             <div key={panel.kind} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                                 <span className="txt" style={{ fontSize: ".76rem", color: "var(--muted)" }}>{sheetLabel(panel.kind)}{panel.subtitle ? ` — ${panel.subtitle}` : ""}</span>
-                                <button className="btn edit" style={miniBtn} onClick={() => copiarTexto(panel.shots.map((s) => `[${s.label}]\n${s.prompt}`).join("\n\n"))}>📝 Copiar todos</button>
+                                <button className="btn edit xs" onClick={() => copiarTexto(panel.shots.map((s) => `[${s.label}]\n${s.prompt}`).join("\n\n"))}>📝 Copiar todos</button>
                               </div>
                               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                                 {panel.shots.map((s, i) => (
@@ -844,7 +933,7 @@ export function Personagens() {
                                       <div className="txt" style={{ fontSize: ".7rem", color: "var(--peach)", marginBottom: 2 }}>{s.label}</div>
                                       <div className="txt" style={{ fontSize: ".72rem", color: "var(--muted)" }}>{s.prompt}</div>
                                     </div>
-                                    <button className="btn edit" style={{ ...miniBtn, flex: "none" }} onClick={() => copiarTexto(s.prompt)}>📝</button>
+                                    <button className="btn edit xs" style={{ flex: "none" }} onClick={() => copiarTexto(s.prompt)}>📝</button>
                                   </div>
                                 ))}
                               </div>
@@ -858,23 +947,12 @@ export function Personagens() {
 
                 {aberto && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 12, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
-                    {/* Round-trip: adicionar/substituir uma prancha gerada FORA do Reachyn (ferramenta
-                        sem API) — cobre o kind que ainda não existe ou substitui um já gerado. */}
-                    {c.base_url && (
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                        <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>📤 Adicionar prancha externa</span>
-                        <select value={uploadKind[c.id] || "angles"} onChange={(e) => setUploadKind((u) => ({ ...u, [c.id]: e.target.value }))} style={{ ...inp, width: "auto", padding: "6px 10px", fontSize: ".78rem" }}>
-                          {UPLOAD_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                        </select>
-                        <label className="btn ok" style={{ ...miniBtn, cursor: travado ? "not-allowed" : "pointer", opacity: travado ? 0.5 : 1 }} title="1 imagem = prancha pronta · várias (ex.: 10 do turnaround) = monta a folha automaticamente">📤 Subir<input type="file" accept="image/*" multiple disabled={travado} style={{ display: "none" }} onChange={(e) => { const fs = e.target.files; e.currentTarget.value = ""; if (fs?.length) uploadPanel(c, uploadKind[c.id] || "angles", fs); }} /></label>
-                      </div>
-                    )}
 
                     {/* MODEL SHEET v3 — galeria de pranchas (ângulos + cabeça + poses + paleta). Cada
                         prancha pode ser regenerada, editada (ajuste livre i2i) e removida. */}
                     {sheets.length > 0 && (
                       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                        <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}>📋 Model sheet{gerando && c.status === "sheet" ? " · gerando pranchas…" : ""}</span>
+                        <span className="txt" style={{ color: "var(--text)", fontSize: "1.05rem", fontWeight: 700, letterSpacing: "-.01em" }}>📋 Model sheet{gerando && c.status === "sheet" ? " · gerando pranchas…" : ""}</span>
                         {sheets.map((sh) => {
                           const isOutfit = sh.kind === "outfit";
                           const label = isOutfit ? `👕 ${sh.label || "Figurino"}` : sheetLabel(sh.kind);
@@ -884,26 +962,27 @@ export function Personagens() {
                           const editing = panelEdit === key;
                           return (
                             <div key={sh.url} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>{label}</span>
-                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                                  <button className="btn edit" style={miniBtn} onClick={() => setViewer({ url: sh.url, title })}>🔍 Tela cheia</button>
-                                  <button className="btn edit" style={miniBtn} onClick={() => baixar(sh.url, `${slug(c.name)}-${sh.id || sh.kind}.jpg`)}>⬇ Baixar</button>
-                                  <button className="btn edit" style={miniBtn} onClick={() => copiarImagem(sh.url)}>📋 Copiar</button>
+                              {/* Nome da prancha e botões centralizados (2026-12-09, pedido do dono). */}
+                              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8, textAlign: "center" }}>
+                                <span className="txt" style={{ color: "var(--text)", fontSize: ".9rem", fontWeight: 700 }}>{label}</span>
+                                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center" }}>
+                                  <button className="btn edit xs" onClick={() => setViewer({ url: sh.url, title })}>🔍 Tela cheia</button>
+                                  <button className="btn edit xs" onClick={() => baixar(sh.url, `${slug(c.name)}-${sh.id || sh.kind}.jpg`)}>⬇ Baixar</button>
+                                  <button className="btn edit xs" onClick={() => copiarImagem(sh.url)}>📋 Copiar</button>
                                   {canRegen && (
-                                    <label className="btn edit" style={{ ...miniBtn, cursor: travado ? "not-allowed" : "pointer", opacity: travado ? 0.5 : 1 }} title="1 imagem = prancha pronta · várias vistas (ex.: 10 do turnaround) = monta a folha no template — sem gastar cota">📤 Substituir<input type="file" accept="image/*" multiple disabled={travado} style={{ display: "none" }} onChange={(e) => { const fs = e.target.files; e.currentTarget.value = ""; if (fs?.length) uploadPanel(c, sh.kind, fs); }} /></label>
+                                    <label className="btn edit xs" aria-disabled={travado} title="1 imagem = prancha pronta · várias vistas (ex.: 10 do turnaround) = monta a folha no template — sem gastar cota">📤 Substituir<input type="file" accept="image/*" multiple disabled={travado} style={{ display: "none" }} onChange={(e) => { const fs = e.target.files; e.currentTarget.value = ""; if (fs?.length) uploadPanel(c, sh.kind, fs); }} /></label>
                                   )}
-                                  {canRegen && <button className="btn ok" style={miniBtn} disabled={travado} title="Gerar esta prancha de novo" onClick={() => regenerarPrancha(c, sh.kind)}>↻ Regerar</button>}
-                                  {canRegen && <button className="btn ok" style={miniBtn} disabled={travado} title="Editar esta prancha com uma instrução" onClick={() => setPanelEdit(editing ? null : key)}>✏️ Editar</button>}
-                                  {isOutfit && <button className="btn ok" style={miniBtn} disabled={travado} title="Gerar este figurino de novo" onClick={() => gerarFigurino(c, sh.label || "", sh.id)}>↻ Regerar</button>}
-                                  {isOutfit && <button className="btn ok" style={miniBtn} disabled={travado} title="Editar a descrição deste figurino" onClick={() => editarFigurino(c, sh)}>✏️ Editar</button>}
-                                  <button className="btn no" style={miniBtn} disabled={gerando} title="Remover esta prancha" onClick={() => removerPrancha(c, sh.idx)}>🗑️ Remover</button>
+                                  {canRegen && <button className="btn ok xs" disabled={travado} title="Gerar esta prancha de novo" onClick={() => regenerarPrancha(c, sh.kind)}>↻ Regerar</button>}
+                                  {canRegen && <button className="btn ok xs" disabled={travado} title="Editar esta prancha com uma instrução" onClick={() => setPanelEdit(editing ? null : key)}>✏️ Editar</button>}
+                                  {isOutfit && <button className="btn ok xs" disabled={travado} title="Gerar este figurino de novo" onClick={() => gerarFigurino(c, sh.label || "", sh.id)}>↻ Regerar</button>}
+                                  {isOutfit && <button className="btn ok xs" disabled={travado} title="Editar a descrição deste figurino" onClick={() => editarFigurino(c, sh)}>✏️ Editar</button>}
+                                  <button className="btn no xs" disabled={gerando} title="Remover esta prancha" onClick={() => removerPrancha(c, sh.idx)}>🗑️ Remover</button>
                                 </div>
                               </div>
                               {editing && (
                                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-start" }}>
                                   <textarea value={panelTweak[key] || ""} onChange={(e) => setPanelTweak((t) => ({ ...t, [key]: e.target.value }))} placeholder="ajuste desta prancha (ex: expressões mais alegres; mais poses de ação; incluir vista sentada)" style={{ ...inp, minHeight: 52, resize: "vertical", flex: 1, minWidth: 220 }} />
-                                  <button className="btn ok" style={{ ...miniBtn, alignSelf: "flex-start" }} disabled={travado} onClick={() => { regenerarPrancha(c, sh.kind, panelTweak[key]); setPanelTweak((t) => ({ ...t, [key]: "" })); }}>Aplicar ajuste</button>
+                                  <button className="btn ok xs" style={{ alignSelf: "flex-start" }} disabled={travado} onClick={() => { regenerarPrancha(c, sh.kind, panelTweak[key]); setPanelTweak((t) => ({ ...t, [key]: "" })); }}>Aplicar ajuste</button>
                                 </div>
                               )}
                               <img key={sh.url} src={sh.url} alt={title} title="Ver em tela cheia" onClick={() => setViewer({ url: sh.url, title })} style={{ width: "100%", borderRadius: 8, border: "1px solid var(--line)", cursor: "zoom-in" }} />
@@ -920,8 +999,8 @@ export function Personagens() {
                         <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}>👕 Adicionar figurino {outfitReplaceId[c.id] ? "· editando" : ""}</span>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-start" }}>
                           <textarea value={outfitText[c.id] || ""} onChange={(e) => setOutfitText((t) => ({ ...t, [c.id]: e.target.value }))} placeholder="descreva a roupa: jaqueta de couro preta, camiseta branca, calça jeans, tênis… (a IA mantém o rosto/corpo, só troca a roupa)" style={{ ...inp, minHeight: 56, resize: "vertical", flex: 1, minWidth: 240 }} />
-                          <button className="btn ok" style={{ ...miniBtn, alignSelf: "flex-start" }} disabled={travado || !(outfitText[c.id] || "").trim()} onClick={() => enviarFigurino(c)}>{outfitReplaceId[c.id] ? "💾 Salvar figurino" : "👕 Adicionar figurino"}</button>
-                          {outfitReplaceId[c.id] && <button className="btn edit" style={{ ...miniBtn, alignSelf: "flex-start" }} onClick={() => { setOutfitReplaceId((t) => ({ ...t, [c.id]: "" })); setOutfitText((t) => ({ ...t, [c.id]: "" })); }}>Cancelar</button>}
+                          <button className="btn ok xs" style={{ alignSelf: "flex-start" }} disabled={travado || !(outfitText[c.id] || "").trim()} onClick={() => enviarFigurino(c)}>{outfitReplaceId[c.id] ? "💾 Salvar figurino" : "👕 Adicionar figurino"}</button>
+                          {outfitReplaceId[c.id] && <button className="btn edit xs" style={{ alignSelf: "flex-start" }} onClick={() => { setOutfitReplaceId((t) => ({ ...t, [c.id]: "" })); setOutfitText((t) => ({ ...t, [c.id]: "" })); }}>Cancelar</button>}
                         </div>
                       </div>
                     )}
@@ -961,7 +1040,7 @@ export function Personagens() {
                       <details>
                         <summary className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", cursor: "pointer", textTransform: "uppercase", letterSpacing: ".04em" }}>🔒 Character lock</summary>
                         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}>
-                          <button className="btn edit" style={miniBtn} onClick={() => copiarTexto(c.lock!)}>📝 Copiar</button>
+                          <button className="btn edit xs" onClick={() => copiarTexto(c.lock!)}>📝 Copiar</button>
                         </div>
                         <pre style={{ whiteSpace: "pre-wrap", fontSize: ".74rem", color: "var(--muted)", background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 8, padding: 10, marginTop: 6, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>{c.lock}</pre>
                       </details>
@@ -972,7 +1051,7 @@ export function Personagens() {
                       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                         <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}>✏️ Ajustar a imagem-base (i2i)</span>
                         <textarea value={editBaseText[c.id] || ""} onChange={(e) => setEditBaseText((t) => ({ ...t, [c.id]: e.target.value }))} placeholder="o que alterar (ex: óculos um pouco maiores; pose de braços cruzados)" style={{ ...inp, minHeight: 56, resize: "vertical" }} />
-                        <button className="btn ok" style={{ flex: "none", padding: "6px 12px", fontSize: ".78rem", alignSelf: "flex-start" }} disabled={travado || !(editBaseText[c.id] || "").trim()} onClick={() => editarBase(c)}>✏️ Editar base</button>
+                        <button className="btn ok sm" style={{ alignSelf: "flex-start" }} disabled={travado || !(editBaseText[c.id] || "").trim()} onClick={() => editarBase(c)}>✏️ Editar base</button>
                       </div>
                     )}
                   </div>
@@ -984,9 +1063,9 @@ export function Personagens() {
           {/* Paginação — só aparece quando há mais de uma página */}
           {pageCount > 1 && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10, marginTop: 6 }}>
-              <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={pageSafe <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>← Anterior</button>
+              <button className="btn edit sm" disabled={pageSafe <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>← Anterior</button>
               <span className="txt" style={{ color: "var(--muted)", fontSize: ".85rem" }}>Página {pageSafe} de {pageCount} · {filtered.length} personagens</span>
-              <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".82rem" }} disabled={pageSafe >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>Próxima →</button>
+              <button className="btn edit sm" disabled={pageSafe >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>Próxima →</button>
             </div>
           )}
         </div>
@@ -1003,10 +1082,10 @@ export function Personagens() {
         <div onClick={() => setViewer(null)} style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.92)", display: "flex", flexDirection: "column" }}>
           <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", flexWrap: "wrap" }}>
             <strong style={{ color: "#fff", flex: 1, minWidth: 120, fontSize: ".95rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{viewer.title}</strong>
-            <button className="btn ok" style={miniBtn} onClick={() => baixar(viewer.url, `${slug(viewer.title)}.jpg`)}>⬇ Baixar</button>
-            <button className="btn edit" style={miniBtn} onClick={() => copiarImagem(viewer.url)}>📋 Copiar</button>
-            <a className="btn edit" style={{ ...miniBtn, textDecoration: "none" }} href={viewer.url} target="_blank" rel="noreferrer">↗ Abrir</a>
-            <button className="btn no" style={miniBtn} onClick={() => setViewer(null)}>✕ Fechar</button>
+            <button className="btn ok xs" onClick={() => baixar(viewer.url, `${slug(viewer.title)}.jpg`)}>⬇ Baixar</button>
+            <button className="btn edit xs" onClick={() => copiarImagem(viewer.url)}>📋 Copiar</button>
+            <a className="btn edit xs" style={{ textDecoration: "none" }} href={viewer.url} target="_blank" rel="noreferrer">↗ Abrir</a>
+            <button className="btn no xs" onClick={() => setViewer(null)}>✕ Fechar</button>
           </div>
           <div onClick={() => setViewer(null)} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 16px 16px", overflow: "auto" }}>
             <img src={viewer.url} alt={viewer.title} onClick={(e) => e.stopPropagation()} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 8 }} />
@@ -1037,4 +1116,6 @@ function bibleList(label: string, vals: string[] | undefined, chip: React.CSSPro
 // slug pra nome de arquivo (download): tira acentos/símbolos → kebab-case.
 const slug = (s: string) => (s || "personagem").toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "personagem";
 
+// Botões da fileira do card: todos com a mesma altura dos selects compactos (30px), seja <button>
+// ou <label> de upload (2026-12-09, pedido do dono: botões e selects com tamanhos diferentes).
 const card = { background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 14, padding: 16 } as const;

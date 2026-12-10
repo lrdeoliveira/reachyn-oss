@@ -4,7 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Personas de imagem/vídeo destiladas do kit BUDO/Human Images (/Volumes/M5SSD/Assets) — a
+ * Personas de imagem/vídeo destiladas do kit BUDO/Human Images — a
  * disciplina de direção de fotografia (física de câmera/lente/luz, zero buzzword, grão visível)
  * que o Estúdio (FoxAssets fundido em 2026-08-01) NÃO carregava: o pipeline só tinha o prefixo/
  * sufixo genérico por estilo (web/lib/imageStyleParts.server.ts), sem a inteligência do BUDO
@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
  * personaDirective, ver engine/internal/content/spec.go). GenerateController::roteiroImagem/
  * roteiroRender (Estúdio → Roteiro) passam a aplicar esta persona POR PADRÃO quando o estilo é
  * realista/cinematográfico e o cliente não escolheu outra — é o que fecha o "não está passando
- * pela skill do BUDO" (pedido do Luciano, 2026-08-01).
+ * pela skill do BUDO" (pedido do dono, 2026-08-01).
  *
  * Teto de 1200 runas em personaDirective — texto denso, o que importa mais primeiro.
  * Idempotente por título. Semeada no tenant 1 (mesmo padrão das outras seed migrations do

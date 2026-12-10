@@ -23,7 +23,7 @@
     <h1>Link inválido ou expirado</h1>
     <p>Não encontramos um pedido de exclusão pendente para este link. Ele pode já ter sido usado, cancelado ou expirado.</p>
   @endif
-  <p><a href="https://app.reachyn.agency/app/login">Ir para o login</a></p>
-  <p style="font-size:.85rem;color:#9d938b">Dúvidas? contato@redfoxcode.com.br</p>
+  <p><a href="https://app.example.com/app/login">Ir para o login</a></p>
+  <p style="font-size:.85rem;color:#9d938b">Dúvidas? contato@example.com</p>
 </div>
 </body></html>

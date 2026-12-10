@@ -6,11 +6,11 @@
 //   1. PERSISTÊNCIA: o estilo escolhido fica no localStorage — configura uma vez, vale sempre.
 //   2. Reutilizável: qualquer tela com legenda (Vídeo hoje, Montagem amanhã) usa o mesmo painel.
 //
-// A prévia é em ESCALA REAL: quadro na proporção do vídeo com altura 288px — a MESMA régua da
-// legenda queimada no ffmpeg-service (FontSize sobre PlayRes 288). O que você vê é o tamanho
-// relativo do vídeo final.
+// A prévia mostra SÓ a legenda (desde 2026-12-10, sem o quadro que imitava o vídeo), com a fonte na
+// MESMA régua da legenda queimada no ffmpeg-service (FontSize sobre PlayRes 288).
 
 import { useEffect, useState } from "react";
+import { SEL_SM } from "@/components/ui/Etapas";
 
 export type EstiloLegendaState = {
   pos: string;         // bottom | middle | top
@@ -68,21 +68,16 @@ export function legendaPayload(e: EstiloLegendaState) {
   };
 }
 
-const rowStyle: React.CSSProperties = { display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" };
-const lblStyle: React.CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" };
 const mut: React.CSSProperties = { color: "var(--muted)" };
-const colorInput: React.CSSProperties = { width: 34, height: 26, padding: 0, border: "1px solid var(--line2)", borderRadius: 6, background: "transparent", cursor: "pointer" };
 
-export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
+export function EstiloLegenda({ estilo, onChange, disabled }: {
   estilo: EstiloLegendaState;
   onChange: (patch: Partial<EstiloLegendaState>) => void;
-  /** Proporção do vídeo (9:16 | 1:1 | 16:9) — dita a moldura da prévia em escala real. */
+  /** Proporção do vídeo. Ditava a moldura da prévia, que saiu em 2026-12-10; segue na assinatura para não mexer nos 4 chamadores. */
   aspect: string;
   disabled?: boolean;
 }) {
   const e = estilo;
-  // Moldura da prévia: altura fixa 288 (PlayRes), largura pela proporção do vídeo.
-  const previewW = aspect === "16:9" ? 512 : aspect === "1:1" ? 288 : 162;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px", border: "1px solid var(--line2)", borderRadius: 10, background: "var(--bg2)", opacity: disabled ? 0.6 : 1 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }} title="Onde a legenda aparece no vídeo">
@@ -92,7 +87,7 @@ export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
             const on = e.pos === v;
             return (
               <button key={v} type="button" disabled={disabled} onClick={() => onChange({ pos: v })}
-                style={{ padding: "6px 12px", fontSize: ".77rem", cursor: "pointer", border: 0, background: on ? "var(--red)" : "transparent", color: on ? "#fff" : "var(--muted)", fontWeight: on ? 700 : 400 }}>
+                className={on ? "seg-item on" : "seg-item"}>
                 {lbl}
               </button>
             );
@@ -101,11 +96,11 @@ export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
       </div>
 
       {/* fonte · tamanho · cor · contorno (+cor) · transparência */}
-      <div style={rowStyle}>
-        <label style={lblStyle} title="Fonte da legenda">
+      <div className="leg-grade">
+        <label className="leg-campo" title="Fonte da legenda">
           <span style={mut}>Fonte</span>
           <select value={e.font} disabled={disabled} onChange={(ev) => onChange({ font: ev.target.value })}
-            style={{ fontSize: ".8rem", padding: "4px 6px", border: "1px solid var(--line2)", borderRadius: 6, background: "transparent", color: "var(--text)", cursor: "pointer" }}>
+            style={SEL_SM}>
             <option value="sans">Padrão</option>
             <option value="serif">Serifada</option>
             <option value="mono">Mono</option>
@@ -114,25 +109,25 @@ export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
             <option value="noto">Universal</option>
           </select>
         </label>
-        <label style={lblStyle} title="Tamanho da fonte da legenda">
+        <label className="leg-campo" title="Tamanho da fonte da legenda">
           <span style={mut}>Tamanho</span>
           <input type="range" min={12} max={56} value={e.size} disabled={disabled} onChange={(ev) => onChange({ size: Number(ev.target.value) })} style={{ width: 100 }} />
           <span style={{ ...mut, minWidth: 24, textAlign: "right" }}>{e.size}</span>
         </label>
-        <label style={lblStyle} title="Cor do texto da legenda">
+        <label className="leg-campo" title="Cor do texto da legenda">
           <span style={mut}>Cor</span>
-          <input type="color" value={e.color} disabled={disabled} onChange={(ev) => onChange({ color: ev.target.value })} style={colorInput} />
+          <input type="color" value={e.color} disabled={disabled} onChange={(ev) => onChange({ color: ev.target.value })} />
         </label>
-        <label style={lblStyle} title="Espessura do contorno do texto (1..10)">
+        <label className="leg-campo" title="Espessura do contorno do texto (1..10)">
           <span style={mut}>Borda</span>
           <input type="range" min={1} max={10} value={e.border} disabled={disabled} onChange={(ev) => onChange({ border: Number(ev.target.value) })} style={{ width: 80 }} />
           <span style={{ ...mut, minWidth: 16, textAlign: "right" }}>{e.border}</span>
         </label>
-        <label style={lblStyle} title="Cor do contorno da legenda">
+        <label className="leg-campo" title="Cor do contorno da legenda">
           <span style={mut}>Cor borda</span>
-          <input type="color" value={e.borderColor} disabled={disabled} onChange={(ev) => onChange({ borderColor: ev.target.value })} style={colorInput} />
+          <input type="color" value={e.borderColor} disabled={disabled} onChange={(ev) => onChange({ borderColor: ev.target.value })} />
         </label>
-        <label style={lblStyle} title="Transparência do texto (0 = opaco)">
+        <label className="leg-campo" title="Transparência do texto (0 = opaco)">
           <span style={mut}>Transp.</span>
           <input type="range" min={0} max={90} value={e.opacity} disabled={disabled} onChange={(ev) => onChange({ opacity: Number(ev.target.value) })} style={{ width: 80 }} />
           <span style={{ ...mut, minWidth: 30, textAlign: "right" }}>{e.opacity}%</span>
@@ -140,27 +135,29 @@ export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
       </div>
 
       {/* caixa (fundo) atrás do texto + prévia em escala real */}
-      <div style={rowStyle}>
-        <label style={{ ...lblStyle, cursor: disabled ? "default" : "pointer" }} title="Desenha uma caixa atrás do texto (melhora a leitura sobre fundos claros)">
+      <div className="leg-grade">
+        <label className="leg-campo" title="Desenha uma caixa atrás do texto (melhora a leitura sobre fundos claros)">
           <input type="checkbox" checked={e.bg} disabled={disabled} onChange={(ev) => onChange({ bg: ev.target.checked })} />
           <span style={mut}>Fundo (caixa)</span>
         </label>
         {e.bg && (
           <>
-            <label style={lblStyle} title="Cor da caixa">
+            <label className="leg-campo" title="Cor da caixa">
               <span style={mut}>Cor fundo</span>
-              <input type="color" value={e.bgColor} disabled={disabled} onChange={(ev) => onChange({ bgColor: ev.target.value })} style={colorInput} />
+              <input type="color" value={e.bgColor} disabled={disabled} onChange={(ev) => onChange({ bgColor: ev.target.value })} />
             </label>
-            <label style={lblStyle} title="Opacidade da caixa (100 = sólida)">
+            <label className="leg-campo" title="Opacidade da caixa (100 = sólida)">
               <span style={mut}>Opacidade</span>
               <input type="range" min={10} max={100} value={e.bgOpacity} disabled={disabled} onChange={(ev) => onChange({ bgOpacity: Number(ev.target.value) })} style={{ width: 90 }} />
               <span style={{ ...mut, minWidth: 30, textAlign: "right" }}>{e.bgOpacity}%</span>
             </label>
           </>
         )}
+        {/* Prévia só da LEGENDA (2026-12-10, pedido do dono): sem o quadro que imitava o vídeo.
+            O tamanho da fonte continua na régua real (PlayRes 288); a posição está no seletor acima. */}
         <div
-          style={{ position: "relative", flex: "none", height: 288, width: previewW, borderRadius: 8, border: "1px solid var(--line2)", overflow: "hidden", background: "linear-gradient(165deg,#2b3552 0%,#131a2c 55%,#2f2216 100%)", display: "flex", alignItems: e.pos === "top" ? "flex-start" : e.pos === "middle" ? "center" : "flex-end", justifyContent: "center" }}
-          title="Prévia em escala real: a proporção do quadro e o tamanho da legenda são os do vídeo final"
+          style={{ gridColumn: "1 / -1", minHeight: 64, padding: "14px 12px", borderRadius: 10, border: "1px dashed var(--line2)", background: "repeating-conic-gradient(#2a2420 0% 25%, #231e1b 0% 50%) 50% / 16px 16px", display: "flex", alignItems: "center", justifyContent: "center" }}
+          title="Como a legenda vai aparecer: fonte, tamanho, cor, borda e caixa"
         >
           <span style={{
             fontFamily: ({ sans: "sans-serif", serif: "serif", mono: "monospace", dejavu: "sans-serif", "dejavu-serif": "serif", noto: "sans-serif" } as Record<string, string>)[e.font] || "sans-serif",
@@ -170,7 +167,7 @@ export function EstiloLegenda({ estilo, onChange, aspect, disabled }: {
             textShadow: "1px 1px 2px rgba(0,0,0,.55)",
             background: e.bg ? `${e.bgColor}${Math.round(e.bgOpacity * 2.55).toString(16).padStart(2, "0")}` : "transparent",
             padding: e.bg ? "2px 8px" : 0, borderRadius: 4,
-            margin: e.pos === "middle" ? 0 : "14px 8px", maxWidth: "94%",
+            maxWidth: "94%",
           }}>
             SUA LEGENDA
           </span>

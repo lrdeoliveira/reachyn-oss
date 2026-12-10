@@ -60,13 +60,16 @@ class AnimationFlow
      * e também devolvia null. Repontados pro catálogo cli-bridge, mantendo a escada de preço
      * (30 → 40 → 90 créditos) que os rótulos econômico/padrão/premium prometem.
      */
-    public const VID_MODELS = ['economico' => 'hf-wan2-7', 'padrao' => 'hf-kling3-0', 'premium' => 'hf-seedance-2-0'];
+    //
+    // ⚠️ 2026-12-05: os três apontavam pro vid-premium (Veo), que não roda com a chave atual (404) e
+    // que nem servia aqui (é t2v, e a cena é i2v ancorada no keyframe). Agora: Hailuo pelo mmx.
+    public const VID_MODELS = ['economico' => 'vid-grok', 'padrao' => 'vid-grok', 'premium' => 'vid-grok'];
 
-    /** Último recurso quando o tier escolhido saiu do ar: o clipe mais barato do catálogo. */
-    public const VID_FALLBACK = 'hf-wan2-7';
+    /** Último recurso quando o tier escolhido saiu do ar: Hailuo pela assinatura do mmx. */
+    public const VID_FALLBACK = 'vid-grok';
 
     /** Providers que geram CLIPE no engine — espelha GenModel::isClipCapable(). */
-    public const PROVIDERS_CLIPE = ['cli-bridge', 'magnific', 'minimax'];
+    public const PROVIDERS_CLIPE = ['cli-bridge', 'magnific', 'minimax', 'google', 'heygen', 'higgsfield', 'kie', 'comfy'];
 
     /** Style-packs: lead EN prependado aos prompts visuais (elemento e keyframe). */
     public const STYLE_LEADS = [
@@ -75,6 +78,7 @@ class AnimationFlow
         'stickman' => 'minimalist stick-figure animation style, clean lines on simple background.',
         'anime' => 'anime style, detailed expressive eyes, dynamic composition, cel shading.',
         'realista' => 'photorealistic live-action cinematic style, natural skin texture, real-world physics, shallow depth of field. NOT 3D render, NOT CGI, NOT illustration.',
+        'documentario' => 'historical archive 35mm film documentary style, authentic historical textures, natural dramatic atmospheric lighting, authentic cinematic composition, subtle vintage film grain. NOT CGI, NOT 3D render.',
     ];
 
     public function __construct(private UsageService $usage) {}
@@ -388,9 +392,9 @@ class AnimationFlow
         // instrução de movimento do personagem entra SEMPRE, com a câmera do spec por cima (sem
         // redesenhar a identidade — só "atua a cena", igual o texto antigo).
         $camera = trim((string) ($sc['video_prompt'] ?? ''));
-        $move = 'The character in the frame moves and acts out the scene naturally, with clear physical motion.'
-            .($camera !== '' ? ' '.$camera : '')
-            .$this->clipIdentityLock($p, (array) $sc);
+        $acao = 'The character in the frame moves and acts out the scene naturally, with clear physical motion.';
+        $trava = $this->clipIdentityLock($p, (array) $sc);
+        $move = self::promptDoClipe($acao, $camera, $trava);
         $clip = [
             'prompt' => $move,
             'imageUrl' => (string) $sc['keyframe_url'],
@@ -410,10 +414,28 @@ class AnimationFlow
             $nextKf = trim((string) ($sb[$i + 1]['keyframe_url'] ?? ''));
             if ($nextKf !== '' && StudioController::isOwnMediaUrl($nextKf)) {
                 $clip['endImageUrl'] = $nextKf;
+                // 🎥 A câmera do roteiro foi escrita antes de os quadros existirem. Com os dois
+                // keyframes prontos, o job pede ao engine (/v1/transition) a câmera que liga um ao
+                // outro e remonta o prompt com estas peças. Sem resposta, vale o prompt acima.
+                $clip['transicao'] = [
+                    'acao' => $acao,
+                    'trava' => $trava,
+                    'contexto' => trim((string) ($sc['action'] ?? '')),
+                ];
             }
         }
 
         return [$lines !== [] ? $lines : null, $clip, $vm];
+    }
+
+    /** Prompt do clipe = ação do personagem + câmera + trava de identidade, nesta ordem. Um só
+     *  lugar monta a frase, para a câmera do roteiro e a câmera lida dos quadros (transição do
+     *  plano-sequência) saírem no mesmo formato. */
+    public static function promptDoClipe(string $acao, string $camera, string $trava): string
+    {
+        $camera = trim($camera);
+
+        return $acao.($camera !== '' ? ' '.$camera : '').$trava;
     }
 
     /**

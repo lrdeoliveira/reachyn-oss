@@ -16,8 +16,9 @@ class AnimationProject extends Model
     use HasFactory;
 
     /** Modos do wizard: animacao (multi-voz + filmassemble) | historia (narração única + i2v +
-     *  storyvideo) | quadrinhos (narração única + slides Ken Burns + storyvideo 40 créd). */
-    public const MODES = ['animacao', 'historia', 'quadrinhos'];
+     *  storyvideo) | quadrinhos (narração única + slides Ken Burns + storyvideo 40 créd) |
+     *  documentario (narração única solene + cinematografia histórica/realista + i2v). */
+    public const MODES = ['animacao', 'historia', 'quadrinhos', 'documentario'];
 
     /** Sequência — como as cenas se ligam (vale em todos os formatos; Quadrinhos ignora `plano`
      *  por ser slides-only): solto (cenas independentes) | encadeado (keyframes ancorados no
@@ -30,10 +31,10 @@ class AnimationProject extends Model
         'status', 'auto', 'error', 'final_draft_id', 'final_url',
     ];
 
-    /** Modos NARRADOS (Histórias/Quadrinhos): voz única, TTS central na montagem /v1/storyvideo. */
+    /** Modos NARRADOS (Histórias/Quadrinhos/Documentários): voz única, TTS central na montagem /v1/storyvideo. */
     public function isNarrated(): bool
     {
-        return in_array($this->mode, ['historia', 'quadrinhos'], true);
+        return in_array($this->mode, ['historia', 'quadrinhos', 'documentario'], true);
     }
 
     /** 🔗 Encadeia os KEYFRAMES (o de cada cena ancora no da anterior)? Vale nos modos de sequência

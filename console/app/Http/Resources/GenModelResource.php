@@ -46,6 +46,8 @@ class GenModelResource extends JsonResource
         if ($this->kind === 'video') {
             $kie = $this->capabilities[$this->provider] ?? $this->capabilities['kie'] ?? [];
             $out['film_tail'] = $this->resource->isTailCapable(); // regra única em GenModel::isTailCapable
+            // Vídeo → Filme: o clipe de cada cena pode terminar no quadro final? (GenModel::aceitaQuadroFinal)
+            $out['last_frame'] = $this->resource->aceitaQuadroFinal();
             // ⚡ Filme rápido (Sprint D): o modelo suporta multi_shots (vários cortes numa ÚNICA
             // geração — mais barato, sem keyframes intermediários). Flag pública derivada.
             // multi_shots (vários cortes numa geração só) saiu com o agregador: nenhum motor
@@ -59,8 +61,16 @@ class GenModelResource extends JsonResource
         if (in_array($this->kind, ['video', 'image'], true)) {
             $out['own_account'] = $this->provider === 'minimax';
         }
+        // Quantas imagens de referência o modelo aceita (regra única: GenModel::refsMax) e se é o
+        // vídeo premium (Veo, caminho próprio). O front filtra por estes dois desde julho, mas eles
+        // nunca eram emitidos: o "Editar com texto" da Galeria ficava sem motor e o "Auto" da aba
+        // Imagem não sabia quem aceita referência (achado na auditoria de 2026-12-05).
+        if (in_array($this->kind, ['video', 'image'], true)) {
+            $out['refs_max'] = $this->resource->refsMax();
+            $out['premium'] = (bool) ($this->capabilities['veo'] ?? false);
+        }
         // ONDE a peça é gerada. É um LUGAR, não um provedor — por isso é público e white-label
-        // seguro (o cliente lê "☁️ Nuvem" / "💻 Este Mac", nunca o nome de uma empresa de IA).
+        // seguro (o cliente lê "☁️ Nuvem" / "💻 Este máquina local", nunca o nome de uma empresa de IA).
         // O front (lib/motor.ts) já esperava este campo desde 2026-07-30, mas ele nunca foi
         // emitido: sem ele `lugarDe()` caía no default "nuvem" e TODOS os motores apareciam como
         // ☁️, inclusive os que rodam por bridge nesta máquina e não cobram crédito por peça.
@@ -69,18 +79,28 @@ class GenModelResource extends JsonResource
             (string) $this->slug,
             (int) ($this->cost_credits ?? 0),
         );
-
-        // OPERADOR (RedFoxCode) vê o modelo REAL por baixo — só pra facilitar a escolha interna.
+        // OPERADOR vê o modelo REAL por baixo — só pra facilitar a escolha interna.
         // O CLIENTE NUNCA recebe isto (white-label #6). Só o NOME BASE do modelo, sem o provedor
-        // (o Luciano pediu tirar o "kie ·"/"minimax ·"). Ex.: "image-01", "nano-banana-2", "kling-3.0/video".
+        // (o dono pediu tirar o "kie ·"/"minimax ·"). Ex.: "image-01", "nano-banana-2", "kling-3.0/video".
         $u = $request->user();
         if ($u && method_exists($u, 'isOperator') && $u->isOperator()) {
             $out['real_name'] = trim((string) ($this->provider_model_id ?? ''));
-            // `origem` NOMEIA a conta de onde a peça sai (KIE, Higgsfield, Mac…) — e é a conta que
+            // `origem` NOMEIA a conta de onde a peça sai (KIE, Higgsfield, máquina local…) — e é a conta que
             // acaba (2026-07-20: o saldo do KIE zerou e o sintoma chegou como "geração falhando").
             // Nomeia empresa ⇒ mesmo tratamento do real_name: só operador (white-label #6).
-            if ($o = self::origemDe((string) ($this->provider ?? ''), (string) $this->slug)) {
+            if ($o = self::origemDe((string) ($this->provider ?? ''), (string) $this->slug, (string) ($this->provider_model_id ?? ''))) {
                 $out['origem'] = $o;
+            }
+        }
+
+        // 💸 PREÇO ESCONDIDO (2026-12-10, pedido do dono): o Reachyn virou ferramenta de uso
+        // interno ("vou mostrar para um colega; depois faço uma versão só com API e colocamos preço").
+        // Com REACHYN_MOSTRAR_PRECOS=false (padrão) o preço não sai para a tela; a cobrança interna
+        // (cost_credits no banco, reserva de créditos) continua igual. Ligar = voltar a mostrar.
+        if (! config('services.reachyn.mostrar_precos')) {
+            $out['cost_credits'] = null;
+            if (isset($out['qualities'])) {
+                $out['qualities'] = array_map(fn ($q) => array_merge($q, ['p5' => null, 'p10' => null, 'p' => null]), $out['qualities']);
             }
         }
 
@@ -90,7 +110,7 @@ class GenModelResource extends JsonResource
     /** LUGAR onde o motor roda — espelha MotorLugar em web/lib/motor.ts.
      *
      *  'nuvem'   serviço de geração: sempre disponível, cobra crédito por peça.
-     *  'estudio' o ComfyUI do operador (nesta máquina ou num Colab): GPU em vez de crédito, mas
+     *  'estudio' o ComfyUI do operador (nesta máquina ou num servidor remoto): GPU em vez de crédito, mas
      *            só funciona com o servidor de pé.
      *  'mac'     o que roda por bridge nesta máquina (CLI de imagem): usa assinatura, não crédito.
      *
@@ -114,27 +134,31 @@ class GenModelResource extends JsonResource
         return 'nuvem';
     }
 
-    /** Nome da CONTA de onde a peça sai (só operador). As chaves batem com ICONE_ORIGEM em
-     *  web/lib/motor.ts — origem sem ícone lá degrada pro ícone do lugar, então acrescentar
-     *  provider novo aqui não quebra a tela. */
-    private static function origemDe(string $provider, string $slug): ?string
+    /** ONDE a peça é gerada, para o operador (2026-12-07, pedido do dono): 'VPS' (ponte de
+     *  CLIs no servidor), 'máquina local' ou 'GPU pequena' (ComfyUI ou ponte da máquina), ou 'API <conta>' para
+     *  os provedores chamados por chave. O cliente não recebe este campo e vê só o nome do modelo.
+     *  As chaves batem com ICONE_ORIGEM em web/lib/motor.ts. */
+    private static function origemDe(string $provider, string $slug, string $modelId = ''): ?string
     {
         if ($provider === 'comfy' || $provider === 'comfyui' || str_contains($slug, '-local-')) {
-            return 'ComfyUI';
+            return 'Estúdio';
         }
         if ($provider === 'cli-bridge') {
-            // O bridge atende contas diferentes: as de assinatura própria (Higgsfield) e as CLIs
-            // da máquina (mmx/cursor). Saldos separados ⇒ nomes separados.
-            return str_contains($slug, 'higgsfield') ? 'Higgsfield' : 'Mac';
+            return str_starts_with($modelId, 'mac:') ? 'máquina local' : 'VPS';
         }
 
-        return match ($provider) {
+        $conta = match ($provider) {
             'magnific' => 'Magnific',
             'minimax' => 'MiniMax',
             'google' => 'Google',
             'elevenlabs' => 'ElevenLabs',
+            'heygen' => 'HeyGen',
+            'kie' => 'KIE',
+            'higgsfield' => 'Higgsfield',
             default => null,
         };
+
+        return $conta === null ? null : 'API '.$conta;
     }
 
     /** Remove do cliente o que é INTERNO: pista de provedor ('upstream') e os specs de
@@ -146,7 +170,7 @@ class GenModelResource extends JsonResource
     private function publicCapabilities(): array
     {
         $caps = $this->capabilities ?? [];
-        unset($caps['upstream'], $caps['kie'], $caps['magnific']);
+        unset($caps['upstream'], $caps['kie'], $caps['magnific'], $caps['heygen'], $caps['higgsfield']);
 
         return $caps;
     }

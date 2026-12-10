@@ -102,8 +102,8 @@ export function Resumo() {
         <h1 className="h1">Resumo{keyword ? <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "1rem" }}> · {keyword}</span> : ""}</h1>
         <p className="sub" style={{ marginBottom: 14 }}>Edite o resumo da pesquisa (é a base do conteúdo e da mídia) — ou regere com outro estilo/modelo.</p>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn ok" style={{ flex: "none", padding: "7px 14px" }} disabled={busy} onClick={salvar}>{busy ? "Salvando…" : saved ? "✓ Salvo" : "💾 Salvar resumo"}</button>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 13px" }} onClick={novo}>+ Novo</button>
+          <button className="btn ok sm" disabled={busy} onClick={salvar}>{busy ? "Salvando…" : saved ? "✓ Salvo" : "💾 Salvar resumo"}</button>
+          <button className="btn edit sm" onClick={novo}>+ Novo</button>
         </div>
       </div>
 
@@ -122,7 +122,7 @@ export function Resumo() {
                 </select>
               )}
               <TextModelSelect value={textModel} onChange={setTextModel} />
-              <button className="btn edit" style={{ flex: "none", padding: "7px 13px", fontSize: ".82rem" }} disabled={busy} onClick={regerar}
+              <button className="btn edit sm" disabled={busy} onClick={regerar}
                 title="Regera o resumo com o estilo escolhido, reusando as fontes já pesquisadas — sem nova pesquisa">
                 {busy ? "Regerando…" : "↻ Regerar resumo"}
               </button>
@@ -135,7 +135,7 @@ export function Resumo() {
       </div>
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-        <button className="btn edit" style={{ flex: "none", padding: "10px 18px" }} onClick={async () => { await salvar(); go("/editar"); }}>Salvar e ir pro Conteúdo →</button>
+        <button className="btn edit auto" onClick={async () => { await salvar(); go("/editar"); }}>Salvar e ir pro Conteúdo →</button>
       </div>
 
       {msg && <p className="txt" style={{ marginTop: 16, fontSize: "1rem" }}>{msg}</p>}

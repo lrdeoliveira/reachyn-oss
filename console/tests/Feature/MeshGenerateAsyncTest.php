@@ -86,12 +86,52 @@ class MeshGenerateAsyncTest extends TestCase
             ->assertJsonMissingPath('mesh_url');
 
         Queue::assertPushed(GenerateMeshJob::class, fn (GenerateMeshJob $j) => $j->tipo === 'character' && $j->donoId === $c->id);
-        // O request NÃO pode ter esperado o engine — era exatamente isso que dava 499.
-        Http::assertNothingSent();
+        // O request NÃO pode ter esperado a malha no engine — era exatamente isso que dava 499. 
+        Http::assertNotSent(fn ($req) => str_contains($req->url(), '/v1/mesh'));
         $this->assertSame('gerando', $c->fresh()->mesh_status);
     }
 
-    /** Elemento entra pelo mesmo endpoint (é o mesmo arquivo e a mesma checagem de tenant). */
+    public function test_malha_com_textura_vai_pro_trellis_no_mac_com_prazo_longo(): void
+    {
+        Queue::fake();
+        Http::fake();
+        $c = $this->personagem();
+
+        $this->actingAs($this->cliente)
+            ->postJson('/api/mesh-generate', ['tipo' => 'character', 'id' => $c->id, 'imageUrl' => self::IMG, 'qualidade' => 'textura'])
+            ->assertOk();
+        Queue::assertPushed(GenerateMeshJob::class, fn (GenerateMeshJob $j) => ($j->payload['model'] ?? null) === 'trellis2'
+            && $j->timeout === GenerateMeshJob::TIMEOUT_TEXTURA);
+        $this->assertGreaterThan(GenerateMeshJob::TIMEOUT_TEXTURA, (int) config('queue.connections.database.retry_after'));
+    }
+
+    public function test_malha_na_nuvem_vai_pro_provedor_e_cobra_creditos(): void
+    {
+        Queue::fake();
+        Http::fake();
+        $saldo = fn () => (int) $this->marca->organization->fresh()->credit_balance;
+        foreach (['tripo', 'meshy'] as $prov) {
+            $c = $this->personagem(['name' => "Mel {$prov}"]);
+            $antes = $saldo();
+            // Nuvem não depende de máquina: no GPU pequena também vai para o provedor, sem prefixo.
+            $this->actingAs($this->cliente)
+                ->postJson('/api/mesh-generate', ['tipo' => 'character', 'id' => $c->id, 'imageUrl' => self::IMG, 'qualidade' => $prov])
+                ->assertOk();
+            $custo = \App\Http\Controllers\Api\AssetVersionController::MALHA_NUVEM_CREDITOS[$prov];
+            Queue::assertPushed(GenerateMeshJob::class, fn (GenerateMeshJob $j) => ($j->payload['model'] ?? null) === $prov
+                && $j->costCredits === $custo && $j->donoId === $c->id);
+            $this->assertSame($antes - $custo, $saldo(), "débito da malha {$prov}");
+        }
+    }
+
+    public function test_qualidade_desconhecida_e_422(): void
+    {
+        $c = $this->personagem();
+        $this->actingAs($this->cliente)
+            ->postJson('/api/mesh-generate', ['tipo' => 'character', 'id' => $c->id, 'imageUrl' => self::IMG, 'qualidade' => 'rodin'])
+            ->assertStatus(422);
+    }
+
     public function test_elemento_tambem_enfileira(): void
     {
         Queue::fake();

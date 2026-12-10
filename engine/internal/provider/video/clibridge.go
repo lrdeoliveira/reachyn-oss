@@ -1,7 +1,6 @@
 // clibridge.go — geração de VÍDEO via reachyn-cli-bridge (2026-08-01, mesmo sidecar que já
-// serve imagem — ver provider/image/clibridge.go). model = adapter do bridge (job_type FIXO
-// da Higgsfield por trás): higgsfield-seedance | higgsfield-kling | higgsfield-veo |
-// higgsfield-hailuo. Retorna os BYTES do vídeo (o safe_fetch do ffmpeg-service bloqueia IP
+// serve imagem — ver provider/image/clibridge.go). model = adapter do bridge: mmx-hailuo.
+// Retorna os BYTES do vídeo (o safe_fetch do ffmpeg-service bloqueia IP
 // privado por anti-SSRF, então o caller persiste via media.PersistBytes — mesmo contrato do
 // motor "comfy" em clipModelOrdered).
 package video
@@ -14,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/redfoxcode/reachyn/engine/internal/provider/bridgealvo"
 	"time"
@@ -29,7 +27,7 @@ func (c *Client) WithCliBridge(baseURL, token string) *Client {
 	return c
 }
 
-// WithCliBridgeMac — 2º sidecar, no Mac (adapter prefixado "mac:"). Ver bridgealvo.
+// WithCliBridgeMac — 2º sidecar, no máquina local (adapter prefixado "mac:"). Ver bridgealvo.
 func (c *Client) WithCliBridgeMac(baseURL, token string) *Client {
 	c.bridgeMac = bridgealvo.Alvo{URL: baseURL, Token: token}
 	return c
@@ -112,37 +110,9 @@ func clipStrVideo(s string, n int) string {
 // (0, false) = não deu pra saber (bridge desligado, health mudo, provedor sem esse dado). Nesse
 // caso quem chama SEGUE em frente: bloquear geração por causa de um health que não respondeu
 // seria trocar um problema raro por um pior.
+// CreditosDoBridge — saldo da conta do provedor.
+// Provedores atuais (Cursor e MMX de assinatura no host, Google via API direta)
+// não usam créditos de pacote pré-pago no bridge. Devolve (0, false).
 func (c *Client) CreditosDoBridge(ctx context.Context) (float64, bool) {
-	// O saldo é da conta do SIDECAR DA VPS (é ela que paga as gerações do produto); o alvo do Mac
-	// é outra conta e não entra nesta conversa.
-	alvo := bridgealvo.Alvo{URL: c.bridgeURL, Token: c.bridgeToken}
-	if !alvo.Configurado() {
-		return 0, false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, strings.TrimRight(alvo.URL, "/")+"/health", nil)
-	if err != nil {
-		return 0, false
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return 0, false
-	}
-	defer resp.Body.Close()
-	var out struct {
-		Providers map[string]struct {
-			Credits *float64 `json:"credits"`
-		} `json:"providers"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
-		return 0, false
-	}
-	for _, p := range out.Providers {
-		if p.Credits != nil {
-			return *p.Credits, true
-		}
-	}
-
 	return 0, false
 }

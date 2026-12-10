@@ -13,22 +13,44 @@ import (
 	"net/http"
 
 	"github.com/redfoxcode/reachyn/engine/internal/provider/bridgealvo"
+	"github.com/redfoxcode/reachyn/engine/internal/provider/higgsfield"
 	"strings"
 	"time"
 )
 
 type Client struct {
-	minimaxKey  string          // MiniMax image-01 (text-to-image)
-	magnificKey string          // Magnific (API HTTP) — t2i/i2i + upscale/edição por modelo (ver magnific.go)
-	bridgeURL   string          // reachyn-cli-bridge no host da VPS (ver clibridge.go) — vazio = desligado
-	bridgeToken string          // X-Bridge-Token do bridge
-	bridgeMac   bridgealvo.Alvo // 2º sidecar (Mac): CLIs que só existem lá — ver o pacote
-	comfyURL    string          // ComfyUI local no host (ver comfy.go) — vazio = desligado
+	minimaxKey  string             // MiniMax image-01 (text-to-image)
+	magnificKey string             // Magnific (API HTTP) — t2i/i2i + upscale/edição por modelo (ver magnific.go)
+	googleKey   string             // Google Gemini Image (Nano Banana / gemini-2.5-flash-image) — ver google.go
+	higgsfield  *higgsfield.Client // Higgsfield (API REST) — t2i/i2i, ver higgsfield.go
+	kieKey      string             // KIE.ai (agregador multi-modal) — ver kie.go
+	bridgeURL   string             // reachyn-cli-bridge no host da VPS (ver clibridge.go) — vazio = desligado
+	bridgeToken string             // X-Bridge-Token do bridge
+	bridgeMac   bridgealvo.Alvo    // 2º sidecar (máquina local): CLIs que só existem lá — ver o pacote
+	comfyURL    string             // ComfyUI (ver comfy.go) — vazio = desligado
 	http        *http.Client
+	minimaxBase string       // base da API MiniMax (vazio = https://api.minimax.io); testes apontam pro httptest
+	h3http      *http.Client // H3 Image: o servidor espera até 600 s — ver minimax_h3.go
 }
 
 func New(minimaxKey string) *Client {
-	return &Client{minimaxKey: minimaxKey, http: &http.Client{Timeout: 200 * time.Second}}
+	return &Client{
+		minimaxKey: minimaxKey,
+		http:       &http.Client{Timeout: 200 * time.Second},
+		h3http:     &http.Client{Timeout: minimaxH3Timeout},
+	}
+}
+
+// WithKie configura a chave da API do KIE.ai para geração/edição de imagens e visão.
+func (c *Client) WithKie(kieKey string) *Client {
+	c.kieKey = kieKey
+	return c
+}
+
+// WithGoogle — configura a chave da API do Google (Gemini/Nano Banana) para geração de imagem.
+func (c *Client) WithGoogle(googleKey string) *Client {
+	c.googleKey = googleKey
+	return c
 }
 
 // aspectMinimax — mapeia o aspecto interno para o aspect_ratio aceito pela MiniMax.
@@ -52,7 +74,17 @@ func aspectMinimax(aspect string) string {
 // MinimaxImage — text-to-image via MiniMax image-01, com direção de estilo (StyledPrompt).
 // Retorna a URL (efêmera) da imagem; o caller persiste no S3. Erro real é propagado
 // (mascarado a jusante por white-label).
+//
+// Desde 2026-12-08 o t2i sem escolha explícita sai pelo MiniMax-H3-Image (o image-01 entregava
+// imagem de qualidade ruim, avaliação do dono). O image-01 só entra se o H3 falhar, para a cena
+// não ficar sem imagem.
 func (c *Client) MinimaxImage(ctx context.Context, prompt, aspect, style string) (string, error) {
+	url, err := c.MinimaxH3Image(ctx, "", prompt, aspect, style, nil)
+	if err == nil && url != "" {
+		return url, nil
+	}
+	log.Printf("imagem: H3 falhou no t2i padrão (%v) — reserva image-01", err)
+
 	return c.minimaxGenerate(ctx, prompt, aspect, style, "")
 }
 

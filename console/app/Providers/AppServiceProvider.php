@@ -11,6 +11,7 @@ use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
@@ -33,15 +34,21 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Carimbo de envio em todo job: é o que deixa o cancelamento de geração atingir só o que foi
+        // enviado ANTES do clique em cancelar (App\Support\CancelaGeracao).
+        Queue::createPayloadUsing(fn () => ['enviadoEm' => microtime(true)]);
+
         // Atrás do Traefik (TLS no proxy): força https em TODAS as URLs geradas
         // (asset/url/route), senão assets como o favicon saem em http → mixed-content.
         if (str_starts_with((string) config('app.url'), 'https://')) {
             URL::forceScheme('https');
         }
 
-        // Reply-To global: envio é noreply@redfoxcode.com.br (transacional), mas
-        // respostas dos usuários caem na caixa monitorada contato@redfoxcode.com.br.
-        Mail::alwaysReplyTo('contato@redfoxcode.com.br', 'RedFoxCode');
+        // Reply-To global (opcional): o envio é transacional e as respostas dos usuários caem na
+        // caixa definida em MAIL_REPLY_TO. Vazio = sem Reply-To.
+        if (filled(config('mail.reply_to_address'))) {
+            Mail::alwaysReplyTo((string) config('mail.reply_to_address'), (string) config('mail.from.name', 'Reachyn'));
+        }
 
         Event::listen(Authenticated::class, function (): void {
             SetCurrentTenant::sync();
@@ -58,5 +65,4 @@ class AppServiceProvider extends ServiceProvider
             Audit::log('auth.login.lockout', ['ip' => $e->request->ip(), 'email' => $e->request->input('email')]);
         });
     }
-
 }

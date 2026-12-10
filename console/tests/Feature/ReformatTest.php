@@ -74,4 +74,15 @@ class ReformatTest extends TestCase
             'formats' => [],
         ])->assertStatus(422);
     }
+
+    public function test_edicao_herda_quem_criou_e_o_estilo_da_original(): void
+    {
+        $d = \App\Models\Draft::create(['tenant_id' => $this->cliente->tenant_id, 'keyword' => 'x', 'media' => [
+            ['id' => 'a', 'kind' => 'image', 'url' => 'https://example.com/public/reachyn/image/a.jpg', 'model' => 'MiniMax H3 Image', 'style' => 'realista'],
+        ]]);
+        $m = new \ReflectionMethod(\App\Http\Controllers\Api\StudioController::class, 'metaDaOrigem');
+        $meta = $m->invoke(null, $d, 'https://example.com/public/reachyn/image/a.jpg');
+
+        $this->assertSame(['model' => 'MiniMax H3 Image', 'style' => 'realista'], $meta);
+    }
 }

@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { sfetch } from "@/lib/api";
+import { confirmar } from "@/components/ui/Dialogo";
+import { INP, SEL } from "@/components/ui/Etapas";
 
 type Provider = { key: string; label: string; group?: string; desc: string; free?: string; url?: string; testable?: boolean; configurable?: string[]; base_url?: string; model?: string };
 
 const card = { background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 12, padding: 16 } as const;
-const inp = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", fontSize: ".9rem", width: "100%" } as const;
+const inp = INP;
 const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(280px, 100%), 1fr))", gap: 14, marginTop: 12 } as const;
 const badgeOn = { fontSize: ".72rem", color: "#22c55e", border: "1px solid #22c55e", borderRadius: 12, padding: "1px 8px" } as const;
 const badgeOff = { fontSize: ".72rem", color: "var(--muted)", border: "1px solid var(--line)", borderRadius: 12, padding: "1px 8px" } as const;
@@ -50,7 +52,7 @@ function SaldosSection() {
       <p className="txt" style={{ color: "var(--muted)", fontSize: ".84rem", margin: "0 0 4px" }}>
         Crédito real na conta de cada provedor — não é a cota de plano do cliente. Atualiza a cada minuto.
       </p>
-      <button className="btn" style={{ flex: "none", padding: "5px 12px", fontSize: ".78rem" }} onClick={load}>Atualizar</button>
+      <button className="btn xs" onClick={load}>Atualizar</button>
 
       {estado === "carregando" && <p className="txt" style={{ color: "var(--muted)", marginTop: 12 }}>Consultando provedores…</p>}
       {estado === "falhou" && <p className="txt" style={{ color: "#fca5a5", marginTop: 12 }}>Não foi possível carregar os saldos.</p>}
@@ -164,7 +166,7 @@ function AdminSection({ base, title, subtitle, guide }: { base: string; title: s
     setMsg(d.ok ? `✅ ${p.label}: conexão OK (${d.latency_ms ?? "?"}ms)` : `❌ ${p.label}: ${d.error || "falhou"}`);
   }
   async function remover(p: Provider) {
-    if (!confirm(`Remover a chave de ${p.label}? Volta a usar a padrão do sistema.`)) return;
+    if (!(await confirmar(`Remover a chave de ${p.label}? Volta a usar a padrão do sistema.`, { perigo: true, confirmar: "Remover" }))) return;
     setBusy("del-" + p.key); setMsg(null);
     const r = await sfetch(`${base}/${p.key}`, { method: "DELETE" });
     const d = await r.json(); setBusy(null);
@@ -207,14 +209,14 @@ function AdminSection({ base, title, subtitle, guide }: { base: string; title: s
               </div>
             )}
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-              {p.testable && <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".8rem" }} disabled={busy === "test-" + p.key} onClick={() => testar(p)}>{busy === "test-" + p.key ? "Testando…" : "Testar conexão"}</button>}
-              {configured[p.key] && <button className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".8rem" }} disabled={busy === "del-" + p.key} onClick={() => remover(p)}>Remover</button>}
+              {p.testable && <button className="btn edit sm" disabled={busy === "test-" + p.key} onClick={() => testar(p)}>{busy === "test-" + p.key ? "Testando…" : "Testar conexão"}</button>}
+              {configured[p.key] && <button className="btn edit sm" disabled={busy === "del-" + p.key} onClick={() => remover(p)}>Remover</button>}
             </div>
           </div>
         ))}
       </div>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 12 }}>
-        <button className="btn ok" style={{ flex: "none", padding: "9px 16px" }} disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
+        <button className="btn ok auto" disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
         {msg && <span className="txt" style={{ color: "var(--muted)" }}>{msg}</span>}
       </div>
     </section>
@@ -258,7 +260,7 @@ const emptyLines: SearchLines = {
 };
 
 const lbl = { display: "block", fontSize: ".72rem", color: "var(--muted)", marginBottom: 4 } as const;
-const sel = { ...inp, padding: "9px 10px" } as const;
+const sel = SEL;
 
 /**
  * Central de Pesquisa (BYOK por conta). Lê tudo de GET /api/studio/search-config:
@@ -363,7 +365,7 @@ function SearchSection() {
             value={keys[p] || ""} onChange={(e) => setKeys((v) => ({ ...v, [p]: e.target.value }))}
             style={{ ...inp, flex: "1 1 200px", width: "auto" }}
           />
-          <button className="btn edit" style={{ flex: "none", padding: "8px 12px", fontSize: ".8rem" }} disabled={busy === "test-" + p} onClick={() => testar(p)}>
+          <button className="btn edit sm" disabled={busy === "test-" + p} onClick={() => testar(p)}>
             {busy === "test-" + p ? "Testando…" : "Testar"}
           </button>
           {t && (
@@ -471,7 +473,7 @@ function SearchSection() {
       </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
-        <button className="btn ok" style={{ flex: "none", padding: "9px 16px" }} disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
+        <button className="btn ok auto" disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
         {msg && <span className="txt" style={{ color: "var(--muted)" }}>{msg}</span>}
       </div>
     </section>
@@ -645,7 +647,7 @@ function GenerationSection() {
   }
 
   async function remover(keyProv: string) {
-    if (!confirm(`Remover a chave de ${keyProvLabel(keyProv)}? Volta a usar a padrão do sistema.`)) return;
+    if (!(await confirmar(`Remover a chave de ${keyProvLabel(keyProv)}? Volta a usar a padrão do sistema.`, { perigo: true, confirmar: "Remover" }))) return;
     setBusy("del-" + keyProv); setMsg(null);
     const r = await sfetch(`/api/admin/gen-keys/${keyProv}`, { method: "DELETE" });
     const d = await r.json(); setBusy(null);
@@ -695,12 +697,12 @@ function GenerationSection() {
             style={{ ...inp, flex: "1 1 200px", width: "auto" }}
           />
           {testable && (
-            <button className="btn edit" style={{ flex: "none", padding: "8px 12px", fontSize: ".8rem" }} disabled={busy === "test-" + keyProv} onClick={() => testar(keyProv)}>
+            <button className="btn edit sm" disabled={busy === "test-" + keyProv} onClick={() => testar(keyProv)}>
               {busy === "test-" + keyProv ? "Testando…" : "Testar"}
             </button>
           )}
           {configured[keyProv] && (
-            <button className="btn edit" style={{ flex: "none", padding: "8px 12px", fontSize: ".8rem" }} disabled={busy === "del-" + keyProv} onClick={() => remover(keyProv)}>Remover</button>
+            <button className="btn edit sm" disabled={busy === "del-" + keyProv} onClick={() => remover(keyProv)}>Remover</button>
           )}
           {t && (
             <span className="txt" style={{ fontSize: ".78rem", color: t.ok ? "#22c55e" : "#ef4444" }}>
@@ -811,9 +813,104 @@ function GenerationSection() {
       </div>
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
-        <button className="btn ok" style={{ flex: "none", padding: "9px 16px" }} disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
+        <button className="btn ok auto" disabled={busy === "save"} onClick={salvar}>{busy === "save" ? "Salvando…" : "Salvar"}</button>
         {msg && <span className="txt" style={{ color: "var(--muted)" }}>{msg}</span>}
       </div>
+    </section>
+  );
+}
+
+// ── Contas conector social (várias) ───────────────────────────────────────────────────
+// As 2 primeiras redes de cada conta do conector social são grátis: 4 contas = 8 redes sem custo. O console
+// distribui os perfis novos pela conta com mais vagas grátis; esgotadas, vai para a "principal" (paga).
+
+type ContaConector = {
+  id: string; label: string; free_slots: number; is_active: boolean; is_primary: boolean; original: boolean;
+  status: "ok" | "pausada" | "erro"; used: number | null; free_left: number; profiles: number;
+};
+
+function ConectorContasSection() {
+  const [contas, setContas] = useState<ContaConector[]>([]);
+  const [resumo, setResumo] = useState<{ gratis_total: number; gratis_livres: number; redes: number } | null>(null);
+  const [label, setLabel] = useState("");
+  const [chave, setChave] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const base = "/api/admin/zernio-keys";
+
+  const load = useCallback(() => {
+    sfetch(base).then(async (r) => {
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d?.ok) { setContas(d.contas || []); setResumo(d.resumo || null); }
+    }).catch(() => {});
+  }, []);
+  useEffect(load, [load]);
+
+  async function adicionar() {
+    if (!label.trim() || !chave.trim()) { setMsg("Preencha o nome e a chave da conta."); return; }
+    setBusy("add"); setMsg(null);
+    const r = await sfetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: label.trim(), api_key: chave.trim() }) });
+    const d = await r.json().catch(() => ({})); setBusy(null);
+    if (d.ok) { setMsg("✅ Conta adicionada."); setLabel(""); setChave(""); load(); }
+    else setMsg("❌ " + (d.error || d.message || "falha"));
+  }
+  async function alterar(c: ContaConector, campos: Partial<Pick<ContaConector, "is_active" | "is_primary">>) {
+    setBusy("upd-" + c.id); setMsg(null);
+    const r = await sfetch(`${base}/${c.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(campos) });
+    const d = await r.json().catch(() => ({})); setBusy(null);
+    if (d.ok) load(); else setMsg("❌ " + (d.error || "falha"));
+  }
+  async function remover(c: ContaConector) {
+    if (!(await confirmar(`Remover a conta "${c.label}"? Só é possível se ela não tiver perfil nenhum.`, { perigo: true, confirmar: "Remover" }))) return;
+    setBusy("del-" + c.id); setMsg(null);
+    const r = await sfetch(`${base}/${c.id}`, { method: "DELETE" });
+    const d = await r.json().catch(() => ({})); setBusy(null);
+    if (d.ok) load(); else setMsg("❌ " + (d.error || "falha"));
+  }
+
+  const statusTxt = (c: ContaConector) => c.status === "pausada" ? "pausada (pagamento)" : c.status === "erro" ? "não respondeu" : `${c.used ?? 0} rede(s) · ${c.free_left} vaga(s) grátis`;
+
+  return (
+    <section style={{ marginTop: 28 }}>
+      <h2 style={{ fontSize: "1.05rem", margin: 0 }}>Contas conector social (redes grátis)</h2>
+      <p className="sub" style={{ marginTop: 4 }}>
+        Cada conta do conector social tem 2 redes grátis. Cadastre várias e o Reachyn coloca cada perfil novo na conta com mais vagas grátis.
+        Quando todas lotarem, o perfil novo vai para a conta marcada como <strong>principal</strong>, onde cada rede extra é paga.
+        O cliente continua pagando por rede conectada, como antes.
+      </p>
+      {resumo && (
+        <p className="txt" style={{ color: "var(--muted)", fontSize: ".84rem", margin: "6px 0 0" }}>
+          {resumo.redes} rede(s) conectada(s) · {resumo.gratis_livres} de {resumo.gratis_total} vaga(s) grátis livres (só contas que responderam)
+        </p>
+      )}
+      <div style={grid}>
+        {contas.map((c) => (
+          <div key={c.id} style={{ ...card, opacity: c.is_active ? 1 : 0.6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <strong>{c.label}</strong>
+              <span style={c.status === "ok" ? badgeOn : badgeOff}>{c.status === "ok" ? "ok" : c.status}</span>
+            </div>
+            <p className="txt" style={{ color: "var(--muted)", fontSize: ".82rem", margin: "6px 0 8px" }}>
+              {statusTxt(c)} · {c.profiles} perfil(is){c.is_primary ? " · principal" : ""}{c.is_active ? "" : " · não recebe perfil novo"}
+            </p>
+            {!c.original && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn edit sm" disabled={busy === "upd-" + c.id} onClick={() => alterar(c, { is_active: !c.is_active })}>{c.is_active ? "Desativar" : "Ativar"}</button>
+                {!c.is_primary && <button className="btn edit sm" disabled={busy === "upd-" + c.id} onClick={() => alterar(c, { is_primary: true })}>Tornar principal</button>}
+                {c.profiles === 0 && <button className="btn edit sm" disabled={busy === "del-" + c.id} onClick={() => remover(c)}>Remover</button>}
+              </div>
+            )}
+          </div>
+        ))}
+        <div style={card}>
+          <strong>Adicionar conta</strong>
+          <input type="text" autoComplete="off" placeholder="nome (ex.: Conta 2)" value={label} onChange={(e) => setLabel(e.target.value)} style={{ ...inp, marginTop: 8 }} />
+          <input type="password" autoComplete="off" placeholder="API Key da conta" value={chave} onChange={(e) => setChave(e.target.value)} style={{ ...inp, marginTop: 8 }} />
+          <button className="btn ok sm" style={{ marginTop: 8 }} disabled={busy === "add"} onClick={adicionar}>{busy === "add" ? "Testando…" : "Testar e adicionar"}</button>
+        </div>
+      </div>
+      {msg && <p className="txt" style={{ color: "var(--muted)", marginTop: 10 }}>{msg}</p>}
     </section>
   );
 }
@@ -841,7 +938,7 @@ export default function ChavesApiPage() {
       <AdminSection
         base="/api/admin/publish-keys"
         title="Publicação"
-        subtitle="A publicação nas redes (Instagram, Facebook, LinkedIn, YouTube, X, Threads…) é feita pelo conector social — o motor de publicação social do Reachyn. Uma conta conector social do operador cobre todos os clientes; cada cliente conecta as próprias redes por login (OAuth), sem precisar de chave."
+        subtitle="A publicação nas redes (Instagram, Facebook, LinkedIn, YouTube, X, Threads…) é feita pelo conector social — o motor de publicação social do Reachyn. Esta é a conta conector social original; para somar as redes grátis de outras contas, use “Contas conector social” logo abaixo. Uma conta conector social do operador cobre todos os clientes; cada cliente conecta as próprias redes por login (OAuth), sem precisar de chave."
         guide={{
           intro: "Para ligar a publicação, conecte a chave da sua conta conector social (o Reachyn cuida do resto):",
           steps: [
@@ -853,6 +950,7 @@ export default function ChavesApiPage() {
           note: "O conector social não tem programa de indicação — use o site oficial (o painel do conector) para criar a conta. A chave fica cifrada e vale para todos os clientes do operador.",
         }}
       />
+      <ConectorContasSection />
     </>
   );
 }

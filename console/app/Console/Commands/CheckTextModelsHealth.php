@@ -83,11 +83,15 @@ class CheckTextModelsHealth extends Command
     private function sonda(GenModel $m): ?bool
     {
         try {
+            $line = ['model' => (string) $m->provider_model_id];
+            if (($p = trim((string) $m->provider)) !== '') {
+                $line['primary'] = $p;
+            }
             $r = EngineClient::make(90)->post('/v1/chat', [
                 'system' => 'Responda com uma única palavra.',
                 'message' => 'Diga OK.',
                 'maxTokens' => 8,
-                'gen_lines' => ['text' => ['model' => (string) $m->provider_model_id]],
+                'gen_lines' => ['text' => $line],
             ]);
         } catch (\Throwable $e) {
             return null;

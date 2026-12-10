@@ -2,7 +2,7 @@
 
 // 🧊 Aba 3D (grupo Games) — o acervo de MALHAS do estúdio num lugar só.
 // A malha NASCE AQUI desde 2026-07-31: o botão "Gerar malha (Estúdio)" a produz a partir
-// da imagem-base, no mesmo ComfyUI que já serve imagem e vídeo. (Não roda neste Mac —
+// da imagem-base, no mesmo ComfyUI que já serve imagem e vídeo. (Não roda neste máquina local —
 // é CUDA —, por isso o Estúdio é remoto.) O upload continua valendo para malha feita
 // fora ou modelada no Blender. Aqui você: vê quem tem malha, gera/sobe/troca,
 // inspeciona no viewer interativo e gera a ÂNCORA DE ÂNGULO (render WebGL no
@@ -15,7 +15,9 @@ import { useToast } from "@/components/ui/Toast";
 import { sfetch, Console } from "@/lib/api";
 import { renderMalha } from "@/lib/renderMalha";
 import { Viewer3D } from "@/components/Viewer3D";
-import { Box, Upload, Camera, Users, Package, RotateCw, Compass, Trash2 } from "lucide-react";
+import { Box, Upload, Camera, Users, Package, RotateCw, Compass, Trash2, PersonStanding } from "lucide-react";
+import { confirmar } from "@/components/ui/Dialogo";
+import { SEL } from "@/components/ui/Etapas";
 
 type Asset = {
   tipo: "character" | "element";
@@ -52,21 +54,20 @@ const ENQUADRAMENTOS: [string, string][] = [
   ["medio", "Meio corpo"],
 ];
 
-const selectStyle: React.CSSProperties = {
-  background: "var(--bg2)",
-  color: "var(--text)",
-  border: "1px solid var(--line2)",
-  borderRadius: 10,
-  padding: "10px 12px",
-  fontSize: ".9rem",
-  fontFamily: "inherit",
-};
+const selectStyle: React.CSSProperties = SEL;
 const capText: React.CSSProperties = { color: "var(--muted)", fontSize: ".78rem" };
 // Motivo único do gate das receitas 3D (tooltip + legenda): fala de LUGAR/capacidade, nunca do
 // nome do programa que renderiza por baixo — white-label (#6), vocabulário de lib/motor.ts.
 const ESTUDIO_3D_OFF =
   "Indisponível agora: o render 3D roda no seu estúdio local, que não está respondendo. Ligue o estúdio e recarregue esta página.";
 const fieldLabel: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5 };
+
+// ☁️ Malha por API paga. O engine só oferece os que têm chave (GET /api/mesh-health → nuvem).
+// Custo em créditos = AssetVersionController::MALHA_NUVEM_CREDITOS (estornado se falhar).
+const NUVEM_MALHA = [
+  { id: "tripo" as const, rotulo: "Nuvem rápida (~2 min)", dica: "Gera na nuvem a malha com textura PBR, pronta para jogo e Blender. Leva de 1 a 3 min, não precisa do máquina local ligado." },
+  { id: "meshy" as const, rotulo: "Nuvem detalhada (~4 min)", dica: "Outro motor de nuvem, com textura PBR mais rica. Leva de 2 a 5 min, não precisa do máquina local ligado." },
+];
 
 export default function TresDPage() {
   const toast = useToast();
@@ -79,13 +80,16 @@ export default function TresDPage() {
   const [gerandoMalha, setGerandoMalha] = useState(false);
   const [excluindoMalha, setExcluindoMalha] = useState(false);
   // O gerador de malha existe NESTE Estúdio? O ComfyUI pode estar de pé sem o modelo de malha
-  // (é o estado de toda sessão nova do Colab). Sem isto o botão apareceria e falharia depois de
+  // (é o estado de toda sessão nova do servidor remoto). Sem isto o botão apareceria e falharia depois de
   // minutos de espera — o oposto de uma interface honesta.
   const [temGerador, setTemGerador] = useState(false);
   // Render (blender-bridge) é capacidade SEPARADA do gerador de malha: desde 2026-08-01 o
   // bridge roda em container e funciona em produção, enquanto o gerador segue exigindo
   // COMFY_URL. Gatear o render pelo sinal do gerador desabilitava um recurso que funciona.
   const [temRender, setTemRender] = useState(false);
+  // Malha por API paga (nuvem): só os provedores com chave no engine. Roda sem máquina local/GPU pequena ligados.
+  // Rótulos sem nome de provedor (white-label): quem vê a tela vê "nuvem", não a marca.
+  const [nuvem, setNuvem] = useState<string[]>([]);
   // render de âncora
   const [angulo, setAngulo] = useState("frontal");
   const [altura, setAltura] = useState("olhos");
@@ -126,7 +130,7 @@ export default function TresDPage() {
     // falhou a consulta, o botão simplesmente não existe e o upload segue como sempre.
     sfetch("/api/mesh-health")
       .then((r) => r.json())
-      .then((d) => { setTemGerador(!!d?.ok); setTemRender(!!d?.render); })
+      .then((d) => { setTemGerador(!!d?.ok); setTemRender(!!d?.render); setNuvem(Array.isArray(d?.nuvem) ? d.nuvem : []); })
       .catch(() => setTemGerador(false));
   }, [carregar]);
 
@@ -136,9 +140,9 @@ export default function TresDPage() {
   // fechada pelo cliente): a malha até saía, mas a tela nunca ficava sabendo. Agora o POST só
   // enfileira e volta na hora; quem descobre o fim é este laço, relendo o `mesh_status` do asset.
   const aguardarMalha = useCallback(async (a: Asset): Promise<string | null> => {
-    // 150 × 5s = 12,5 min de teto — larga folga sobre os ~5 min do pior caso medido. Se estourar,
-    // o servidor destrava o asset sozinho (auto-heal de 30 min) e o botão volta a funcionar.
-    for (let n = 0; n < 150 && vivo.current; n++) {
+    // 420 × 5s = 35 min de teto: cobre a malha com textura (~21 min medidos, 30 de teto no engine).
+    // Se estourar, o servidor destrava o asset sozinho (auto-heal de 40 min).
+    for (let n = 0; n < 420 && vivo.current; n++) {
       await new Promise((r) => setTimeout(r, 5000));
       const lista = await carregar();
       const at = lista?.find((x) => x.tipo === a.tipo && x.id === a.id);
@@ -187,7 +191,7 @@ export default function TresDPage() {
   // antes a geometria só entrava por upload, feita fora. Leva minutos de GPU e não custa
   // crédito. A malha gerada entra pelo MESMO caminho do upload, então viewer, âncora de ângulo
   // e exportação Unity funcionam sem saber de onde ela veio.
-  async function gerarMalha(a: Asset) {
+  async function gerarMalha(a: Asset, qualidade: "forma" | "textura" | "corpo" | "tripo" | "meshy" = "forma") {
     if (!a.thumb) {
       toast.err("Este item ainda não tem imagem — gere ou escolha uma antes de virar objeto 3D.");
 
@@ -198,7 +202,7 @@ export default function TresDPage() {
       const r = await sfetch("/api/mesh-generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tipo: a.tipo, id: a.id, imageUrl: a.thumb }),
+        body: JSON.stringify({ tipo: a.tipo, id: a.id, imageUrl: a.thumb, qualidade }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d?.ok) {
@@ -206,7 +210,13 @@ export default function TresDPage() {
 
         return;
       }
-      toast.ok("Na fila do Estúdio — leva alguns minutos. Pode deixar a aba aberta.");
+      toast.ok(qualidade === "textura"
+        ? "Na fila do máquina local — a malha com textura leva uns 20 min. Pode navegar."
+        : qualidade === "corpo"
+          ? "Na fila do máquina local — reconstruindo corpo 3D riggado (GLB + FBX, ~15 s)."
+          : qualidade === "tripo" || qualidade === "meshy"
+            ? "Gerando na nuvem — leva de 1 a 5 min. Pode navegar."
+            : "Na fila do Estúdio — leva alguns minutos. Pode deixar a aba aberta.");
       await carregar();
 
       const fim = await aguardarMalha(a);
@@ -231,7 +241,7 @@ export default function TresDPage() {
   // ser gerada por cima. Limpa só os ponteiros (o arquivo fica no storage); o card volta a
   // "sem malha" e Gerar/Subir recomeçam do zero.
   async function excluirMalha(a: Asset) {
-    if (!confirm(`Excluir a malha de "${a.nome}"? Dá pra gerar ou subir outra depois.`)) return;
+    if (!(await confirmar(`Excluir a malha de "${a.nome}"? Dá pra gerar ou subir outra depois.`, { perigo: true, confirmar: "Excluir" }))) return;
     setExcluindoMalha(true);
     try {
       const r = await sfetch(`/api/mesh/${a.tipo}/${a.id}`, { method: "DELETE" });
@@ -380,19 +390,52 @@ export default function TresDPage() {
                 return (
                   <button
                     type="button"
-                    className="btn ok"
+                    className="btn ok sm"
                     onClick={() => sel && gerarMalha(sel)}
                     disabled={naFila || subindo || !sel.thumb}
                     title={!sel.thumb
                       ? "Este item ainda não tem imagem — gere uma antes de virar objeto 3D."
                       : "Gera a malha no SEU servidor a partir da imagem deste item. Leva alguns minutos de GPU e não gasta crédito."}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".82rem", padding: "7px 13px" }}
                   >
                     {naFila ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <Box size={14} />}
                     {naFila ? "Gerando malha…" : sel.mesh ? "Gerar malha de novo" : "Gerar malha (Estúdio)"}
                   </button>
                 );
               })()}
+              {sel && sel.meshStatus !== "gerando" && !gerandoMalha && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => gerarMalha(sel, "textura")}
+                  disabled={subindo || !sel.thumb}
+                  title="Pixal3D + TRELLIS.2 no máquina local: sai o objeto já pintado, pronto para usar (GLB com textura, ~200 mil faces). Leva uns 20 min e não gasta crédito."
+                >
+                  <Box size={14} /> Com textura (máquina local, ~20 min)
+                </button>
+              )}
+              {sel && sel.meshStatus !== "gerando" && !gerandoMalha && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => gerarMalha(sel, "corpo")}
+                  disabled={subindo || !sel.thumb}
+                  title="SAM 3D Body no máquina local: reconstrói o corpo humano com esqueleto completo de 127 ossos (GLB + FBX riggado pronto para Blender e Unity). Leva segundos e não gasta crédito."
+                >
+                  <PersonStanding size={14} /> Corpo riggado FBX (máquina local, ~15 s)
+                </button>
+              )}
+              {sel.meshStatus !== "gerando" && !gerandoMalha && NUVEM_MALHA.filter((n) => nuvem.includes(n.id)).map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className="btn sm"
+                  onClick={() => gerarMalha(sel, n.id)}
+                  disabled={subindo || !sel.thumb}
+                  title={n.dica}
+                >
+                  <Box size={14} /> {n.rotulo}
+                </button>
+              ))}
               {sel.meshStatus === "gerando" && (
                 <span style={capText}>
                   No Estúdio agora — leva alguns minutos. Pode navegar; ao voltar aqui a tela reencontra a geração.
@@ -410,7 +453,7 @@ export default function TresDPage() {
                   Malha entregue com ressalva: {sel.meshMsg}
                 </span>
               )}
-              <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: subindo ? "wait" : "pointer", padding: "7px 13px" }}
+              <label className="btn sm" style={{ cursor: subindo ? "wait" : "pointer" }}
                 title="GLB é o formato que os geradores exportam e o navegador lê direto — até 80MB, textura embutida vale">
                 <Upload size={14} /> {subindo ? "Enviando…" : sel.mesh ? "Trocar malha (.glb)" : "Subir malha (.glb)"}
                 <input
@@ -426,14 +469,22 @@ export default function TresDPage() {
                 />
               </label>
               {sel.mesh && (
+                <a
+                  className="btn ok sm"
+                  href={`/animacao?item=${sel.tipo}:${sel.id}`}
+                  title="Dar movimento a esta malha no Motiva Studio (abre a aba Animação já com este item)"
+               >
+                  <PersonStanding size={14} /> Animar
+                </a>
+              )}
+              {sel.mesh && (
                 <button
                   type="button"
-                  className="btn no"
+                  className="btn no sm"
                   onClick={() => sel && excluirMalha(sel)}
                   disabled={excluindoMalha || subindo || gerandoMalha}
                   title="Tira a malha deste item (o arquivo continua no storage). Use quando a malha saiu errada — dá pra gerar ou subir outra depois."
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".82rem", padding: "7px 13px", flex: "none" }}
-                >
+               >
                   {excluindoMalha ? <span className="spinner" style={{ width: 13, height: 13 }} /> : <Trash2 size={14} />}
                   Excluir malha
                 </button>
@@ -474,7 +525,7 @@ export default function TresDPage() {
                     </select>
                   </label>
                   <button type="button" className="btn ok" onClick={gerarAncora} disabled={rendendo}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+                   >
                     {rendendo ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Camera size={15} />}
                     Âncora de ângulo → Galeria
                   </button>
@@ -494,7 +545,7 @@ export default function TresDPage() {
                     render de VERDADE (luz de estúdio, alpha nativo), sem abrir programa nenhum.
 
                     GATE (2026-08-01): estas duas receitas dependem do bridge de render, que até
-                    hoje só existia como processo no Mac do operador — em produção elas falhavam
+                    hoje só existia como processo no máquina local do operador — em produção elas falhavam
                     100% das vezes, sempre com o clique já dado. O bridge virou container do stack
                     e o `/v1/mesh/health` passou a responder `render` (bridge) separado de `ok`
                     (gerador de malha), que são capacidades independentes. Gateamos por `temRender`
@@ -509,7 +560,7 @@ export default function TresDPage() {
                     title={temRender
                       ? "Giro 360° do asset num vídeo curto — apresentação, sem gastar crédito, no seu estúdio 3D"
                       : ESTUDIO_3D_OFF}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 15px" }}>
+                   >
                     {receitaBusy === "turntable" ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <RotateCw size={15} />}
                     Turntable → Galeria
                   </button>
@@ -517,7 +568,7 @@ export default function TresDPage() {
                     title={temRender
                       ? "8 vistas (sul→sudeste) com fundo transparente NATIVO — âncoras direcionais de sprite sem chroma key"
                       : ESTUDIO_3D_OFF}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "9px 15px" }}>
+                   >
                     {receitaBusy === "direcoes" ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Compass size={15} />}
                     8 direções → Galeria
                   </button>

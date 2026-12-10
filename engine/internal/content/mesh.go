@@ -14,6 +14,7 @@ import (
 
 	"github.com/redfoxcode/reachyn/engine/internal/gerr"
 	"github.com/redfoxcode/reachyn/engine/internal/identity"
+	"github.com/redfoxcode/reachyn/engine/internal/provider/mesh"
 )
 
 // linhaDeEstiloLock — a linha de ESTILO DE ARTE que o gerador de lock sempre escreve por
@@ -100,7 +101,13 @@ Character description:
 // Então o TEXTO entra de dois jeitos: gera a FICHA DE MALHA (sem nenhuma menção a sexo) e
 // vira o GABARITO do juiz de visão, que reprova ficha fora do padrão antes de gastar minutos
 // de GPU na malha. Sem fallback silencioso na ficha: falhou = erro claro.
-func (s *Service) Mesh(ctx context.Context, imageURL, lock, style string, seed int64) (meshURL, fichaURL string, err error) {
+func (s *Service) Mesh(ctx context.Context, imageURL, lock, style, model string, seed int64) (meshURL, fichaURL string, err error) {
+	// model: nome do modelo/workflow; vazio = o padrão (MLX ou ComfyUI). Resolve ANTES
+	// da ficha pra não gastar imagem/juiz num pedido que já nasce inválido.
+	mc, base, err := s.mesh.Alvo(strings.TrimSpace(model))
+	if err != nil {
+		return "", "", err
+	}
 	insumo := imageURL
 	if strings.TrimSpace(lock) != "" {
 		ficha, ferr := s.meshSheet(ctx, imageURL, lock, style)
@@ -109,7 +116,23 @@ func (s *Service) Mesh(ctx context.Context, imageURL, lock, style string, seed i
 		}
 		insumo, fichaURL = ficha, ficha
 	}
-	data, ext, err := s.mesh.Malha(ctx, insumo, seed)
+	// "trellis2" = malha COM TEXTURA (Pixal3D + TRELLIS.2, ~20 min no máquina local); "trellis2-hq" = idem em
+	// qualidade cheia (GPU grande); "tripo"/"meshy" =
+	// API paga com textura PBR (nuvem.go); o resto = Hunyuan.
+	malha := mc.Malha
+	switch {
+	case base == "trellis2":
+		malha = mc.MalhaTextura
+	case base == "trellis2-hq":
+		// Mesmo fluxo com os números do template oficial (textura 4096, 700 mil faces): só pra
+		// GPU grande — no catálogo é "servidor:trellis2-hq" (servidor remoto Turbo, G4).
+		malha = mc.MalhaTexturaHQ
+	case mesh.EhNuvem(base):
+		malha = func(ctx context.Context, img string, _ int64) ([]byte, string, error) {
+			return mc.MalhaNuvem(ctx, base, img)
+		}
+	}
+	data, ext, err := malha(ctx, insumo, seed)
 	if err != nil {
 		return "", "", err
 	}
@@ -121,7 +144,7 @@ func (s *Service) Mesh(ctx context.Context, imageURL, lock, style string, seed i
 // meshSheet — gera a ficha de malha e SUBMETE AO JUIZ (até 3 tentativas; reprovadas são
 // descartadas antes de custar GPU de malha). 3 reprovações = ERRO CLARO com o motivo — a
 // 1ª versão "seguia com a última" e o resultado era meshear uma ficha sabidamente ruim,
-// queimando minutos de GPU num resultado que o juiz da malha reprovaria de novo (o Colab
+// queimando minutos de GPU num resultado que o juiz da malha reprovaria de novo (o servidor remoto
 // "gerando sem parar", 2026-07-31). Juiz indisponível não bloqueia: segue com log.
 func (s *Service) meshSheet(ctx context.Context, baseURL, lock, style string) (string, error) {
 	// A descrição da ficha perde o sexo (SemSexo) E a linha de ESTILO do lock ("Realistic
@@ -158,7 +181,7 @@ func (s *Service) meshSheet(ctx context.Context, baseURL, lock, style string) (s
 }
 
 // gerarFicha — a ficha nasce na linha BOA: i2i ANCORADO na imagem-base do
-// personagem (identidade real). O SDXL do Colab era o teto de qualidade do fluxo inteiro —
+// personagem (identidade real). O SDXL do servidor remoto era o teto de qualidade do fluxo inteiro —
 // "está horrível" foi o veredito do operador (2026-07-31) — e vira RESERVA: entra só quando
 // a linha boa falha (bridge fora) ou quando não há imagem-base pra ancorar. Estilo
 // "3d" (Pixar — anatomia fora por convenção, ver diretriz 6cee66d) nas DUAS linhas: o
@@ -178,7 +201,7 @@ func (s *Service) gerarFicha(ctx context.Context, baseURL, descricao string) (st
 		}
 	}
 	// Reserva local: Z-Image Turbo primeiro (o modelo bom do Estúdio — 9 passos, ~20s na
-	// L4); o SDXL antigo só se o Z falhar (sessão do Colab sem os arquivos dele).
+	// L4); o SDXL antigo só se o Z falhar (sessão do servidor remoto sem os arquivos dele).
 	data, ext, err := s.image.ComfyImage(ctx, "zimage-t2i", meshSheetZ+descricao, "", "4:3", "cru", nil, "", 0)
 	if err != nil {
 		log.Printf("malha: reserva Z-Image falhou (%v) — tentando o SDXL antigo", err)
@@ -253,8 +276,38 @@ func (s *Service) julgar(ctx context.Context, prompt string, imagens [][]byte) (
 	return true, ""
 }
 
+// MeshCorpo — imagem humana → malha 3D riggada (.glb + .fbx de 127 ossos) via SAM 3D Body no máquina local.
+func (s *Service) MeshCorpo(ctx context.Context, imageURL string) (meshURL, fbxURL string, err error) {
+	glbData, fbxData, err := s.mesh.MalhaCorpo(ctx, imageURL)
+	if err != nil {
+		return "", "", err
+	}
+	meshURL, err = s.media.PersistBytes(ctx, glbData, "mesh", "glb")
+	if err != nil {
+		return "", "", err
+	}
+	if len(fbxData) > 0 {
+		fbxURL, err = s.media.PersistBytes(ctx, fbxData, "mesh", "fbx")
+		if err != nil {
+			log.Printf("malha corpo 3D: persistir FBX falhou (%v) — entregando só o GLB", err)
+			fbxURL = ""
+		}
+	}
+	return meshURL, fbxURL, nil
+}
+
 // MeshNos — quais nós de malha o servidor expõe. Lista vazia com erro nil significa uma coisa
 // específica e útil: o ComfyUI está de pé, mas sem o gerador instalado.
-func (s *Service) MeshNos(ctx context.Context) ([]string, error) {
-	return s.mesh.Nos(ctx)
+func (s *Service) MeshNos(ctx context.Context, model string) ([]string, error) {
+	mc, base, err := s.mesh.Alvo(strings.TrimSpace(model))
+	if err != nil {
+		return nil, err
+	}
+	if base == "sam3dbody" {
+		return mc.NosSAM3DBody(ctx)
+	}
+	if mesh.EhNuvem(base) {
+		return mc.NuvemNos(base)
+	}
+	return mc.Nos(ctx)
 }

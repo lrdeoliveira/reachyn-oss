@@ -18,7 +18,7 @@ use App\Support\GenPayload;
  * BOTÃO ÚNICO do Roteiro — gera de uma vez a imagem-âncora de TODO personagem, cenário e elemento
  * que as cenas da história citam e que ainda não tem imagem.
  *
- * Por que existe (pedido do Luciano, 2026-08-30): o `plan` já criava as FICHAS (texto), mas dar
+ * Por que existe (pedido do dono, 2026-08-30): o `plan` já criava as FICHAS (texto), mas dar
  * rosto a elas era abrir três abas e clicar item por item — dez cliques antes de conseguir montar
  * qualquer coisa, e cada aba com o seu modelo e o seu estilo, o que fazia a mesma história sair
  * com três estéticas. Aqui o modelo e a técnica são os da HISTÓRIA: um valor, herdado por todos.
