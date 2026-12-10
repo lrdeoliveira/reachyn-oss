@@ -53,5 +53,5 @@ export const CARTAO_MIDIA_H = 150;
 /** Grade de cartões (Vox). Cartão mínimo de 300px: abaixo disso o rodapé de botões quebra em
  *  duas linhas e o cartão deixa de ser lido de uma vez. */
 export const cartaoGrade: CSSProperties = {
-  display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12,
+  display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%), 1fr))", gap: 12,
 };

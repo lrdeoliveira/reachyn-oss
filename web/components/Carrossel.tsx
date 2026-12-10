@@ -283,7 +283,7 @@ export function Carrossel({
             <div style={{ fontSize: "1.02rem", fontWeight: 800, marginTop: 3 }}>{plano?.headline}</div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(220px, 100%), 1fr))", gap: 10 }}>
             {lista.map((s, i) => (
               <div key={i} style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 10, background: "var(--bg2)", display: "flex", flexDirection: "column", gap: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

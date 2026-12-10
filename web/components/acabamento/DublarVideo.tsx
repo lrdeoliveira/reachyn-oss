@@ -208,7 +208,7 @@ export function DublarVideo() {
                   value={videoUrl}
                   onChange={(e) => setVideoUrl(e.target.value)}
                   placeholder="https://… ou escolha um vídeo recente abaixo"
-                  style={{ ...INP, flex: 1, minWidth: 220 }}
+                  style={{ ...INP, flex: "1 1 200px", minWidth: 0 }}
                   disabled={emAndamento}
                 />
                 <button type="button" className="btn edit sm" disabled={emAndamento} onClick={() => setAbrindoGaleria(true)}>
@@ -217,7 +217,7 @@ export function DublarVideo() {
               </div>
 
               {videosGaleria.length > 0 && (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(136px, 1fr))", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(136px, 100%), 1fr))", gap: 10 }}>
                   {videosGaleria.slice(0, 8).map((v) => {
                     const selecionado = videoUrl === v.url;
                     return (

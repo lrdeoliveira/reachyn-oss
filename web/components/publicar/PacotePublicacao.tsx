@@ -111,7 +111,7 @@ export function PacotePublicacao({ draftId: idProp }: { draftId?: string }) {
           <p className="txt" style={{ margin: 0, color: "var(--muted)", fontSize: ".85rem" }}>
             {pacote.capitulos.length > 0 ? `🕘 ${pacote.capitulos.length} capítulos calculados dos tempos das cenas${plano?.medida ? "" : " (parte dos tempos é estimada pela fala)"}.` : motivoSemCapitulos(pacote.capitulos_motivo)}
           </p>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: 10 }}>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span className="txt" style={{ color: "var(--muted)", fontSize: ".85rem" }}>Tags (separadas por vírgula)</span>
               <input className="campo" value={tagsTxt} onChange={(e) => setTagsTxt(e.target.value)} />

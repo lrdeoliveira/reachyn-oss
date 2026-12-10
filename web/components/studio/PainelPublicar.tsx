@@ -230,7 +230,7 @@ export function PainelPublicar({ pub, keyword, texts, media, pubPlatforms, previ
         </div>
       )}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-        <button className="btn ok auto" style={{ minWidth: 200 }} disabled={anyBusy || aEnviar.length === 0} onClick={publicar}>{busy === "submit" ? "Publicando..." : `🚀 Publicar agora${aEnviar.length > 0 ? ` (${aEnviar.length})` : ""}`}</button>
+        <button className="btn ok auto" style={{ minWidth: "min(200px, 100%)" }} disabled={anyBusy || aEnviar.length === 0} onClick={publicar}>{busy === "submit" ? "Publicando..." : `🚀 Publicar agora${aEnviar.length > 0 ? ` (${aEnviar.length})` : ""}`}</button>
         <span className="txt" style={{ color: "var(--muted)", fontSize: ".82rem" }}>ou</span>
         <input type="datetime-local" value={agendarEm} onChange={(e) => setAgendarEm(e.target.value)} style={{ ...inp, width: "auto", padding: "9px 10px" }} aria-label="Data e hora da publicação" />
         <button className="btn edit auto" disabled={anyBusy || !agendarEm || aEnviar.length === 0} onClick={agendar}>{busy === "schedule" ? "Agendando..." : agendadoPara ? "🗓️ Reagendar" : "🗓️ Agendar"}</button>

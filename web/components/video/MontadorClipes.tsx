@@ -306,7 +306,7 @@ export function MontadorClipes() {
         {montMusica && (
           <input value={montMusicaDesc} onChange={(e) => setMontMusicaDesc(e.target.value)} maxLength={300}
             placeholder="Clima da trilha (opcional) — ex.: documental, tensa, piano minimalista"
-            style={{ ...sel, flex: 1, minWidth: 220 }} />
+            style={{ ...sel, flex: "1 1 200px", minWidth: 0 }} />
         )}
         <button className="btn ok auto" disabled={anyBusy || clipes.length < 2} onClick={montarFilme}
           title="Monta os clipes na ordem acima (com voz/legenda/trilha, se ligadas) e salva o filme na Galeria.">
@@ -342,7 +342,7 @@ export function MontadorClipes() {
       {montNarracao && vozes.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <label className="txt" style={lbl}>Narrador</label>
-          <select value={voz} onChange={(e) => setVoz(e.target.value)} style={{ ...sel, maxWidth: 320 }}>
+          <select value={voz} onChange={(e) => setVoz(e.target.value)} style={{ ...sel, width: "100%", maxWidth: 320 }}>
             <option value="">🎙️ Padrão da conta{vozes.find((x) => x.id === vozTenant) ? ` — ${vozes.find((x) => x.id === vozTenant)!.name}` : ""}</option>
             {vozes.filter((v) => v.id !== vozTenant).map((v) => <option key={v.id} value={v.id}>🎙️ {rotuloVoz(v)}</option>)}
           </select>

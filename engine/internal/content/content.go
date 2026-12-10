@@ -40,8 +40,10 @@ type Service struct {
 	music   *music.Client
 	media   *media.Client
 	motion  *motion.Client
-	mesh    *mesh.Client // 🧊 malha 3D no ComfyUI do operador (imagem → GLB) — vazio na VPS (sem COMFY_URL)
-	http    *http.Client
+	mesh         *mesh.Client // 🧊 malha 3D no ComfyUI do operador (imagem → GLB) — vazio na VPS (sem COMFY_URL)
+	http         *http.Client
+	textCooldown textCooldown
+	textGenFn    func(ctx context.Context, provider, sys, user string, maxTokens int, jsonMode bool, minimaxModel, textModel string) (string, error)
 }
 
 func New(sr *search.Client, sc *scraper.Client, l *llm.Client, r *rerank.Client, img *image.Client, vid *video.Client, sp *speech.Client, mu *music.Client, md *media.Client, mo *motion.Client, ms *mesh.Client) *Service {
@@ -58,6 +60,11 @@ func New(sr *search.Client, sc *scraper.Client, l *llm.Client, r *rerank.Client,
 		motion:  mo,
 		mesh:    ms,
 		http:    &http.Client{Timeout: 45 * time.Second},
+		textCooldown: textCooldown{
+			until:    make(map[string]time.Time),
+			duration: defaultTextCooldown,
+			now:      time.Now,
+		},
 	}
 }
 
@@ -654,7 +661,18 @@ func (s *Service) textFast(ctx context.Context, sys, user string, maxTokens int)
 // vezes vaza chinês no PT-BR), cai pro fallback. `ln` já deve vir com withDefaults aplicado.
 // jsonMode liga o modo JSON no provedor que suporta (Ollama). Mantém o comportamento default
 // minimax→ollama quando a gen_lines está ausente.
+func (s *Service) callTextGen(ctx context.Context, provider, sys, user string, maxTokens int, jsonMode bool, minimaxModel, textModel string) (string, error) {
+	if s.textGenFn != nil {
+		return s.textGenFn(ctx, provider, sys, user, maxTokens, jsonMode, minimaxModel, textModel)
+	}
+	return s.textGen(ctx, provider, sys, user, maxTokens, jsonMode, minimaxModel, textModel)
+}
+
 func (s *Service) genTextOrdered(ctx context.Context, ln GenLine, sys, user string, maxTokens int, jsonMode bool, minimaxModel string) (string, error) {
+	if ln.Fallback != "" && s.textCooldown.inCooldown(ln.Primary) {
+		marcaReserva(ctx)
+		return s.callTextGen(ctx, ln.Fallback, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
+	}
 	// A primária NÃO pode gastar o prazo inteiro: com o mesmo ctx, uma primária que trava até o
 	// fim deixa a reserva nascer com o prazo vencido e ela nunca salva um timeout. Foi o que
 	// derrubou o carrossel em 2026-12-06 (draft 476): o mmx travou 200 s, o ctx venceu e o
@@ -669,19 +687,26 @@ func (s *Service) genTextOrdered(ctx context.Context, ln GenLine, sys, user stri
 			}
 		}
 	}
-	raw, err := s.textGen(pctx, ln.Primary, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
-	if err != nil || strings.TrimSpace(raw) == "" || hasCJK(raw) {
-		if ln.Fallback == "" {
-			return raw, err
-		}
-		// Server-side only (white-label): registra a queda pra reserva — é como se audita em prod
-		// que a linha primária (kie/Claude) está atendendo (ausência deste log = primária OK).
-		log.Printf("texto: primária %q falhou (err=%v, vazio=%t) → reserva %q", ln.Primary, err, strings.TrimSpace(raw) == "", ln.Fallback)
-		// Marca ANTES de gerar: quem cobra é o console, e ele precisa saber que a entrega veio da
-		// reserva mesmo que ela também falhe (aí o console estorna tudo, e não a diferença).
-		marcaReserva(ctx)
-		raw, err = s.textGen(ctx, ln.Fallback, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
+	raw, err := s.callTextGen(pctx, ln.Primary, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
+	if err == nil && strings.TrimSpace(raw) != "" && !hasCJK(raw) {
+		s.textCooldown.clear(ln.Primary)
+		return raw, nil
 	}
+	if isQuotaOrRateLimitErr(err) {
+		if activated, dur := s.textCooldown.trip(ln.Primary); activated {
+			log.Printf("texto: primária %q em pausa por %s (limite de cota) → usando reserva", ln.Primary, formatCooldownDuration(dur))
+		}
+	}
+	if ln.Fallback == "" {
+		return raw, err
+	}
+	// Server-side only (white-label): registra a queda pra reserva — é como se audita em prod
+	// que a linha primária (kie/Claude) está atendendo (ausência deste log = primária OK).
+	log.Printf("texto: primária %q falhou (err=%v, vazio=%t) → reserva %q", ln.Primary, err, strings.TrimSpace(raw) == "", ln.Fallback)
+	// Marca ANTES de gerar: quem cobra é o console, e ele precisa saber que a entrega veio da
+	// reserva mesmo que ela também falhe (aí o console estorna tudo, e não a diferença).
+	marcaReserva(ctx)
+	raw, err = s.callTextGen(ctx, ln.Fallback, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
 	return raw, err
 }
 

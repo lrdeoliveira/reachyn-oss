@@ -92,7 +92,7 @@ export function CardImagem(props: {
                 </select>
               </span>
             ))}
-            <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", flex: 1, minWidth: 160 }}>
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", flex: "1 1 160px", minWidth: 0 }}>
               {refsExtra.length === 0
                 ? <>🖼️ Gerando <strong>a partir desta imagem</strong>. Some outra para combinar papéis — ex.: identidade de uma, direção de arte de outra.</>
                 : <>🖼️ {refsExtra.length + 1} referências, cada uma com seu papel. O prompt abaixo diz o que fazer com elas.</>}
@@ -110,7 +110,7 @@ export function CardImagem(props: {
           </>
         ) : (
           <>
-            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: "1 1 180px", minWidth: 0 }}>
               🖼️ Quer partir <strong>de uma imagem</strong> em vez de só texto? Escolha a base:
             </span>
             <label className="btn edit sm">
@@ -290,7 +290,7 @@ export function CardImagem(props: {
         {mostra("logo") && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <button className="btn ok auto" disabled={anyBusy} onClick={() => props.gerarMidia("logo")} title="Gera um logotipo com o preset ao lado — sempre a partir do texto, ignora a imagem de base">{busy === "logo" ? "Gerando…" : <><Tag size={15} /> Gerar logo</>}</button>
-          <select value={logoPreset} onChange={(e) => setLogoPreset(e.target.value)} style={{ ...sel, width: "auto", height: 38, fontSize: ".78rem" }} title="Estilo do logotipo — vale só para o botão ao lado" aria-label="Preset do logo">
+          <select value={logoPreset} onChange={(e) => setLogoPreset(e.target.value)} style={{ ...sel, width: "auto", maxWidth: "100%", height: 38, fontSize: ".78rem" }} title="Estilo do logotipo — vale só para o botão ao lado" aria-label="Preset do logo">
             {LOGO_PRESETS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
           </select>
         </span>)}

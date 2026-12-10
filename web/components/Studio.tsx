@@ -314,7 +314,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
   // Seletor "🎬 Roteirista do post" — craft/voz aplicada aos textos por rede E à regeração do
   // resumo (o 📄 Resumidor Executivo é o "roteirista de resumos"). Editável na aba Prompts.
   const roteiristaSelect = roteiristas.length > 0 ? (
-    <select value={roteirista} onChange={(e) => setRoteirista(e.target.value)} style={{ ...inp, width: "auto", padding: "7px 11px", maxWidth: 300, fontSize: ".82rem" }}
+    <select value={roteirista} onChange={(e) => setRoteirista(e.target.value)} style={{ ...inp, width: "auto", padding: "7px 11px", maxWidth: "min(300px, 100%)", fontSize: ".82rem" }}
       title="Muda COMO os textos são escritos (mesmos roteiristas das Histórias — aba Prompts '🎬 Roteirista: …')">
       <option value="">🎬 Roteirista padrão</option>
       {roteiristas.filter((rt) => !rt.name.toLowerCase().startsWith("geral")).map((rt, i) => <option key={i} value={rt.content}>{rt.name}</option>)}

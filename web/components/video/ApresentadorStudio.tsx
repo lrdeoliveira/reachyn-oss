@@ -320,7 +320,7 @@ export function ApresentadorStudio() {
                       Nenhum apresentador encontrado para essa busca.
                     </div>
                   ) : (
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))", gap: 10, maxHeight: 280, overflowY: "auto", paddingRight: 2 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(112px, 100%), 1fr))", gap: 10, maxHeight: 280, overflowY: "auto", paddingRight: 2 }}>
                       {avataresFiltrados.map((a) => {
                         const selecionado = avatarId === a.id;
                         return (
@@ -359,7 +359,7 @@ export function ApresentadorStudio() {
                       value={imageUrl}
                       onChange={(e) => setImageUrl(e.target.value)}
                       placeholder="https://… ou escolha uma foto da Galeria"
-                      style={{ ...INP, flex: 1, minWidth: 220 }}
+                      style={{ ...INP, flex: "1 1 200px", minWidth: 0 }}
                       disabled={emAndamento}
                     />
                     <button type="button" className="btn edit sm" disabled={emAndamento} onClick={() => setAbrindoGaleria(true)}>
@@ -401,7 +401,7 @@ export function ApresentadorStudio() {
                     disabled={emAndamento}
                   />
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <div style={{ flex: 1, minWidth: 220 }}>
+                    <div style={{ flex: "1 1 200px", minWidth: 0, maxWidth: "100%" }}>
                       <Campo icone={Volume2} rotulo="Voz">
                         <select aria-label="Voz" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} style={SEL} disabled={emAndamento}>
                           {voices.length === 0 && <option value="">Padrão do apresentador</option>}
