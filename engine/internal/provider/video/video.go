@@ -22,8 +22,10 @@ type Client struct {
 	omniHTTP     *http.Client        // client do Omni (geração síncrona de minutos); nil = timeout próprio
 	magnificKey  string              // chave do Magnific (API HTTP: clipe + fala sincronizada — ver magnific.go)
 	magnificHTTP *http.Client        // client do Magnific: timeout maior que o do pacote (ver WithMagnific)
-	heygenKey    string              // chave do HeyGen (API HTTP v3: heygen-video-1 e avatar/lip-sync — ver heygen.go)
-	heygenHTTP   *http.Client        // client do HeyGen: timeout maior que o do pacote (ver WithHeygen)
+	heygenKey          string              // chave do HeyGen (API HTTP v3: heygen-video-1 e avatar/lip-sync — ver heygen.go)
+	heygenBase         string              // base da API do HeyGen; vazio = oficial (WithHeygenBase, testes)
+	heygenPollInterval time.Duration       // intervalo entre polls do HeyGen; 0 = 4s (testes podem reduzir)
+	heygenHTTP         *http.Client        // client do HeyGen: timeout maior que o do pacote (ver WithHeygen)
 	higgsfield   *higgsfield.Client  // Higgsfield (API REST: t2v/i2v) — ver higgsfield.go
 	kieKey       string              // chave do KIE.ai (agregador multi-modal de vídeo) — ver kie.go
 	mmx          *MinimaxVideoClient // MiniMax Hailuo DIRETO (conta pré-paga) — habilitado via WithMinimax

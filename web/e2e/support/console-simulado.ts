@@ -298,6 +298,8 @@ export class ConsoleSimulado {
       "/api/projects": [],
       "/api/connections": { ok: true, accounts: [], manual: [], networks: [], profiles: [] },
       "/api/studio/voices": { ok: true, voices: [] },
+      "/api/studio/apresentadores": { ok: true, avatars: [], voices: [], engines: [{ id: "heygen-avatar-6-turbo", label: "Avatar 6 Turbo", credits: 35 }] },
+      "/api/studio/dublagem/idiomas": { ok: true, languages: ["English", "Spanish", "Portuguese"] },
       "/api/estilos": { ok: true, grupos: [] },
       "/api/prompts": { ok: true, data: [], prompts: [] },
       "/api/pronuncias": { ok: true, pronuncias: [], perfis: [], velocidadePadrao: { curto: 1.05, longo: 0.95 }, limites: { min: 0.7, max: 1.3 } },

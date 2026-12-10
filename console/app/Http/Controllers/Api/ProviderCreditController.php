@@ -61,8 +61,8 @@ class ProviderCreditController extends Controller
     {
         abort_unless($request->user()?->isOperator(), 403);
 
-        $provedores = Cache::remember('provider:balances:v2', 60, fn () => array_merge(
-            [$this->higgsfield(), $this->elevenlabs()],
+        $provedores = Cache::remember('provider:balances:v3', 60, fn () => array_merge(
+            [$this->heygen(), $this->higgsfield(), $this->elevenlabs()],
             array_map(fn ($p) => $p + [
                 'tipo' => null,
                 'saldo' => null,
@@ -143,6 +143,55 @@ class ProviderCreditController extends Controller
             'usado' => $r['usado'] ?? null,
             'plano' => $r['plano'] ?? null,
             'reset_em' => $r['reset_em'] ?? null,
+            'ok' => ($r['saldo'] ?? null) !== null,
+            'erro' => $r['erro'],
+        ];
+    }
+
+    /**
+     * HeyGen usa carteira em USD (GET /v3/users/me → data.wallet.remaining_balance).
+     * Verificado ao vivo em 2026-12-10; o endpoint antigo /v2/user/remaining_quota devolve 410.
+     */
+    private function heygen(): array
+    {
+        $base = ['id' => 'heygen', 'label' => 'HeyGen', 'tipo' => 'moeda', 'unidade' => 'USD'];
+
+        $key = (string) config('services.heygen.key', '');
+        if ($key === '') {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Chave não configurada.'];
+        }
+
+        $r = Cache::remember('provider:heygen:credit:v1', 300, function () use ($key) {
+            try {
+                $resp = Http::withHeaders(['X-Api-Key' => $key])->acceptJson()->timeout(5)
+                    ->get('https://api.heygen.com/v3/users/me');
+                if (in_array($resp->status(), [401, 403], true)) {
+                    return ['erro' => 'Chave inválida ou sem permissão no provedor.'];
+                }
+                if (! $resp->successful()) {
+                    return ['erro' => 'Provedor indisponível (HTTP '.$resp->status().').'];
+                }
+                $saldo = $resp->json('data.wallet.remaining_balance');
+                if (! is_numeric($saldo)) {
+                    return ['erro' => 'Resposta do provedor sem saldo de carteira.'];
+                }
+                $moeda = strtoupper((string) ($resp->json('data.wallet.currency') ?: 'USD'));
+
+                return [
+                    'saldo' => round((float) $saldo, 2),
+                    'unidade' => $moeda,
+                    'erro' => null,
+                ];
+            } catch (\Throwable $e) {
+                Log::debug('saldo HeyGen indisponível', ['erro' => $e->getMessage()]);
+
+                return ['erro' => 'Não foi possível falar com o provedor.'];
+            }
+        });
+
+        return $base + [
+            'unidade' => $r['unidade'] ?? 'USD',
+            'saldo' => $r['saldo'] ?? null,
             'ok' => ($r['saldo'] ?? null) !== null,
             'erro' => $r['erro'],
         ];

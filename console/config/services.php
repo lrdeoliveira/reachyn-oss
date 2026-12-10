@@ -103,6 +103,11 @@ return [
         'key' => env('ELEVENLABS_API_KEY'),
     ],
 
+    // HeyGen — vídeo fotorrealista e avatar com lip sync (carteira USD)
+    'heygen' => [
+        'key' => env('HEYGEN_API_KEY'),
+    ],
+
     // Cadastro self-service (freemium). OFF por padrão (secure-by-default): liga-se no
     // go-live, depois de validar Resend + marcar usuários legados como verificados.
     'signup' => [

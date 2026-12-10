@@ -33,6 +33,7 @@ class ProviderCreditTest extends TestCase
         // não virarem chamada externa acidental.
         config([
             'services.elevenlabs.key' => '',
+            'services.heygen.key' => '',
             'services.cli_bridge.url' => '',
         ]);
     }
@@ -73,6 +74,32 @@ class ProviderCreditTest extends TestCase
             ->getJson('/api/provider-credit')
             ->assertOk()
             ->assertJson(['ok' => true, 'provider' => 'ElevenLabs', 'balance' => 9000]);
+    }
+
+    public function test_operador_ve_saldo_da_carteira_heygen(): void
+    {
+        config(['services.heygen.key' => 'chave-heygen']);
+        Http::fake(['api.heygen.com/v3/users/me' => Http::response([
+            'data' => [
+                'billing_type' => 'wallet',
+                'wallet' => [
+                    'currency' => 'usd',
+                    'remaining_balance' => 49.73,
+                ],
+            ],
+        ])]);
+
+        $res = $this->actingAs($this->usuario('operator'))
+            ->getJson('/api/admin/provider-balances')
+            ->assertOk()
+            ->assertJson(['ok' => true, 'provider' => 'HeyGen', 'balance' => 49.73]);
+
+        $heygen = collect($res->json('provedores'))->firstWhere('id', 'heygen');
+        $this->assertNotNull($heygen);
+        $this->assertTrue($heygen['ok']);
+        $this->assertSame('moeda', $heygen['tipo']);
+        $this->assertSame('USD', $heygen['unidade']);
+        $this->assertSame(49.73, $heygen['saldo']);
     }
 
     /** Provedor fora do ar não pode virar erro na sidebar — devolve ok:false e o componente some. */

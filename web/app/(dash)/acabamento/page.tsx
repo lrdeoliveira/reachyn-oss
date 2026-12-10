@@ -10,14 +10,16 @@ import { Redimensionar } from "@/components/acabamento/Redimensionar";
 import { Juntar } from "@/components/acabamento/Juntar";
 import { Legendar } from "@/components/acabamento/Legendar";
 import { TextoAnimado } from "@/components/acabamento/TextoAnimado";
+import { DublarVideo } from "@/components/acabamento/DublarVideo";
 import { verificarSuporte, type Suporte } from "@/lib/acabamento/suporte";
 
-type Modo = "redimensionar" | "juntar" | "legendar" | "texto";
+type Modo = "redimensionar" | "juntar" | "legendar" | "texto" | "dublar";
 const ABAS: Aba<Modo>[] = [
   { id: "redimensionar", rotulo: "Redimensionar", dica: "O mesmo vídeo em outro formato" },
   { id: "juntar", rotulo: "Juntar clipes", dica: "Vários vídeos e cartelas num só" },
   { id: "legendar", rotulo: "Legendar", dica: "Legenda palavra por palavra" },
   { id: "texto", rotulo: "Texto animado", dica: "Títulos que entram e saem" },
+  { id: "dublar", rotulo: "Dublar", dica: "Traduz vídeo com sincronia labial" },
 ];
 
 export default function Page() {
@@ -35,6 +37,7 @@ export default function Page() {
       <div style={{ display: modo === "juntar" ? "block" : "none" }}><Juntar /></div>
       <div style={{ display: modo === "legendar" ? "block" : "none" }}><Legendar /></div>
       <div style={{ display: modo === "texto" ? "block" : "none" }}><TextoAnimado /></div>
+      {modo === "dublar" && <DublarVideo />}
     </>
   );
 }
