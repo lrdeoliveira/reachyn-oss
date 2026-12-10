@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\Tenant;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateFilmClipJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     public int $timeout = 900; // i2v Kling FullHD leva minutos; o poll do engine cobre ~11min

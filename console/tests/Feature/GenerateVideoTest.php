@@ -41,11 +41,11 @@ class GenerateVideoTest extends TestCase
         config(['services.engine.url' => 'http://engine.test', 'services.engine.admin_token' => 'x']);
     }
 
-    private function modelo(string $slug, array $caps = []): GenModel
+    private function modelo(string $slug, array $caps = [], string $provider = 'kie', string $modelId = 'seedance-1.5-pro'): GenModel
     {
         return GenModel::updateOrCreate(['slug' => $slug], [
             'display_name' => 'Motor '.$slug, 'kind' => 'video', 'subtype' => 'text_to_video',
-            'provider' => 'kie', 'provider_model_id' => 'seedance-1.5-pro',
+            'provider' => $provider, 'provider_model_id' => $modelId,
             'cost_credits' => 20, 'is_active' => true, 'min_plan' => null,
             'capabilities' => $caps,
         ]);
@@ -116,6 +116,33 @@ class GenerateVideoTest extends TestCase
             ->assertStatus(422);
 
         Http::assertNothingSent(); // Veo roteia pro /v1/veo: lento demais pra segurar a conexão
+    }
+
+    public function test_modelo_heygen_gera_corretamente(): void
+    {
+        $this->modelo('vid-heygen-video', ['upstream' => 'HeyGen'], 'heygen', 'heygen-video-1');
+        Http::fake([
+            '*/v1/video' => Http::response(['url' => 'https://cdn.heygen.com/clip.mp4']),
+        ]);
+
+        // HeyGen é só do operador (2026-12-07): o caminho é exercitado com ele.
+        $this->cliente->update(['role' => 'operator']);
+        $res = $this->actingAs($this->cliente)
+            ->postJson('/api/generate/video', [
+                'prompt' => 'uma raposa correndo na floresta',
+                'model' => 'vid-heygen-video',
+            ])
+            ->assertOk();
+
+        $this->assertSame('vid-heygen-video', $res->json('model'));
+        $this->assertSame('https://cdn.heygen.com/clip.mp4', $res->json('url'));
+
+        Http::assertSent(function (\Illuminate\Http\Client\Request $req) {
+            $genLines = $req['gen_lines'] ?? [];
+
+            return ($genLines['video']['provider'] ?? null) === 'heygen'
+                && ($genLines['video']['primary'] ?? null) === 'heygen-video-1';
+        });
     }
 
     public function test_sem_auth_da_401(): void

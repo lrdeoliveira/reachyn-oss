@@ -10,7 +10,7 @@ import (
 // vai dar certo, ocupando a GPU do operador à toa.
 func TestComfyPreviaSemImagemNaoChamaRede(t *testing.T) {
 	c := New("").WithComfy("http://127.0.0.1:9")
-	_, _, err := c.ComfyPrevia(t.Context(), "qualquer movimento", "16:9", "5", "", 0)
+	_, _, err := c.ComfyPrevia(t.Context(), "wan22", "qualquer movimento", "16:9", "5", "", 0)
 	if err == nil {
 		t.Fatal("sem imagem base deveria falhar de cara")
 	}
@@ -23,7 +23,7 @@ func TestComfyPreviaSemImagemNaoChamaRede(t *testing.T) {
 // provider de imagem — é o que faz a escolha explícita falhar explicando, em vez de pendurar.
 func TestComfyPreviaDesligado(t *testing.T) {
 	c := New("")
-	_, _, err := c.ComfyPrevia(t.Context(), "movimento", "16:9", "5", "https://exemplo/x.jpg", 0)
+	_, _, err := c.ComfyPrevia(t.Context(), "wan22", "movimento", "16:9", "5", "https://exemplo/x.jpg", 0)
 	if err == nil || !strings.Contains(err.Error(), "COMFY_URL") {
 		t.Fatalf("sem COMFY_URL deveria falhar citando a env, veio: %v", err)
 	}
@@ -150,8 +150,8 @@ func TestPreviaGraphLigacoes(t *testing.T) {
 	}
 }
 
-// Resposta de PÁGINA WEB (túnel caído/expirado) não pode virar "http 404": isso aponta pro nosso
-// código quando o problema é o motor fora do ar. Aconteceu em 2026-07-30, com o Colab desconectado
+// Resposta de PÁGINA WEB (proxy caído/expirado) não pode virar "http 404": isso aponta pro nosso
+// código quando o problema é o motor fora do ar. Aconteceu em 2026-07-30, com o servidor remoto desconectado
 // no meio de uma prévia — o log dizia 404 e parecia endpoint trocado.
 func TestNaoEhComfyDistingueProxyDeApi(t *testing.T) {
 	err := naoEhComfy(404, []byte("<!DOCTYPE html><html>ERR_NGROK_3200</html>"))
@@ -165,5 +165,28 @@ func TestNaoEhComfyDistingueProxyDeApi(t *testing.T) {
 	err = naoEhComfy(400, []byte(`{"error":{"message":"model not found"}}`))
 	if err == nil || !strings.Contains(err.Error(), "model not found") {
 		t.Fatalf("erro real do ComfyUI deveria chegar inteiro, veio: %v", err)
+	}
+}
+
+// wan14-i2v: dois estágios de 4 passos (alto 0→2 com ruído, baixo 2→4 sem), FILM 2× e 32 qps.
+func TestWan14Graph(t *testing.T) {
+	g := wan14Graph("a woman smiles", "16:9", "x.png", 7, 49)
+	in := func(id string) map[string]any { return g[id].(map[string]any)["inputs"].(map[string]any) }
+	if in("i2v")["width"] != 640 || in("i2v")["height"] != 352 || in("i2v")["length"] != 49 {
+		t.Fatalf("tamanho/quadros: %v", in("i2v"))
+	}
+	if in("k1")["end_at_step"] != 2 || in("k2")["start_at_step"] != 2 || in("k2")["add_noise"] != "disable" {
+		t.Fatalf("estágios trocados: %v / %v", in("k1"), in("k2"))
+	}
+	if in("fi")["multiplier"] != 2 || in("vid")["fps"] != 32 {
+		t.Fatalf("interpolação: %v %v", in("fi"), in("vid"))
+	}
+}
+
+func TestWan14FramesPelaDuracao(t *testing.T) {
+	for d, quer := range map[string]int{"3": 49, "": 49, "x": 49, "5": 81, "10": 81} {
+		if got := wan14Frames(d); got != quer {
+			t.Errorf("wan14Frames(%q) = %d, quer %d", d, got, quer)
+		}
 	}
 }

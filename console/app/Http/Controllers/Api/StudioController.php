@@ -12,7 +12,6 @@ use App\Jobs\GenerateStoryClipJob;
 use App\Jobs\GenerateStoryImageJob;
 use App\Jobs\GenerateStoryJob;
 use App\Jobs\GenerateVideoJob;
-use App\Jobs\GenerateVoxSceneJob;
 use App\Jobs\PublishDraftJob;
 use App\Models\Character;
 use App\Models\Draft;
@@ -27,11 +26,15 @@ use App\Services\UsageService;
 use App\Support\Audit;
 use App\Support\Composer;
 use App\Support\EngineClient;
+use App\Support\Esteira;
+use App\Support\EstiloCatalogo;
 use App\Support\FormatVariant;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
 use App\Support\MotionPrompt;
 use App\Support\Networks;
+use App\Support\Skills;
+use App\Support\TituloScore;
 use Carbon\Carbon;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
@@ -81,7 +84,7 @@ class StudioController extends Controller implements HasMiddleware
                 // 🎞️ Motion: a tela estática sai pelo `media` (já gated); `motionClip` é o clipe.
                 'motionClip',
             ]),
-            // PUBLICAÇÃO (R$45/conta) — publicar exige o item de publicação, não o plano de geração.
+            // PUBLICAÇÃO — publicar exige o item de publicação, não o plano de geração.
             // Conteúdo pode ser gerado (plano) OU subido pronto (/studio/upload, sem gate).
             new Middleware('publishing', only: ['submit']),
         ];
@@ -136,20 +139,45 @@ class StudioController extends Controller implements HasMiddleware
      *  Nenhuma das duas → string vazia = sem persona, comportamento de antes. */
     private function resolvePersona(Request $r, string $kind): string
     {
+        // 🎨 CATÁLOGO ÚNICO (`estiloId`): a direção vem do servidor, pelo id — nunca do texto do
+        // cliente. `corPersonaId` (persona de Cor do próprio cliente) é anexada dentro do teto.
+        $cor = $kind === 'image' ? Prompt::conteudoDoTenant($r->user()->tenant_id, $r->input('corPersonaId'), 'image') : '';
+        if (($estilo = EstiloCatalogo::direcaoDoRequest($r, $kind)) !== null) {
+            return EstiloCatalogo::compor($estilo, $cor);
+        }
         if ($id = $r->input('personaId')) {
             $p = Prompt::where('tenant_id', $r->user()->tenant_id)->personas($kind)->find($id);
 
-            return (string) ($p?->content ?? '');
+            return EstiloCatalogo::compor((string) ($p?->content ?? ''), $cor);
+        }
+        if ($texto = trim((string) $r->input('persona', ''))) {
+            return EstiloCatalogo::compor(mb_substr($texto, 0, 4000), $cor);
+        }
+        if ($cor !== '') {
+            return $cor; // só a cor escolhida: substitui a direção automática, como antes
         }
 
-        return mb_substr(trim((string) $r->input('persona', '')), 0, 4000);
+        // "Automático" (nenhuma persona escolhida) na IMAGEM com estilo fotográfico → a persona
+        // BUDO, como o Roteiro já faz (GenerateController::resolvePersona). pedido do dono em
+        // 2026-12-06: o Estúdio avulso passava sem direção de fotografia nenhuma. "Nenhum"
+        // explícito (semPersona) manda o pedido cru; estilo estilizado (anime/3d/…) não leva BUDO.
+        if ($kind !== 'image' || $r->boolean('semPersona')
+            || ! in_array((string) $r->input('style', 'realista'), self::ESTILOS_FOTOGRAFICOS, true)) {
+            return '';
+        }
+
+        return (string) (Prompt::where('tenant_id', $r->user()->tenant_id)->personas('image')
+            ->whereIn('title', Prompt::DIRETOR_FOTO_IMAGEM)->value('content') ?? '');
     }
+
+    /** Estilos em que a direção de fotografia BUDO faz sentido (mesma lista do GenerateController). */
+    private const ESTILOS_FOTOGRAFICOS = ['realista', 'cinematico', ''];
 
     /** Refinadores DISPONÍVEIS agora (GET /api/studio/refiners) — lê o /health do bridge e
      *  devolve só os adapters realmente presentes no host. Assim a UI nunca oferece um motor
      *  que não responde (o cursor/agy podem sumir num reinstall de CLI).
      *
-     *  Nomenclatura: desde 2026-07-20 o select mostra o nome REAL da CLI (ordem do Luciano,
+     *  Nomenclatura: desde 2026-07-20 o select mostra o nome REAL da CLI (ordem do dono,
      *  já que só ele usa o Reachyn hoje). ⚠️ Contraria a guideline #6 (white-label) — se
      *  entrar cliente, voltar o mapa pra 'Studio B/C/D' aqui e nos display_name do seeder.
      *  Bridge fora do ar ou sem token → lista vazia → o select some da UI e a geração
@@ -158,7 +186,7 @@ class StudioController extends Controller implements HasMiddleware
     {
         $this->tenant($r); // exige tenant (rota autenticada)
 
-        $rotulos = ['mmx' => 'mmx', 'cursor' => 'cursor', 'agy' => 'agy'];
+        $rotulos = ['cursor' => 'cursor', 'agy' => 'agy'];
         $url = (string) config('services.cli_bridge.url', '');
         if ($url === '') {
             return response()->json(['ok' => true, 'refiners' => []]);
@@ -194,7 +222,7 @@ class StudioController extends Controller implements HasMiddleware
     {
         $v = (string) $r->input('refiner', '');
 
-        return in_array($v, ['mmx', 'cursor', 'agy'], true) ? $v : '';
+        return in_array($v, ['cursor', 'agy'], true) ? $v : '';
     }
 
     /** Monta o gen_lines.video do payload a partir do modelo de vídeo escolhido. Provider nativo →
@@ -250,12 +278,25 @@ class StudioController extends Controller implements HasMiddleware
         }
         $instrumental = filter_var($r->input('instrumental', false), FILTER_VALIDATE_BOOLEAN);
         $lyrics = $instrumental ? '' : (string) $r->input('lyrics', '');
-        // RESERVE-THEN-CONSUME no bucket 'audio' (separado de imagem); o refund em falha usa o MESMO bucket (Job).
-        if (! $this->usage->tryConsume($t, 'audio', 1)) {
+        $model = trim((string) $r->input('model', ''));
+        // Modelo do ComfyUI pelo slug do catálogo (máquina local, GPU pequena ou servidor remoto, 2026-12-09): vai ao engine o
+        // provider_model_id ("yue2"). resolveSelectable respeita quem pode ver (só operador).
+        $comfyGm = $model !== '' ? GenModel::resolveSelectable($model, 'audio', $t->plan) : null;
+        if ($comfyGm && in_array($comfyGm->provider, ['comfy', 'comfyui'], true) && $comfyGm->slug === $model) {
+            $model = (string) $comfyGm->provider_model_id;
+        }
+        $isLocalFree = in_array($model, ['yue2', 'comfy', 'audio-local-yue2'], true)
+            || str_ends_with($model, ':yue2');
+        // RESERVE-THEN-CONSUME no bucket 'audio' (0 crédito quando geração local YuE2).
+        $cost = $isLocalFree ? 0 : 1;
+        if ($cost > 0 && ! $this->usage->tryConsume($t, 'audio', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido.'], 402);
         }
         $payload = ['prompt' => $prompt, 'lyrics' => $lyrics, 'instrumental' => $instrumental];
-        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/music', $payload, 'audio', 1, 'music', [], null, 'audio');
+        if ($model !== '') {
+            $payload['model'] = $isLocalFree && ! str_contains($model, ':') ? 'yue2' : $model;
+        }
+        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/music', $payload, 'audio', $cost, 'music', [], null, 'audio');
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Música em geração — aparece na galeria em instantes.']);
     }
@@ -726,8 +767,23 @@ class StudioController extends Controller implements HasMiddleware
      * no seu plano" pra TODO mundo. Referência a slug por string é ponteiro solto: o catálogo muda
      * por migration e o código não acompanha. Ver CatalogoIntegridadeTest, que falha quando um
      * slug citado no código sai do ar.
+     *
+     * ⚠️ 2026-12-05: era 'vid-premium' (Veo). No teste de todos os modelos a chave do Google não
+     * tinha Veo (404 no veo-3.1-fast-generate-preview) — o Vox inteiro estava sem motor. Agora é
+     * o Hailuo pela assinatura do mmx, que passou no teste.
      */
-    private const VOX_VIDEO_SLUG = 'hf-seedance-2-0';
+    public const VOX_VIDEO_SLUG = 'vid-grok';
+
+    /** Reserva do Vox para quem não é operador (2026-12-07): o `vid-mmx-cli` ficou só do operador
+     *  (assinatura pessoal), então o cliente usa o MESMO Hailuo 2.3 pela API oficial. */
+    public const VOX_VIDEO_SLUG_API = 'vid-grok';
+
+    /** Motor de vídeo do Vox para este usuário: o da CLI (operador) ou o Hailuo pela API. */
+    public static function voxVideoModel(?string $plan): ?GenModel
+    {
+        return GenModel::resolveSelectable(self::VOX_VIDEO_SLUG, 'video', $plan)
+            ?? GenModel::resolveSelectable(self::VOX_VIDEO_SLUG_API, 'video', $plan);
+    }
 
     /**
      * 📏 RÉGUA DE LOCUÇÃO da MONTAGEM (fala por cena sobre clipe de duração FIXA).
@@ -798,6 +854,10 @@ class StudioController extends Controller implements HasMiddleware
             // caracteres sai da MESMA régua de 12,2 c/s. Sem o 8 aqui, um roteiro escrito lá caía
             // em silêncio no clipe de 6s (65 caracteres de fala) e a narração truncava.
             'duration' => 'nullable|string|max:4',
+            // 📚 Rascunho pesquisado (plano Physia R1, 2026-12-10): com ele, o material das fontes
+            // vai junto e o roteiro só usa fatos de lá. A tela só manda quando o cliente deixa
+            // marcado "usar a pesquisa".
+            'draftId' => 'nullable|integer',
         ]);
 
         $vox = ($data['style'] ?? 'vox') === 'vox';
@@ -813,11 +873,22 @@ class StudioController extends Controller implements HasMiddleware
         if ($vox) {
             $payload['preset'] = 'vox';
         }
-        if ($rules = mb_substr(trim((string) ($data['script_rules'] ?? '')), 0, 2000)) {
+        // 🧠 Regras de ofício da etapa Roteiro (Skills) entram ANTES das regras do cliente, que só
+        // refinam. NÃO no Vox: o preset tem doutrina própria, testada — fica intacta.
+        $rules = mb_substr(trim(($vox ? '' : Skills::regrasDoRoteiro()."\n").trim((string) ($data['script_rules'] ?? ''))), 0, 2000);
+        if ($rules !== '') {
             $payload['extra_rules'] = $rules;
         }
 
-        $res = $this->engine()->post('/v1/beats', $payload);
+        $draft = null;
+        if (! empty($data['draftId'])) {
+            $draft = $this->draft($r, $data['draftId']); // escopo do tenant: rascunho alheio = 404
+            if ($material = self::materialDaPesquisa($draft)) {
+                $payload['material'] = $material;
+            }
+        }
+
+        $res = $this->engine()->post('/v1/beats', $payload + $this->textLinesFor($r));
 
         $beats = $res->successful() ? (array) $res->json('beats') : [];
         if ($beats === []) {
@@ -826,8 +897,14 @@ class StudioController extends Controller implements HasMiddleware
                 'error' => 'Não consegui escrever o roteiro agora — tente de novo em instantes.',
             ], 422);
         }
+        $semLastro = array_values(array_filter((array) $res->json('fatos_sem_lastro', []), 'is_string'));
+        \App\Support\SinalDeUso::registrar($this->tenant($r)->id, $draft?->id, 'roteiro_gerado', [
+            'com_pesquisa' => isset($payload['material']),
+            'beats' => count($beats),
+            'fatos_sem_lastro' => count($semLastro),
+        ]);
 
-        return response()->json(['ok' => true, 'beats' => $beats]);
+        return response()->json(['ok' => true, 'beats' => $beats, 'com_pesquisa' => isset($payload['material']), 'fatos_sem_lastro' => $semLastro]);
     }
 
     /**
@@ -835,7 +912,7 @@ class StudioController extends Controller implements HasMiddleware
      * musicPrompt?, aspect?}` → concatena clipes JÁ NO NOSSO STORAGE (subidos em /api/studio/upload
      * ou escolhidos da galeria) na ordem dada e anexa o filme à galeria como peça Vox.
      *
-     * POR QUE ISTO EXISTE: o Luciano gera clipes fora (ex.: Google Flow) e precisava de um editor
+     * POR QUE ISTO EXISTE: o dono gera clipes fora (ex.: Google Flow) e precisava de um editor
      * externo só pra juntar os MP4s. O caminho de montagem JÁ existia inteiro (/v1/filmassemble →
      * ffmpeg-service /concat-clips, o mesmo da aba Filme) — faltava só uma porta sem exigir o
      * fluxo de keyframes do Filme.
@@ -847,6 +924,27 @@ class StudioController extends Controller implements HasMiddleware
      *
      * Anti-SSRF: cada URL passa por ownMediaUrl — só mídia do NOSSO domínio entra no concat.
      */
+    /** Cenas prontas (com clipe) do storyboard Vox salvo, na ordem — null se não há 2 ou mais. */
+    private static function cenasVoxProntas(Draft $d): ?array
+    {
+        $cenas = [];
+        foreach ((array) ($d->story['vox']['beats'] ?? []) as $b) {
+            $clip = is_array($b) ? self::ownMediaUrl((string) ($b['clip_url'] ?? '')) : null;
+            if ($clip === null) {
+                continue;
+            }
+            $cenas[] = [
+                'clip_url' => $clip,
+                'image_b_url' => self::ownMediaUrl((string) ($b['frame_b_url'] ?? '')) ?? '',
+                'caption' => mb_substr((string) ($b['caption'] ?? ''), 0, 200),
+                'script' => mb_substr(trim((string) ($b['script'] ?? '')), 0, 600),
+                'sfx' => mb_substr((string) ($b['sfx'] ?? ''), 0, 120),
+            ];
+        }
+
+        return count($cenas) >= 2 ? $cenas : null;
+    }
+
     public function voxMontar(Request $r): JsonResponse
     {
         $t = $this->tenant($r);
@@ -890,6 +988,30 @@ class StudioController extends Controller implements HasMiddleware
         }
 
         $aspect = in_array($r->input('aspect'), ['9:16', '16:9'], true) ? (string) $r->input('aspect') : '9:16';
+
+        // 📰 VOX: as cenas aprovadas do storyboard salvo montam com o MESMO acabamento do filme
+        // completo do formato (2ª arte por cena, SFX, corte com rastro, tipografia animada) via
+        // /v1/voxassemble. A fonte é o rascunho (verdade do servidor), não a lista do navegador.
+        if ($r->input('style') === 'vox' && ($cenas = self::cenasVoxProntas($d)) !== null) {
+            $narration = filter_var($r->input('narration', true), FILTER_VALIDATE_BOOLEAN);
+            $voiceId = $narration ? $this->voiceIdEscolhida($r, $t) : null;
+            if ($voiceId === false) {
+                $this->usage->refund($t, 'short', 1);
+
+                return response()->json(['ok' => false, 'error' => 'Voz de narração inválida — escolha um narrador da lista.'], 422);
+            }
+            $payload = [
+                'cenas' => $cenas, 'aspect' => $aspect, 'lang' => (string) ($d->story['vox']['lang'] ?? 'pt-BR'),
+                'narration' => $narration, 'voiceId' => (string) ($voiceId ?? ''),
+                'subtitles' => $narration && filter_var($r->input('subtitles', false), FILTER_VALIDATE_BOOLEAN),
+                'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
+                'musicPrompt' => mb_substr(trim((string) $r->input('musicPrompt', '')), 0, 300),
+            ];
+            GenerateVideoJob::dispatch($d->id, $t->id, '/v1/voxassemble', $payload, 'short', 1, 'vox', Networks::only($r->input('platforms', [])), null, 'video');
+
+            return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Filme em montagem — aparece na Galeria (categoria Vox) em alguns minutos.']);
+        }
+
         $payload = [
             'clipUrls' => $clips,
             // Trilha OPCIONAL (default ligada, como no Filme): o /v1/filmassemble gera a música
@@ -949,6 +1071,12 @@ class StudioController extends Controller implements HasMiddleware
                 if (filter_var($r->input('subtitles', false), FILTER_VALIDATE_BOOLEAN)) {
                     $payload['subtitles'] = true;
                     $payload = array_merge($payload, self::subtitleStyleFrom($r));
+                    // 📰 Montagem ÚNICA: a peça Vox sai com a MESMA tipografia animada do formato
+                    // (condensada carimbando palavra a palavra) — antes só o "Gerar Filme Completo"
+                    // a produzia, e a montagem cena a cena avisava que não tinha.
+                    if ($r->input('style') === 'vox') {
+                        $payload['subtitleAnim'] = 'vox';
+                    }
                 }
             }
         }
@@ -992,6 +1120,17 @@ class StudioController extends Controller implements HasMiddleware
             'style' => 'nullable|string|max:40',
             'model' => 'nullable|string|max:64',
             'duration' => 'nullable|string|max:4',
+            // 🎬 Gerador ÚNICO de cena (CenaController): o que o quadro e o clipe de CADA cena leem
+            // do storyboard salvo — estilo do catálogo (a direção é resolvida no servidor), os
+            // personagens da biblioteca (trava de identidade + imagem de referência), a imagem base
+            // e o motor de imagem do quadro.
+            'estilo_id' => 'nullable|string|max:60',
+            'char_ids' => 'nullable|array|max:3',
+            'char_ids.*' => 'integer',
+            'img_base' => 'nullable|string|max:2000',
+            'image_model' => 'nullable|string|max:64',
+            // 🔗 Continuidade entre cenas (só genérico): o quadro inicial da cena N+1 é o final da N.
+            'encadear' => 'nullable',
         ]);
         // Valida ANTES de gravar: id inválido salvo no rascunho só apareceria lá na frente, na
         // geração do filme, com a peça inteira paga.
@@ -1016,11 +1155,49 @@ class StudioController extends Controller implements HasMiddleware
             $story = is_array($locked->story) ? $locked->story : [];
             $old = $story['vox']['beats'] ?? [];
             foreach ($beats as $i => $b) {
-                $mesmo = isset($old[$i])
-                    && ($old[$i]['script'] ?? null) === $b['script']
-                    && ($old[$i]['image_prompt'] ?? null) === $b['image_prompt'];
-                if ($mesmo && ! empty($old[$i]['clip_url'])) {
+                // QUADRO depende da ilustração; CLIPE depende do quadro E da frase. Mudou a
+                // ilustração → o quadro (e a aprovação) e o clipe daquela cena caem; mudou só a
+                // frase → o quadro e a aprovação ficam, o clipe cai. Mantê-los seria mentir na tela.
+                $mesmaArte = isset($old[$i]) && ($old[$i]['image_prompt'] ?? null) === $b['image_prompt'];
+                $mesmaFrase = $mesmaArte && ($old[$i]['script'] ?? null) === $b['script'];
+                // 🎞️ PAR de quadros (genérico): o quadro FINAL depende do `image_prompt_fim`. Cena com fim
+                // pedido no roteiro só tem par completo se o frame_fim_url sobreviveu.
+                $pedeFim = trim((string) ($b['image_prompt_fim'] ?? '')) !== '';
+                $fimMantido = false;
+                if ($mesmaArte && ! empty($old[$i]['frame_url'])) {
+                    $beats[$i]['frame_url'] = (string) $old[$i]['frame_url'];
+                    $beats[$i]['frame_ok'] = ! empty($old[$i]['frame_ok']);
+                    // A 2ª arte só vale se a ilustração dela também não mudou.
+                    if (! empty($old[$i]['frame_b_url']) && ($old[$i]['image_prompt_b'] ?? '') === ($b['image_prompt_b'] ?? '')) {
+                        $beats[$i]['frame_b_url'] = (string) $old[$i]['frame_b_url'];
+                    }
+                    // O quadro final só vale se a descrição dele também não mudou (mesma lógica da 2ª arte).
+                    if (! empty($old[$i]['frame_fim_url']) && ($old[$i]['image_prompt_fim'] ?? '') === ($b['image_prompt_fim'] ?? '')) {
+                        $beats[$i]['frame_fim_url'] = (string) $old[$i]['frame_fim_url'];
+                        $fimMantido = true;
+                    }
+                    if (! empty($old[$i]['frame_encadeado'])) {
+                        $beats[$i]['frame_encadeado'] = true;
+                    }
+                    // Par incompleto não fica aprovado: a aprovação é do PAR.
+                    if ($pedeFim && ! $fimMantido) {
+                        $beats[$i]['frame_ok'] = false;
+                    }
+                }
+                if ($mesmaFrase && ! empty($old[$i]['clip_url']) && (! $pedeFim || $fimMantido)) {
                     $beats[$i]['clip_url'] = (string) $old[$i]['clip_url'];
+                }
+                if (isset($old[$i]['pendente'])) {
+                    $beats[$i]['pendente'] = $old[$i]['pendente']; // geração em curso não se perde ao salvar
+                }
+            }
+            // 🔗 Cena que continua da anterior (frame_encadeado): o início dela É o final da anterior. Se o
+            // final da anterior mudou ou caiu (prompt do fim editado), o início ficou velho — a aprovação e o
+            // clipe daquela cena caem (as imagens ficam; refazer o quadro da anterior ressincroniza).
+            foreach ($beats as $i => $b) {
+                if ($i > 0 && ! empty($b['frame_encadeado']) && ($beats[$i - 1]['frame_fim_url'] ?? '') !== ($b['frame_url'] ?? null)) {
+                    $beats[$i]['frame_ok'] = false;
+                    unset($beats[$i]['clip_url']);
                 }
             }
             $story['vox'] = [
@@ -1042,6 +1219,12 @@ class StudioController extends Controller implements HasMiddleware
                 // 8s entrou em 2026-08-30: é o beat do Vox Factory (Google Labs Flow), cujo teto
                 // de 90 caracteres sai da mesma régua de 12,2 c/s que a nossa.
                 'duration' => in_array($r->input('duration'), ['5', '6', '8', '10'], true) ? (string) $r->input('duration') : '6',
+                'estilo_id' => mb_substr(trim((string) $r->input('estilo_id', '')), 0, 60),
+                'char_ids' => array_slice(array_values(array_filter(array_map('intval', (array) $r->input('char_ids', [])))), 0, 3),
+                'img_base' => (string) (self::ownMediaUrl((string) $r->input('img_base', '')) ?? ''),
+                'image_model' => mb_substr(trim((string) $r->input('image_model', '')), 0, 64),
+                // 🔗 Plano-sequência: padrão LIGADO no genérico (no Vox não existe, é ignorado).
+                'encadear' => filter_var($r->input('encadear', true), FILTER_VALIDATE_BOOLEAN),
                 'beats' => $beats,
             ];
             $upd = ['story' => $story];
@@ -1061,117 +1244,14 @@ class StudioController extends Controller implements HasMiddleware
     }
 
     /**
-     * 🎬 UMA cena do Vox (V2). `POST /api/studio/vox-cena {draftId, index}` → gera (ou REGERA)
-     * a imagem + o clipe do beat `index` do storyboard salvo (story.vox), de forma assíncrona.
-     *
-     * A unidade de custo vira a CENA: no monolítico, uma cena torta custava a peça inteira de
-     * novo. Cobrança espelha o media() por cena — bucket 'video', peso 1, custo = preço do tier
-     * 5s do motor do formato (o clipe Vox é de 6s, mesma chave p5 que o media() usa pra "6") —
-     * e é reservada AQUI (reserve-then-consume), com estorno no job se a geração falhar.
-     *
-     * O beat vem do RASCUNHO, não do corpo: o que se gera é o que está salvo/aprovado — corpo
-     * livre aqui seria prompt injection com cobrança.
-     */
-    public function voxCena(Request $r): JsonResponse
-    {
-        $t = $this->tenant($r);
-        $r->validate([
-            'draftId' => 'required',
-            'index' => 'required|integer|min:0|max:11',
-        ]);
-        $d = $this->draft($r, $r->input('draftId'));
-        $vox = is_array($d->story) ? ($d->story['vox'] ?? null) : null;
-        $i = (int) $r->input('index');
-        $beat = $vox['beats'][$i] ?? null;
-        if (! is_array($beat) || trim((string) ($beat['image_prompt'] ?? '')) === '') {
-            return response()->json(['ok' => false, 'error' => 'Cena sem storyboard salvo — gere e salve o storyboard antes.'], 422);
-        }
-        // 🎨 ESTILO da peça (unificação Vídeo+Vox): vem do storyboard SALVO, não do corpo — quem
-        // manda é o que foi aprovado. 'vox' = preset editorial (motor próprio); qualquer outro =
-        // caminho genérico da aba Vídeo (o motor é o escolhido no seletor).
-        $estilo = (string) ($vox['style'] ?? 'vox') ?: 'vox';
-        $ehVox = $estilo === 'vox';
-        // MESMO motor do preset (VOX_VIDEO_SLUG): cena avulsa gerada por outro modelo sairia com
-        // outra cara e denunciaria a emenda na montagem. No genérico o motor é o do storyboard.
-        $slug = $ehVox ? self::VOX_VIDEO_SLUG : (string) ($vox['model'] ?? '');
-        $vm = $slug !== '' ? GenModel::resolveSelectable($slug, 'video', $t->plan) : null;
-        if (! $vm) {
-            return response()->json([
-                'ok' => false,
-                'error' => $ehVox
-                    ? 'O motor do formato Vox não está disponível no seu plano.'
-                    : 'O motor de vídeo escolhido não está disponível no seu plano — escolha outro e salve o storyboard.',
-            ], 422);
-        }
-        if (! $ehVox && ! $vm->isClipCapable()) {
-            return response()->json(['ok' => false, 'error' => 'Modelo de vídeo indisponível neste formato.'], 422);
-        }
-        $q = $this->videoQuality($vm, $r);
-        $cost = ($q['p5'] ?? null) ?? $vm->cost_credits;
-        $cost = $cost !== null ? (int) $cost : null;
-        // RESERVE-THEN-CONSUME (AUD-002): 1 unidade do bucket 'video' + custo do modelo.
-        if (! $this->usage->tryConsume($t, 'video', 1, $cost)) {
-            return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
-        }
-
-        $aspect = in_array($vox['aspect'] ?? '', ['9:16', '16:9'], true) ? (string) $vox['aspect'] : '9:16';
-        if ($ehVox) {
-            $payload = [
-                'image_prompt' => mb_substr(trim((string) $beat['image_prompt']), 0, 1200),
-                'aspect' => $aspect,
-                // ⏱️ A duração vem do STORYBOARD, não fixa: o teto de caracteres do script foi
-                // calculado com ela (beatScriptSize no engine). Fixar 6 aqui, como estava até
-                // 2026-08-30, gerava clipe de 6s para um roteiro escrito para 8 — e a fala de 90
-                // caracteres não cabe em 5,4s: na montagem ela vaza para a cena seguinte e, na
-                // última, é cortada no mix. Falha silenciosa: o clipe sai bonito, o filme é que
-                // sai com a narração truncada.
-                'duration' => in_array($vox['duration'] ?? '', ['6', '8'], true) ? (string) $vox['duration'] : '6',
-                'gen_lines' => $this->videoGenLine($vm, $q),
-            ];
-            // Extras salvos com o storyboard — a cena regerada mantém a direção da peça.
-            if (($extra = (string) ($vox['style_extra'] ?? '')) !== '') {
-                $payload['vox_style_extra'] = $extra;
-            }
-            if (($extra = (string) ($vox['direction_extra'] ?? '')) !== '') {
-                $payload['vox_direction_extra'] = $extra;
-            }
-            $endpoint = '/v1/voxscene';
-        } else {
-            // 🎬 CENA GENÉRICA (estilo != vox): a MESMA chamada que a aba Vídeo sempre fez —
-            // /v1/video de UMA cena, muda e sem legenda (narração/legenda/trilha entram na peça
-            // inteira ou na montagem, nunca no clipe solto, que seria pagar a voz duas vezes).
-            // `scenes:1` + tudo desligado cai no generateSingleClip do engine.
-            $payload = [
-                'prompt' => mb_substr(trim((string) ($beat['image_prompt'] ?: $beat['script'])), 0, 1200),
-                'scenes' => 1,
-                'aspect' => $aspect,
-                'duration' => in_array($vox['duration'] ?? '', ['5', '10'], true) ? (string) $vox['duration'] : '5',
-                'style' => $estilo,
-                'narration' => false,
-                'subtitles' => false,
-                'music' => false,
-                'gen_lines' => $this->videoGenLine($vm, $q),
-            ];
-            // A direção de arte (persona) salva com o storyboard vale pra cena avulsa também —
-            // sem ela, a cena regerada sairia com outra cara no meio da peça.
-            if (($extra = (string) ($vox['style_extra'] ?? '')) !== '') {
-                $payload['persona'] = $extra;
-            }
-            $endpoint = '/v1/video';
-        }
-        GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $payload, 'video', 1, $cost, $endpoint, $estilo);
-
-        return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'message' => 'Cena em geração — aparece no storyboard em alguns minutos.']);
-    }
-
-    /**
      * Beats APROVADOS vindos da tela, saneados pro engine.
      *
-     * Só passa o que o formato usa (caption/script/image_prompt/image_prompt_b/sfx) e descarta o resto:
+     * Só passa o que o formato usa (caption/script/image_prompt/image_prompt_b/image_prompt_fim/sfx) e descarta o resto:
      * o corpo vem do navegador, então campo extra aqui é campo que o cliente pode injetar no prompt
      * do modelo. Beat sem `script` é descartado — é ele que vira a narração, e cena muda no meio da
      * peça é pior que cena a menos.
      *
+     * ⚠️ `image_prompt_fim` (quadro final do genérico) também: sem ele o roteiro aprovado volta sem o fim da cena.
      * ⚠️ `image_prompt_b` PRECISA estar nesta allowlist. É a arte do segundo plano do beat (ver
      * voxSegundoPlano no engine): se ele cair aqui, o roteiro aprovado volta pro engine sem a
      * segunda imagem e a peça perde metade da densidade visual — sem erro, sem log, só um vídeo
@@ -1179,7 +1259,7 @@ class StudioController extends Controller implements HasMiddleware
      *
      * Vazio ⇒ o engine segmenta como sempre (fluxo de uma tacada só, intacto).
      *
-     * @return array<int,array{caption:string,script:string,image_prompt:string,image_prompt_b:string}>
+     * @return array<int,array{caption:string,script:string,image_prompt:string,image_prompt_b:string,image_prompt_fim:string}>
      */
     private static function voxBeatsFrom(Request $r): array
     {
@@ -1197,6 +1277,8 @@ class StudioController extends Controller implements HasMiddleware
                 'script' => mb_substr($script, 0, 600),
                 'image_prompt' => mb_substr(trim((string) ($b['image_prompt'] ?? '')), 0, 1200),
                 'image_prompt_b' => mb_substr(trim((string) ($b['image_prompt_b'] ?? '')), 0, 1200),
+                // Como a cena TERMINA (quadro final do genérico). Vazio no Vox e em roteiro antigo.
+                'image_prompt_fim' => mb_substr(trim((string) ($b['image_prompt_fim'] ?? '')), 0, 1200),
                 'sfx' => mb_substr(trim((string) ($b['sfx'] ?? '')), 0, 120),
             ];
         }
@@ -1689,7 +1771,7 @@ class StudioController extends Controller implements HasMiddleware
         $res = $this->engine()->post('/v1/mediaprompts', [
             'keyword' => $d->keyword, 'summary' => $summary, 'texts' => $ordered,
             'kind' => $kind, 'aspect' => $aspect, 'duration' => $duration,
-        ]);
+        ] + $this->textLinesFor($r));
         $imagePrompt = (string) $res->json('imagePrompt');
         $videoPrompt = (string) $res->json('videoPrompt');
 
@@ -1702,14 +1784,131 @@ class StudioController extends Controller implements HasMiddleware
     }
 
     /** GET /api/studio/voices → vozes de narração disponíveis (da conta do provedor de voz). */
-    public function voices(): JsonResponse
+    public function voices(Request $r): JsonResponse
     {
-        $res = $this->engine()->get('/v1/voices');
+        // ?lang=en-US traz as vozes de inglês (narração em inglês, 2026-12-10); sem nada, as de PT-BR.
+        $lang = in_array($r->query('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->query('lang') : 'pt-BR';
+        $res = $this->engine()->get('/v1/voices', ['lang' => $lang]);
         if (! $res->successful()) {
             return response()->json(['ok' => false, 'error' => 'não foi possível listar as vozes agora', 'voices' => []]);
         }
 
-        return response()->json(['ok' => true, 'voices' => (array) $res->json('voices')]);
+        // Narradores em ordem alfabética (pedido de 2026-12-08): a lista do provedor vem sem ordem.
+        $vozes = array_values(array_filter((array) $res->json('voices'), 'is_array'));
+        usort($vozes, fn ($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+
+        return response()->json(['ok' => true, 'voices' => $vozes]);
+    }
+
+    /** Quantas vozes cabem numa rodada de amostras e o tamanho máximo da frase de cada uma. */
+    private const AMOSTRAS_MAX_VOZES = 6;
+
+    private const AMOSTRAS_MAX_CHARS = 140;
+
+    /**
+     * POST /api/studio/voice-samples { text, voice_ids[], lang?, audioModel? }
+     * → { ok, text, samples: [{ voice_id, url }], failed: [voice_id] }
+     *
+     * 🔊 AMOSTRAS DE VOZ: a MESMA frase curta (a abertura do roteiro) em até 6 vozes, para escolher
+     * o narrador ouvindo o texto de verdade em vez de adivinhar pelo nome. Não cria rascunho nem
+     * entra na galeria — amostra é descartável.
+     *
+     * COBRANÇA: a rodada inteira custa UMA narração (bucket 'audio'), não uma por voz. A frase é
+     * cortada em 140 caracteres, então seis amostras somam o texto de uma narração comum. Se
+     * nenhuma voz sair, estorna. O throttle da rota é o segundo freio (anti denial-of-wallet).
+     *
+     * Voz que falha não derruba as outras: volta em `failed` e a tela mostra as que saíram.
+     */
+    public function voiceSamples(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $text = self::fraseDeAmostra((string) $r->input('text'));
+        if ($text === '') {
+            return response()->json(['ok' => false, 'error' => 'Escreva a narração da primeira cena para ouvir as vozes.'], 422);
+        }
+
+        // Ids vêm do navegador: formato conferido e, quando o provedor responde, só os que ele lista.
+        $permitidas = $this->voiceIdsDisponiveis();
+        $ids = [];
+        foreach ((array) $r->input('voice_ids') as $id) {
+            $id = is_string($id) ? trim($id) : '';
+            if ($id === '' || in_array($id, $ids, true) || ! preg_match('/^[A-Za-z0-9_-]{8,64}$/', $id)) {
+                continue;
+            }
+            if ($permitidas !== null && ! in_array($id, $permitidas, true) && $id !== (string) $t->voice_id) {
+                continue;
+            }
+            $ids[] = $id;
+            if (count($ids) >= self::AMOSTRAS_MAX_VOZES) {
+                break;
+            }
+        }
+        if (! $ids) {
+            return response()->json(['ok' => false, 'error' => 'Escolha pelo menos uma voz da lista.'], 422);
+        }
+
+        $am = $this->audioModel($r, $t->plan);
+        $aq = $this->videoQuality($am, $r);
+        $aCost = ($aq['p'] ?? null) ?? $am?->cost_credits;
+        if (! $this->usage->tryConsume($t, 'audio', 1, $aCost)) {
+            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
+        }
+
+        $lang = (string) ($r->input('lang') ?: ($t->content_lang ?? 'pt-BR'));
+        $params = $this->ttsParams($r, $am, $aq);
+        // Prazo da rodada: a rota é síncrona e o proxy da frente corta em ~100 s. Passou de 75 s,
+        // as vozes que faltam voltam em `failed` em vez de a resposta inteira se perder.
+        $prazo = microtime(true) + 75;
+        $samples = [];
+        $failed = [];
+        foreach ($ids as $id) {
+            if (microtime(true) >= $prazo) {
+                $failed[] = $id;
+
+                continue;
+            }
+            try {
+                $res = $this->engine()->timeout(25)->post('/v1/tts', array_merge(['text' => $text, 'voiceId' => $id, 'lang' => $lang], $params));
+                $url = $res->successful() ? (string) $res->json('url') : '';
+            } catch (\Throwable) {
+                $url = '';
+            }
+            if ($url === '') {
+                $failed[] = $id;
+            } else {
+                $samples[] = ['voice_id' => $id, 'url' => $url];
+            }
+        }
+
+        if (! $samples) {
+            $this->usage->refund($t, 'audio', 1, $aCost);
+
+            return response()->json(['ok' => false, 'error' => 'Não foi possível gerar as amostras agora.'], 502);
+        }
+
+        return response()->json(['ok' => true, 'text' => $text, 'samples' => $samples, 'failed' => $failed]);
+    }
+
+    /**
+     * A frase que vira amostra: a 1ª sentença do texto, limitada a 140 caracteres sem cortar
+     * palavra. Curta de propósito — é o que mantém a rodada no custo de uma narração.
+     */
+    public static function fraseDeAmostra(string $texto): string
+    {
+        $texto = trim((string) preg_replace('/\s+/u', ' ', $texto));
+        if ($texto === '') {
+            return '';
+        }
+        if (preg_match('/^(.{20,}?[.!?…])(\s|$)/u', $texto, $m)) {
+            $texto = $m[1];
+        }
+        if (mb_strlen($texto) <= self::AMOSTRAS_MAX_CHARS) {
+            return $texto;
+        }
+        $corte = mb_substr($texto, 0, self::AMOSTRAS_MAX_CHARS);
+        $espaco = mb_strrpos($corte, ' ');
+
+        return rtrim($espaco !== false && $espaco > 60 ? mb_substr($corte, 0, $espaco) : $corte, ' ,;:');
     }
 
     /**
@@ -1727,8 +1926,9 @@ class StudioController extends Controller implements HasMiddleware
      */
     private function voiceIdsDisponiveis(): ?array
     {
-        return Cache::remember('studio:voice_ids', 300, function (): ?array {
-            $res = $this->engine()->get('/v1/voices');
+        // Todas as vozes da conta (PT e inglês): a lista da tela é filtrada por idioma, a validação não.
+        return Cache::remember('studio:voice_ids:v2', 300, function (): ?array {
+            $res = $this->engine()->get('/v1/voices', ['lang' => 'all']);
             if (! $res->successful()) {
                 return null;
             }
@@ -1801,6 +2001,12 @@ class StudioController extends Controller implements HasMiddleware
             'image_url' => $d->image_url,
             'video_url' => $d->video_url,
             'status' => $d->status,
+            // 🧭 Etapa DERIVADA (Esteira) + redes que já receberam esta peça — a aba Publicar usa
+            // pra avisar "já publicado" em vez de repetir o post.
+            'etapa' => Esteira::etapa($d),
+            'published_platforms' => PublishService::redesFeitas($d),
+            'youtube_title' => (string) ($d->publish['youtube_title'] ?? ''),
+            'scheduled_at' => $d->scheduled_at?->toIso8601String(), // agendado e ainda não disparado
             'story' => $d->story,
             'film' => $d->film, // FILME contínuo (aba /filme) — polling do plano/keyframes/clipes
             'carousel' => $d->carousel, // 🎠 plano + estado de render dos slides (polling da aba Mídia)
@@ -1897,325 +2103,6 @@ class StudioController extends Controller implements HasMiddleware
         GenerateStoryJob::dispatch($d->id, $t->id, $theme, $character, $scenario, $lang, $sceneCount, $persona, $structure, $tm?->provider_model_id, $tm?->cost_credits, $title);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'status' => 'generating']);
-    }
-
-    /** POST /api/studio/ideas { niche, mode?, month?, count?, lang? } → 💡 F1 da Fábrica de Conteúdo:
-     *  GERADOR DE IDEIAS. nicho → banco de ideias de vídeo viral (título + gatilho + formato +
-     *  dificuldade + nota). Texto puro, síncrono; cobra 1 crédito de texto por modelo (estornado
-     *  se o engine falhar). As ideias são efêmeras — o front exibe e o usuário escolhe uma pra cair
-     *  no roteiro pré-preenchido (não persiste rascunho aqui). */
-    public function ideas(Request $r): JsonResponse
-    {
-        $t = $this->tenant($r);
-        $niche = trim((string) $r->input('niche'));
-        if ($niche === '') {
-            return response()->json(['ok' => false, 'error' => 'descreva o nicho/tema do seu canal'], 422);
-        }
-        $mode = in_array($r->input('mode'), ['sazonal', 'dor', 'desbloqueio', 'maluca'], true) ? (string) $r->input('mode') : '';
-        $lang = in_array($r->input('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->input('lang') : ($t->content_lang ?? 'pt-BR');
-        $count = max(8, min(30, (int) $r->input('count', 24)));
-        // Cobrado por MODELO de texto (seletor; default Equilibrado). Estornado se o engine falhar.
-        $tm = $this->textModelFor($r, $t->plan);
-        if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
-            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
-        }
-        $res = $this->engine()->post('/v1/ideas', [
-            'niche' => $niche,
-            'mode' => $mode,
-            'month' => mb_substr(trim((string) $r->input('month')), 0, 40),
-            'lang' => $lang,
-            'count' => $count,
-            'persona' => self::textPersona($r, $t), // roteirista escolhido (aba Prompts), se houver
-            'gen_lines' => $this->textGenLines($tm),
-        ]);
-        if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
-
-            return response()->json(['ok' => false, 'error' => 'não foi possível gerar ideias agora'], 502);
-        }
-        $this->ajustaSeReserva($t, $tm, $res);
-
-        return response()->json(['ok' => true, 'ideas' => self::sanitizeIdeas($res->json('ideas')), 'mode' => $mode]);
-    }
-
-    /** Sanitiza o banco de ideias do engine: allowlist de campos, strings curtas, score 0..10,
-     *  dificuldade normalizada, até 40 itens. Defesa contra output inesperado do modelo. */
-    public static function sanitizeIdeas($ideas): array
-    {
-        if (! is_array($ideas)) {
-            return [];
-        }
-        $out = [];
-        foreach (array_slice($ideas, 0, 40) as $it) {
-            if (! is_array($it)) {
-                continue;
-            }
-            $title = mb_substr(trim((string) ($it['title'] ?? '')), 0, 140);
-            if ($title === '') {
-                continue;
-            }
-            $diff = mb_strtolower(trim((string) ($it['difficulty'] ?? '')));
-            $diff = in_array($diff, ['fácil', 'facil', 'médio', 'medio', 'difícil', 'dificil'], true) ? $diff : 'médio';
-            $out[] = [
-                'title' => $title,
-                'trigger' => mb_substr(trim((string) ($it['trigger'] ?? '')), 0, 120),
-                'format' => mb_substr(trim((string) ($it['format'] ?? '')), 0, 60),
-                'difficulty' => $diff,
-                'score' => max(0, min(10, (int) ($it['score'] ?? 0))),
-                'why' => mb_substr(trim((string) ($it['why'] ?? '')), 0, 240),
-            ];
-        }
-
-        return $out;
-    }
-
-    /** POST /api/studio/optimize { topic, platform?, lang? } → 🚀 F4 da Fábrica de Conteúdo: PACOTE DE
-     *  OTIMIZAÇÃO. tema/título + rede → 5 títulos com nota, descrição SEO, hashtags, tags (YouTube)
-     *  e conceitos de thumbnail. Texto puro; cobra 1 crédito de texto por modelo (estorno em falha). */
-    public function optimize(Request $r): JsonResponse
-    {
-        $t = $this->tenant($r);
-        $topic = trim((string) $r->input('topic'));
-        if ($topic === '') {
-            return response()->json(['ok' => false, 'error' => 'informe o tema ou título do vídeo'], 422);
-        }
-        $platform = in_array($r->input('platform'), Networks::keys(), true) ? (string) $r->input('platform') : 'youtube';
-        $lang = in_array($r->input('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->input('lang') : ($t->content_lang ?? 'pt-BR');
-        // Cobrado por MODELO de texto (seletor; default Equilibrado). Estornado se o engine falhar.
-        $tm = $this->textModelFor($r, $t->plan);
-        if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
-            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
-        }
-        $res = $this->engine()->post('/v1/optimize', [
-            'topic' => $topic,
-            'platform' => $platform,
-            'lang' => $lang,
-            'persona' => self::textPersona($r, $t),
-            'gen_lines' => $this->textGenLines($tm),
-        ]);
-        if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
-
-            return response()->json(['ok' => false, 'error' => 'não foi possível gerar o pacote agora'], 502);
-        }
-        $this->ajustaSeReserva($t, $tm, $res);
-
-        return response()->json(['ok' => true, 'platform' => $platform, 'pack' => self::sanitizePack($res->json(), $platform)]);
-    }
-
-    /** Sanitiza o pacote de otimização do engine: allowlist, limites de tamanho, score 0..10, e
-     *  até 5 títulos / 10 hashtags / 20 tags / 3 thumbnails. Defesa contra output inesperado. */
-    public static function sanitizePack($p, string $platform): array
-    {
-        $p = is_array($p) ? $p : [];
-        $strs = function ($arr, int $max, int $len): array {
-            $out = [];
-            foreach (array_slice(is_array($arr) ? $arr : [], 0, $max) as $s) {
-                $s = mb_substr(trim((string) $s), 0, $len);
-                if ($s !== '') {
-                    $out[] = $s;
-                }
-            }
-
-            return $out;
-        };
-        $titles = [];
-        foreach (array_slice(is_array($p['titles'] ?? null) ? $p['titles'] : [], 0, 5) as $it) {
-            if (! is_array($it)) {
-                continue;
-            }
-            $text = mb_substr(trim((string) ($it['text'] ?? '')), 0, 120);
-            if ($text === '') {
-                continue;
-            }
-            $titles[] = ['text' => $text, 'score' => max(0, min(10, (int) ($it['score'] ?? 0)))];
-        }
-        $thumbs = [];
-        foreach (array_slice(is_array($p['thumbnails'] ?? null) ? $p['thumbnails'] : [], 0, 3) as $tc) {
-            if (! is_array($tc)) {
-                continue;
-            }
-            $concept = mb_substr(trim((string) ($tc['concept'] ?? '')), 0, 300);
-            if ($concept === '') {
-                continue;
-            }
-            $thumbs[] = [
-                'concept' => $concept,
-                'text' => mb_substr(trim((string) ($tc['text'] ?? '')), 0, 40),
-                'colors' => mb_substr(trim((string) ($tc['colors'] ?? '')), 0, 80),
-            ];
-        }
-
-        return [
-            'platform' => $platform,
-            'titles' => $titles,
-            'description' => mb_substr(trim((string) ($p['description'] ?? '')), 0, 2000),
-            'hashtags' => $strs($p['hashtags'] ?? null, 10, 40),
-            'tags' => $platform === 'youtube' ? $strs($p['tags'] ?? null, 20, 40) : [],
-            'thumbnails' => $thumbs,
-        ];
-    }
-
-    /** POST /api/studio/repurpose { source, lang? } → ♻️ F6 da Fábrica de Conteúdo: TRANSFORMAÇÃO DE FORMATO.
-     *  conteúdo longo (roteiro/transcrição/tema) → 5 shorts + carrossel + thread + pin. Texto puro;
-     *  cobra 1 crédito de texto por modelo (estorno em falha). */
-    public function repurpose(Request $r): JsonResponse
-    {
-        $t = $this->tenant($r);
-        $source = trim((string) $r->input('source'));
-        if (mb_strlen($source) < 30) {
-            return response()->json(['ok' => false, 'error' => 'cole o conteúdo longo (roteiro, transcrição ou tema detalhado) — pelo menos algumas frases'], 422);
-        }
-        $lang = in_array($r->input('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->input('lang') : ($t->content_lang ?? 'pt-BR');
-        // Cobrado por MODELO de texto (seletor; default Equilibrado). Estornado se o engine falhar.
-        $tm = $this->textModelFor($r, $t->plan);
-        if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
-            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
-        }
-        $res = $this->engine()->post('/v1/repurpose', [
-            'source' => mb_substr($source, 0, 8000),
-            'lang' => $lang,
-            'persona' => self::textPersona($r, $t),
-            'gen_lines' => $this->textGenLines($tm),
-        ]);
-        if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
-
-            return response()->json(['ok' => false, 'error' => 'não foi possível reaproveitar o conteúdo agora'], 502);
-        }
-        $this->ajustaSeReserva($t, $tm, $res);
-
-        return response()->json(['ok' => true, 'pack' => self::sanitizeRepurpose($res->json())]);
-    }
-
-    /** Sanitiza o pacote de reaproveitamento: allowlist, limites, e até 5 shorts / 10 slides /
-     *  10 tweets. Defesa contra output inesperado do modelo. */
-    public static function sanitizeRepurpose($p): array
-    {
-        $p = is_array($p) ? $p : [];
-        $strs = function ($arr, int $max, int $len): array {
-            $out = [];
-            foreach (array_slice(is_array($arr) ? $arr : [], 0, $max) as $s) {
-                $s = mb_substr(trim((string) $s), 0, $len);
-                if ($s !== '') {
-                    $out[] = $s;
-                }
-            }
-
-            return $out;
-        };
-        $shorts = [];
-        foreach (array_slice(is_array($p['shorts'] ?? null) ? $p['shorts'] : [], 0, 5) as $sc) {
-            if (! is_array($sc)) {
-                continue;
-            }
-            $title = mb_substr(trim((string) ($sc['title'] ?? '')), 0, 120);
-            if ($title === '') {
-                continue;
-            }
-            $shorts[] = [
-                'title' => $title,
-                'timestamp' => mb_substr(trim((string) ($sc['timestamp'] ?? '')), 0, 120),
-                'hook' => mb_substr(trim((string) ($sc['hook'] ?? '')), 0, 200),
-            ];
-        }
-        $carousel = is_array($p['carousel'] ?? null) ? $p['carousel'] : [];
-
-        return [
-            'shorts' => $shorts,
-            'carousel' => [
-                'title' => mb_substr(trim((string) ($carousel['title'] ?? '')), 0, 120),
-                'slides' => $strs($carousel['slides'] ?? null, 10, 200),
-            ],
-            'thread' => $strs($p['thread'] ?? null, 10, 280),
-            'pin' => mb_substr(trim((string) ($p['pin'] ?? '')), 0, 500),
-        ];
-    }
-
-    /** POST /api/studio/calendar { niche, mode?, days? } → 🗓️ F5 da Fábrica de Conteúdo: CALENDÁRIO EDITORIAL
-     *  + SÉRIES. nicho → plano de 30 dias (mode "mes") ou série de N episódios (mode "serie"). Texto
-     *  puro; cobra 1 crédito de texto por modelo (estorno em falha). */
-    public function calendar(Request $r): JsonResponse
-    {
-        $t = $this->tenant($r);
-        $niche = trim((string) $r->input('niche'));
-        if ($niche === '') {
-            return response()->json(['ok' => false, 'error' => 'descreva o nicho/tema do seu canal'], 422);
-        }
-        $mode = $r->input('mode') === 'serie' ? 'serie' : 'mes';
-        $days = (int) $r->input('days', $mode === 'serie' ? 10 : 30);
-        $days = $mode === 'serie' ? max(3, min(20, $days)) : max(7, min(30, $days));
-        $lang = in_array($r->input('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->input('lang') : ($t->content_lang ?? 'pt-BR');
-        // Cobrado por MODELO de texto (seletor; default Equilibrado). Estornado se o engine falhar.
-        $tm = $this->textModelFor($r, $t->plan);
-        if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
-            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
-        }
-        $res = $this->engine()->post('/v1/calendar', [
-            'niche' => $niche,
-            'mode' => $mode,
-            'days' => $days,
-            'lang' => $lang,
-            'persona' => self::textPersona($r, $t),
-            'gen_lines' => $this->textGenLines($tm),
-        ]);
-        if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
-
-            return response()->json(['ok' => false, 'error' => 'não foi possível montar o plano agora'], 502);
-        }
-        $this->ajustaSeReserva($t, $tm, $res);
-
-        return response()->json(['ok' => true, 'plan' => self::sanitizePlan($res->json(), $mode)]);
-    }
-
-    /** Sanitiza o plano editorial (mode "mes" = calendário; "serie" = episódios): allowlist,
-     *  limites, prioridade normalizada, até 31 dias / 20 episódios. */
-    public static function sanitizePlan($p, string $mode): array
-    {
-        $p = is_array($p) ? $p : [];
-        if ($mode === 'serie') {
-            $s = is_array($p['series'] ?? null) ? $p['series'] : [];
-            $eps = [];
-            foreach (array_slice(is_array($s['episodes'] ?? null) ? $s['episodes'] : [], 0, 20) as $i => $ep) {
-                if (! is_array($ep)) {
-                    continue;
-                }
-                $title = mb_substr(trim((string) ($ep['title'] ?? '')), 0, 140);
-                if ($title === '') {
-                    continue;
-                }
-                $eps[] = [
-                    'ep' => (int) ($ep['ep'] ?? ($i + 1)),
-                    'title' => $title,
-                    'hook' => mb_substr(trim((string) ($ep['hook'] ?? '')), 0, 200),
-                    'difficulty' => mb_substr(trim((string) ($ep['difficulty'] ?? '')), 0, 20),
-                ];
-            }
-
-            return ['mode' => 'serie', 'series' => [
-                'name' => mb_substr(trim((string) ($s['name'] ?? '')), 0, 140),
-                'episodes' => $eps,
-                'teaser' => mb_substr(trim((string) ($s['teaser'] ?? '')), 0, 500),
-            ]];
-        }
-        $days = [];
-        foreach (array_slice(is_array($p['days'] ?? null) ? $p['days'] : [], 0, 31) as $i => $d) {
-            if (! is_array($d)) {
-                continue;
-            }
-            $prio = mb_strtolower(trim((string) ($d['priority'] ?? '')));
-            $prio = in_array($prio, ['alta', 'média', 'media', 'baixa'], true) ? $prio : 'média';
-            $days[] = [
-                'day' => (int) ($d['day'] ?? ($i + 1)),
-                'title' => mb_substr(trim((string) ($d['title'] ?? '')), 0, 140),
-                'format' => mb_substr(trim((string) ($d['format'] ?? '')), 0, 60),
-                'priority' => $prio,
-                'rest' => (bool) ($d['rest'] ?? false),
-            ];
-        }
-
-        return ['mode' => 'mes', 'days' => $days];
     }
 
     /** POST /api/studio/story-structure { draftId?, theme, pace? } → 🎬 SALA DE ROTEIRO passo 1 (S2):
@@ -2969,7 +2856,7 @@ class StudioController extends Controller implements HasMiddleware
 
         $weight = $this->usage->weightFor('image');
         // Modelo: com refs = i2i img-referencia (KIE nano-banana-2); senão t2i ESCOLHÍVEL (request
-        // `model`), fallback img-padrao.
+        // `model`), fallback GenModel::DEFAULT_T2I (img-cli-mmx).
         $imgGm = $imageUrls !== []
             ? GenModel::resolveSelectable('img-referencia', 'image', $t->plan)
             : $this->imageT2IModel($r, $t->plan, GenModel::DEFAULT_T2I);
@@ -3641,6 +3528,17 @@ class StudioController extends Controller implements HasMiddleware
         return $desc;
     }
 
+    /**
+     * Material das fontes do rascunho para o roteiro: o cru das fontes (`research.brief`) e, na
+     * falta, o resumo. Mesma escolha do texto do post (ver text()). Vazio = sem pesquisa.
+     */
+    public static function materialDaPesquisa(?Draft $d): string
+    {
+        $r = $d?->research ?? [];
+
+        return trim((string) ($r['brief'] ?? '')) !== '' ? (string) $r['brief'] : trim((string) ($r['summary'] ?? ''));
+    }
+
     /** POST /api/studio/text { draftId, platform } → gera o texto da plataforma. */
     public function text(Request $r): JsonResponse
     {
@@ -3680,11 +3578,19 @@ class StudioController extends Controller implements HasMiddleware
 
         $texts = array_merge($d->texts ?? [], [$platform => $post]);
         // FIXA o metadado do texto por plataforma: rank vs resumo + grounding vs fontes + flags + idioma (#3).
-        $textsMeta = array_merge($d->texts_meta ?? [], [$platform => ['rank' => $rank, 'grounding' => $grounding, 'flags' => $flags, 'lang' => $lang]]);
+        // `gerado` = hash do texto como saiu da IA: na publicação, comparar com o publicado diz se o
+        // cliente editou (sinais de uso, plano Physia fase 0).
+        $textsMeta = array_merge($d->texts_meta ?? [], [$platform => ['rank' => $rank, 'grounding' => $grounding, 'flags' => $flags, 'lang' => $lang, 'gerado' => md5(trim((string) $post))]]);
         $d->update([
             'texts' => $texts,
             'texts_meta' => $textsMeta,
             'image_prompt' => $d->image_prompt ?: $imagePrompt,
+        ]);
+
+        \App\Support\SinalDeUso::registrar($t->id, $d->id, 'texto_gerado', [
+            'rede' => $platform,
+            'com_pesquisa' => trim((string) $facts) !== '',
+            'aviso_fatos' => \App\Support\SinalDeUso::temAvisoDeFatos((array) $flags),
         ]);
 
         return response()->json(['ok' => true, 'platform' => $platform, 'post' => $post, 'image_prompt' => $imagePrompt, 'grounding' => $grounding, 'rank_summary' => $rank, 'flags' => $flags, 'lang' => $lang]);
@@ -3724,6 +3630,10 @@ class StudioController extends Controller implements HasMiddleware
         $t = $this->tenant($r);
         $kind = (string) $r->input('kind');
         $prompt = (string) $r->input('prompt');
+        // 🎨 Catálogo único: a técnica (`style`) vem do estilo escolhido, não do que o front mandou.
+        if (in_array($kind, ['image', 'video', 'shortvideo'], true)) {
+            EstiloCatalogo::aplicarTecnica($r, $kind === 'image' ? 'image' : 'video');
+        }
 
         // Imagem de input opcional (i2i/i2v/base do short). Vem de upload OU da galeria —
         // ambos geram URL do NOSSO S3. Validação anti-SSRF: se preenchida, EXIGE que seja
@@ -3767,7 +3677,7 @@ class StudioController extends Controller implements HasMiddleware
         if ($kind === 'image') {
             $weight = $this->usage->weightFor('image');
             // Modelo de imagem: i2i (com refs) = nano-banana (sem seletor); t2i (sem refs) =
-            // modelo ESCOLHÍVEL pelo cliente (request `model`, slug) com fallback img-padrao (Fase 2).
+            // modelo ESCOLHÍVEL pelo cliente (request `model`, slug) com fallback GenModel::DEFAULT_T2I (mmx).
             $modeloTrocado = null;
             $imgGm = $imageUrls !== []
                 ? GenModel::resolveSelectable('img-referencia', 'image', $t->plan)
@@ -3913,11 +3823,35 @@ class StudioController extends Controller implements HasMiddleware
             // Seedance (modelo de vídeo default) suporta 1:1; default gif = 1:1 (mais "gif").
             $gifAspect = in_array($r->input('aspect'), ['1:1', '16:9', '9:16'], true) ? (string) $r->input('aspect') : '1:1';
             $payload = ['prompt' => $prompt ?: $d->keyword, 'style' => (string) $r->input('style', 'realista'), 'aspect' => $gifAspect];
+            // 🎞️ MOTOR DA ANIMAÇÃO escolhido na tela (2026-12-10). Sem escolha = Grok (default do engine).
+            $gifVid = $r->filled('videoModel') ? GenModel::resolveSelectable($r->input('videoModel'), 'video', $t->plan) : null;
+            if ($r->filled('videoModel') && ! $gifVid) {
+                $this->usage->refund($t, 'video', $weight, $cost);
+
+                return response()->json(['ok' => false, 'error' => 'Motor de animação indisponível.'], 422);
+            }
+            if ($gifVid) {
+                $payload['gen_lines'] = GenPayload::videoGenLine($gifVid);
+            }
             if ($imageUrl !== '') {
                 $payload['imageUrl'] = $imageUrl; // i2v: anima a partir de uma imagem-base do nosso S3
+            } else {
+                // SEM imagem: primeiro o QUADRO com o modelo de imagem escolhido, depois a animação
+                // dele (2026-12-10). Texto direto para vídeo saía torto e sem nexo ("carro sem nexo").
+                // O job gera o quadro (/v1/image) antes de chamar o /v1/gif.
+                $tmp = null;
+                $quadroGm = $this->imageT2IModel($r, $t->plan, GenModel::DEFAULT_T2I, $tmp);
+                $quadro = ['prompt' => $payload['prompt'], 'aspect' => $gifAspect, 'style' => $payload['style']];
+                if ($persona = $this->resolvePersona($r, 'image')) {
+                    $quadro['persona'] = $persona;
+                }
+                if ($quadroGm) {
+                    $quadro = array_merge($quadro, GenPayload::imagePayloadBase($quadroGm, $this->videoQuality($quadroGm, $r)));
+                }
+                $payload['_quadro'] = $quadro;
             }
             // mediaKind='image' → o gif entra na galeria como imagem e anima nativamente no <img>.
-            GenerateVideoJob::dispatch($d->id, $t->id, '/v1/gif', $payload, 'video', $weight, 'gif', $platforms, $cost, 'image');
+            GenerateVideoJob::dispatch($d->id, $t->id, '/v1/gif', $payload, 'video', $weight, 'gif', $platforms, $cost, 'image', modelName: $gifVid?->display_name);
 
             return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'GIF em geração — aparece na galeria em alguns instantes.']);
         }
@@ -3960,13 +3894,19 @@ class StudioController extends Controller implements HasMiddleware
         // e TODOS os clipes falhavam com "poucos clipes ok (0/N)" — o preset conhecia o motor
         // dele e ninguém o selecionava. Escolha explícita do cliente continua ganhando.
         if ($r->input('preset') === 'vox' && ! $videoModel) {
-            $videoModel = GenModel::resolveSelectable(self::VOX_VIDEO_SLUG, 'video', $t->plan);
+            $videoModel = self::voxVideoModel($t->plan);
             if (! $videoModel) {
                 return response()->json([
                     'ok' => false,
                     'error' => 'O motor do formato Vox não está disponível no seu plano.',
                 ], 422);
             }
+        }
+        // Sem escolha (e sem o pedido legado de premium/Veo) → modelo PADRÃO de vídeo. Antes ia sem
+        // gen_lines e o engine recusava o clipe com 422 — o mesmo defeito do preset Vox, acima.
+        if (! $videoModel && ! $r->filled('model') && ! $bool('premium', false)) {
+            $videoModel = GenModel::resolveSelectable(GenModel::DEFAULT_VIDEO, 'video', $t->plan)
+                ?? GenModel::resolveSelectable(GenModel::DEFAULT_VIDEO_NUVEM, 'video', $t->plan);
         }
         $premium = $videoModel ? ($videoModel->provider === 'google') : $bool('premium', false);
         // 📰 O preset Vox e o caminho PREMIUM (Veo) são incompatíveis: o Veo sai por outro
@@ -4150,7 +4090,7 @@ class StudioController extends Controller implements HasMiddleware
         }
         // ASSÍNCRONO: o worker chama o engine (minutos) e anexa o vídeo; o front faz polling.
         // Síncrono aqui estourava o timeout do proxy → resposta cortada → "undefined" na UI.
-        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/video', $payload, $bucket, $weight, $style, $platforms, $cost);
+        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/video', $payload, $bucket, $weight, $style, $platforms, $cost, modelName: $videoModel?->display_name);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Vídeo em geração — aparece na galeria em alguns minutos.']);
     }
@@ -4229,7 +4169,8 @@ class StudioController extends Controller implements HasMiddleware
 
         GenerateVideoJob::dispatch(
             $d->id, $t->id, '/v1/video', $payload, 'video', 1, $tecnica,
-            Networks::only($r->input('platforms', [])), $cost
+            Networks::only($r->input('platforms', [])), $cost,
+            modelName: $videoModel?->display_name
         );
 
         return response()->json([
@@ -4472,6 +4413,19 @@ class StudioController extends Controller implements HasMiddleware
      * fora do quadro, então a peça inteira entra sobre um fundo dela mesma borrado — a lição do
      * pad_fit do ffmpeg-service, sem a tarja preta.
      */
+    /** Quem criou (`model`) e o estilo do item de ORIGEM de uma edição, para a cópia editada não
+     *  perder isso na galeria. Procura a URL na mídia do rascunho; sem achar, devolve vazio. */
+    private static function metaDaOrigem(Draft $d, string $url): array
+    {
+        foreach ((array) $d->media as $m) {
+            if (is_array($m) && ($m['url'] ?? null) === $url) {
+                return array_filter(['model' => $m['model'] ?? null, 'style' => $m['style'] ?? null], fn ($v) => $v !== null && $v !== '');
+            }
+        }
+
+        return [];
+    }
+
     public function reformat(Request $r): JsonResponse
     {
         $this->tenant($r); // escopo/plano do tenant (SSO)
@@ -4510,9 +4464,28 @@ class StudioController extends Controller implements HasMiddleware
         if ($variants === []) {
             return response()->json(['ok' => false, 'error' => 'Não foi possível reenquadrar esta imagem.'], 500);
         }
+        // A variante entra na galeria com quem criou e o estilo da ORIGINAL (2026-12-07: antes ela só
+        // existia na tela até recarregar e aparecia sem modelo nem tamanho).
+        $draftId = $r->input('draftId');
+        $d = $draftId ? Draft::where('tenant_id', $this->tenant($r)->id)->find($draftId) : null;
+        if ($d) {
+            $origem = self::metaDaOrigem($d, $imageUrl);
+            foreach ($variants as &$v) {
+                $v['item'] = array_merge(['id' => self::mediaId(), 'kind' => 'image', 'url' => $v['url'], 'platforms' => []],
+                    $origem, ['formato' => $v['format'], 'w' => $v['w'], 'h' => $v['h']]);
+                $this->attachImageLocked($d->id, $v['item'], null);
+            }
+            unset($v);
+        }
 
         return response()->json(['ok' => true, 'variants' => $variants]);
     }
+
+    /** ✨ Melhorar local: SeedVR2 2× no GPU pequena (catálogo, provider comfy, "seedvr2-2x"). */
+    public const UPSCALE_LOCAL = 'edit-local-seedvr2';
+
+    /** 🖐️ Rosto e mãos: SAM 3.1 acha a região, o Z-Image refaz só ela (catálogo, "rosto-mao"). */
+    public const ROSTO_LOCAL = 'edit-local-rosto-mao';
 
     public function enhance(Request $r): JsonResponse
     {
@@ -4522,7 +4495,7 @@ class StudioController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'URL de imagem inválida'], 422);
         }
         $op = (string) $r->input('op');
-        if (! in_array($op, ['upscale', 'upscale_pro', 'remove_bg', 'relight'], true)) {
+        if (! in_array($op, ['upscale', 'upscale_pro', 'remove_bg', 'relight', 'rosto_mao'], true)) {
             return response()->json(['ok' => false, 'error' => 'operação inválida'], 400);
         }
         // REILUMINAR: refaz a luz da foto sem trocar o assunto — a instrução são os params
@@ -4538,7 +4511,9 @@ class StudioController extends Controller implements HasMiddleware
         // Rota pros modelos que funcionam: upscale → topaz (edit-upscale-pro); remover fundo →
         // i2i nano-banana-2 (troca por fundo cinza liso). Reduz a origem antes (pós-proc engasga com 4k).
         $src = self::downscaledImageUrl($imageUrl, 1536);
-        $styleTag = $op === 'remove_bg' ? 'sem-fundo' : 'melhorada';
+        $styleTag = match ($op) {
+            'remove_bg' => 'sem-fundo', 'rosto_mao' => 'rosto-e-maos', default => 'melhorada'
+        };
         $url = null;
         $cost = null;
 
@@ -4561,22 +4536,44 @@ class StudioController extends Controller implements HasMiddleware
                 'anchorIdentity' => true,
             ])->json('url');
         } else { // upscale/upscale_pro → topaz (o recraft crisp-upscale também está fora)
-            $gm = GenModel::resolveSelectable('edit-upscale-pro', 'edit', $t->plan);
+            // ✨ Melhorar (op=upscale) vai primeiro para o SeedVR2 do GPU pequena (2×, grátis, ~4 min,
+            // 2026-12-05). Entra em 1024 de propósito: 1024 → 2048 cabe no tempo; 1536 → 3072 no
+            // GPU pequena passaria dos 10 min. Sem o modelo ativo, cai no caminho de nuvem de antes.
+            // 🖐️ Rosto e mãos (op=rosto_mao) só existe local: SAM 3.1 + Z-Image no GPU pequena, em 1536.
+            $gm = match ($op) {
+                'upscale' => GenModel::resolveSelectable(self::UPSCALE_LOCAL, 'image', $t->plan),
+                'rosto_mao' => GenModel::resolveSelectable(self::ROSTO_LOCAL, 'image', $t->plan),
+                default => null,
+            };
+            $local = $gm !== null;
+            if (! $local && $op === 'rosto_mao') {
+                return response()->json(['ok' => false, 'error' => 'operação indisponível'], 404);
+            }
+            $gm ??= GenModel::resolveSelectable('edit-upscale-pro', 'edit', $t->plan);
             if (! $gm) {
                 return response()->json(['ok' => false, 'error' => 'operação indisponível'], 404);
+            }
+            if ($local && $op === 'upscale') {
+                $src = self::downscaledImageUrl($imageUrl, 1024);
             }
             $cost = $gm->cost_credits;
             if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
                 return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
             }
-            $url = $this->engine()->timeout(300)->post('/v1/enhance', GenPayload::enhancePayload($gm, $src))->json('url');
+            try {
+                $url = $this->engine()->timeout($local ? 580 : 300)->post('/v1/enhance', GenPayload::enhancePayload($gm, $src, $local ? 'png' : 'jpg'))->json('url');
+            } catch (\Throwable) {
+                $url = null; // timeout/conexão: cai no estorno abaixo com a mensagem de sempre
+            }
         }
         if (! $url) {
             $this->usage->refund($t, 'image', $weight, $cost); // processamento falhou → estorna
 
             return response()->json(['ok' => false, 'error' => 'processamento não retornou imagem'], 502);
         }
-        $item = array_merge(['id' => self::mediaId(), 'kind' => 'image', 'url' => $url, 'style' => $styleTag, 'platforms' => []], Draft::imageMeta($url));
+        // Quem criou vem da imagem original; a etiqueta (style) diz a edição feita (2026-12-07).
+        $item = array_merge(['id' => self::mediaId(), 'kind' => 'image', 'url' => $url, 'style' => $styleTag, 'platforms' => []],
+            array_intersect_key(self::metaDaOrigem($d, $imageUrl), ['model' => 1]), Draft::imageMeta($url));
         $media = $this->attachImageLocked($d->id, $item, null);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'item' => $item, 'media' => $media]);
@@ -4788,7 +4785,9 @@ class StudioController extends Controller implements HasMiddleware
 
             return response()->json(['ok' => false, 'error' => 'processamento não retornou imagem'], 502);
         }
-        $item = array_merge(['id' => self::mediaId(), 'kind' => 'image', 'url' => $url, 'style' => $styleTag, 'platforms' => []], Draft::imageMeta($url));
+        // Quem criou vem da imagem original; a etiqueta (style) diz a edição feita (2026-12-07).
+        $item = array_merge(['id' => self::mediaId(), 'kind' => 'image', 'url' => $url, 'style' => $styleTag, 'platforms' => []],
+            array_intersect_key(self::metaDaOrigem($d, $imageUrl), ['model' => 1]), Draft::imageMeta($url));
         $media = $this->attachImageLocked($d->id, $item, null);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'item' => $item, 'media' => $media]);
@@ -4836,8 +4835,17 @@ class StudioController extends Controller implements HasMiddleware
         $d = $this->draft($r, $draftId); // escopado por tenant + firstOrFail (404)
         $id = (string) $r->input('id');
 
-        $removed = collect($d->media ?? [])->firstWhere('id', $id);
-        $media = array_values(array_filter($d->media ?? [], fn ($m) => ($m['id'] ?? null) !== $id));
+        // Item antigo sem `id` (gravado antes do mediaId, ou por integração) chega da listagem
+        // com id sintético "url:<md5 da url>". Antes ele não casava com nada: a resposta era 200
+        // e o item voltava na Galeria (2026-12-05).
+        $casa = fn (array $m): bool => ($m['id'] ?? '') !== ''
+            ? (string) $m['id'] === $id
+            : 'url:'.md5((string) ($m['url'] ?? '')) === $id;
+        $removed = collect($d->media ?? [])->first(fn ($m) => is_array($m) && $casa($m));
+        if ($id === '' || ! $removed) {
+            return response()->json(['ok' => false, 'error' => 'Item não encontrado na Galeria.'], 404);
+        }
+        $media = array_values(array_filter($d->media ?? [], fn ($m) => ! (is_array($m) && $casa($m))));
         $d->update(['media' => $media]);
 
         // Apaga o objeto no nosso storage (Scality/S3) só se a URL for do nosso domínio
@@ -4912,8 +4920,21 @@ class StudioController extends Controller implements HasMiddleware
             return [null, response()->json(['ok' => false, 'error' => 'Escolha a comunidade do Reddit (subreddit) antes de publicar.'], 422)];
         }
 
+        // 🎯 Título do YouTube escolhido pelo cliente (opcional). Vazio = a palavra-chave, como
+        // sempre foi. O corte no limite da rede acontece na hora de publicar (TituloScore).
+        $youtubeTitulo = mb_substr(trim((string) $r->input('youtube_title', '')), 0, 200);
+
         return [[
             'state' => $state,
+            // ♻️ O que JÁ foi ao ar atravessa toda nova rodada: é o que impede a rede que deu
+            // certo de receber o mesmo post de novo quando o cliente tenta outra vez as que
+            // falharam. `republish` é o consentimento explícito para repetir.
+            'done' => PublishService::feitos($d),
+            'republish' => $r->boolean('republish'),
+            'youtube_title' => $youtubeTitulo,
+            // 🤖 Selo "gerado por IA" (PublishService::avisoIa). Ausente = automático pela origem da
+            // mídia; true/false = escolha explícita do cliente na tela de publicar.
+            'ai_label' => $r->has('ai_label') ? $r->boolean('ai_label') : null,
             'platforms' => array_values($platforms),
             'profile_ids' => $profileIds, // vazio = perfil padrão
             'reddit_subreddit' => $subreddit, // alvo do Reddit: r/comunidade ou u/perfil
@@ -5024,10 +5045,13 @@ class StudioController extends Controller implements HasMiddleware
 
         // Só desmarca o que está agendado: se já virou 'running' o job saiu, e cancelar aqui daria
         // a impressão falsa de ter impedido a publicação.
+        // Cancelar o agendamento não pode apagar a memória do que JÁ foi ao ar: sem ela, a
+        // próxima publicação repetiria o post nas redes que já o receberam.
+        $feitos = PublishService::feitos($d);
         $limpo = Draft::where('id', $d->id)
             ->where('tenant_id', $t->id)
             ->whereRaw("publish->>'state' = 'scheduled'")
-            ->update(['publish' => null, 'scheduled_at' => null]);
+            ->update(['publish' => $feitos !== [] ? json_encode(['done' => $feitos]) : null, 'scheduled_at' => null]);
 
         if ($limpo !== 1) {
             return response()->json(['ok' => false, 'error' => 'Este rascunho não está agendado.'], 409);
@@ -5041,7 +5065,130 @@ class StudioController extends Controller implements HasMiddleware
     {
         $d = $this->draft($r, $r->input('draftId'));
 
-        return response()->json(['ok' => true, 'publish' => $d->publish, 'status' => $d->status]);
+        return response()->json([
+            'ok' => true, 'publish' => $d->publish, 'status' => $d->status,
+            'etapa' => Esteira::etapa($d),
+            'published_platforms' => PublishService::redesFeitas($d),
+        ]);
+    }
+
+    /**
+     * GET /api/studio/pipeline?limit=&vazias= → 🧭 ESTEIRA: os rascunhos da marca com a etapa de cada um
+     * e o próximo passo.
+     *
+     * É a lista que faltava: o rascunho corrente vivia só no navegador, então não havia como ver
+     * o que está parado em quê nem reabrir uma peça antiga. A etapa é DERIVADA (ver Esteira) —
+     * nada novo é gravado, e por isso a tela e o dado não têm como divergir.
+     */
+    public function pipeline(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $limit = max(1, min(300, (int) $r->query('limit', 150)));
+
+        // 🧹 Arquivadas (botão "Limpar esteira") ficam fora; `?arquivadas=1` mostra SÓ elas.
+        $soArquivadas = $r->boolean('arquivadas');
+        $arquivadas = Draft::where('tenant_id', $t->id)->whereNotNull('arquivado_em')->count();
+        $base = Draft::where('tenant_id', $t->id) // explícito + global scope do trait
+            ->when($soArquivadas, fn ($q) => $q->whereNotNull('arquivado_em'), fn ($q) => $q->whereNull('arquivado_em'));
+        $todos = (clone $base)->count();
+
+        // 🧹 RASCUNHO VAZIO fica de fora por padrão. Na marca principal eram 328 de 438 — só o
+        // tema, sem pesquisa, texto, mídia nem trabalho de estúdio (sobra de "+ Novo" e de
+        // fluxos abandonados). Eles enchiam a lista de "Ideia" e empurravam pra fora do limite
+        // as peças que têm algo. `?vazias=1` traz tudo; nada é apagado.
+        $comAlgo = (clone $base)->where(function ($q) {
+            $temJson = fn (string $col) => "coalesce(cast({$col} as text), '') not in ('', '{}', '[]', 'null')";
+            $q->whereNotNull('research')->orWhereNotNull('story')->orWhereNotNull('film')
+                ->orWhereNotNull('carousel')->orWhereNotNull('publish')
+                ->orWhereRaw($temJson('texts'))->orWhereRaw($temJson('media'))
+                ->orWhere(fn ($w) => $w->whereNotNull('image_url')->where('image_url', '<>', ''))
+                ->orWhere(fn ($w) => $w->whereNotNull('video_url')->where('video_url', '<>', ''));
+        });
+        $vazias = $todos - (clone $comAlgo)->count();
+        $mostrarVazias = $r->boolean('vazias');
+        $lista = $mostrarVazias ? $base : $comAlgo;
+        $total = $mostrarVazias ? $todos : $todos - $vazias;
+
+        // story/film/carousel são os maiores JSONs do rascunho e a lista só precisa saber se
+        // EXISTEM — vai um indicador por coluna, não o conteúdo (ver Esteira::estudio).
+        $drafts = $lista->orderByDesc('updated_at')->orderByDesc('id')->limit($limit)
+            ->select([
+                'id', 'tenant_id', 'keyword', 'research', 'texts', 'media', 'image_url', 'video_url',
+                'status', 'publish', 'scheduled_at', 'updated_at',
+            ])
+            ->selectRaw('(story is not null) as tem_story, (film is not null) as tem_film, (carousel is not null) as tem_carousel')
+            ->get();
+
+        $itens = $drafts->map(fn (Draft $d) => Esteira::linha($d))->values();
+        $contagem = array_fill_keys(array_keys(Esteira::ETAPAS), 0);
+        foreach ($itens as $i) {
+            $contagem[$i['etapa']] = ($contagem[$i['etapa']] ?? 0) + 1;
+        }
+
+        return response()->json([
+            'ok' => true,
+            // Etapas NA ORDEM da esteira, com rótulo: a tela não repete esta lista.
+            'etapas' => collect(Esteira::ETAPAS)->map(fn ($rotulo, $id) => ['id' => $id, 'rotulo' => $rotulo, 'total' => $contagem[$id]])->values(),
+            'itens' => $itens,
+            'total' => $total,
+            'truncado' => $total > $itens->count(), // há rascunhos mais antigos fora da lista
+            'vazias' => $vazias, // rascunhos só com o tema — fora da lista, a menos de ?vazias=1
+            'mostrando_vazias' => $mostrarVazias,
+            'arquivadas' => $arquivadas,
+            'mostrando_arquivadas' => $soArquivadas,
+        ]);
+    }
+
+    /** Etapas que NÃO saem da esteira no "Limpar tudo": a peça ainda vai (ou está indo) ao ar. */
+    private const ESTEIRA_FICA = [Esteira::AGENDADO, Esteira::PUBLICANDO];
+
+    /**
+     * POST /api/studio/pipeline/limpar { ids?: int[] } → 🧹 tira peças da esteira (ARQUIVA).
+     * Com `ids`: só essas. Sem `ids`: todas, menos agendadas e em publicação. Nada é apagado:
+     * a mídia continua na Galeria e /pipeline/restaurar traz de volta.
+     */
+    public function pipelineLimpar(Request $r): JsonResponse
+    {
+        $data = $r->validate(['ids' => 'sometimes|array|max:500', 'ids.*' => 'integer']);
+        $t = $this->tenant($r);
+        $q = Draft::where('tenant_id', $t->id)->whereNull('arquivado_em')
+            ->select(['id', 'tenant_id', 'keyword', 'research', 'texts', 'media', 'image_url', 'video_url', 'status', 'publish', 'scheduled_at']);
+        if (isset($data['ids'])) {
+            $q->whereIn('id', $data['ids']);
+        }
+        $ids = $q->get()
+            ->reject(fn (Draft $d) => in_array(Esteira::etapa($d), self::ESTEIRA_FICA, true))
+            ->pluck('id');
+        $n = $ids->isEmpty() ? 0 : Draft::where('tenant_id', $t->id)->whereIn('id', $ids)->update(['arquivado_em' => now()]);
+
+        return response()->json(['ok' => true, 'arquivadas' => $n]);
+    }
+
+    /** POST /api/studio/pipeline/restaurar { ids?: int[] } → volta para a esteira (sem ids: todas). */
+    public function pipelineRestaurar(Request $r): JsonResponse
+    {
+        $data = $r->validate(['ids' => 'sometimes|array|max:500', 'ids.*' => 'integer']);
+        $t = $this->tenant($r);
+        $n = Draft::where('tenant_id', $t->id)->whereNotNull('arquivado_em')
+            ->when(isset($data['ids']), fn ($q) => $q->whereIn('id', $data['ids']))
+            ->update(['arquivado_em' => null]);
+
+        return response()->json(['ok' => true, 'restauradas' => $n]);
+    }
+
+    /**
+     * POST /api/studio/title-score { title, keyword?, draftId? } → 🎯 nota do título (0 a 100).
+     * Régua fixa, sem IA e sem custo (ver TituloScore). Sem `keyword`, usa a do rascunho.
+     */
+    public function titleScore(Request $r): JsonResponse
+    {
+        $titulo = mb_substr((string) $r->input('title', ''), 0, 300);
+        $chave = mb_substr(trim((string) $r->input('keyword', '')), 0, 200);
+        if ($chave === '' && $r->filled('draftId')) {
+            $chave = (string) $this->draft($r, $r->input('draftId'))->keyword;
+        }
+
+        return response()->json(['ok' => true, 'score' => TituloScore::avaliar($titulo, $chave), 'max' => TituloScore::MAX_YOUTUBE]);
     }
 
     /**
@@ -5159,7 +5306,7 @@ class StudioController extends Controller implements HasMiddleware
     }
 
     /** Versão "normalizadora" de isOwnMediaUrl: devolve a URL (corrigida pro host ATUAL do bucket
-     *  se vier com host velho — o storage já passou por túnel efêmero/nomeado/localhost) ou null
+     *  se vier com host velho — o storage já passou por proxy efêmero/nomeado/localhost) ou null
      *  se não for mídia nossa. Usada onde a URL vai ser reusada como referência (inpaint, refino,
      *  frame-to-base), não só validada. */
     public static function ownMediaUrl(?string $url): ?string
@@ -5228,7 +5375,7 @@ class StudioController extends Controller implements HasMiddleware
 
             return Storage::disk('media')->url($name);
         } catch (\Throwable $e) {
-            // Fallback same-origin (app.reachyn.agency/storage): força download em vez de
+            // Fallback same-origin (app.example.com/storage): força download em vez de
             // render inline, p/ que um arquivo malicioso não execute na origem do app.
             $local = 'uploads/'.basename($name);
             Storage::disk('public')->put($local, $contents, [
@@ -5496,7 +5643,10 @@ class StudioController extends Controller implements HasMiddleware
     public function clip(Request $r): JsonResponse
     {
         $t = $this->tenant($r);
-        $d = $this->draft($r, $r->input('draftId'));
+        // Aba Cortes (2026-12-05): sem post aberto, os shorts vão pra um rascunho próprio (galeria).
+        $d = $r->input('draftId')
+            ? $this->draft($r, $r->input('draftId'))
+            : Draft::create(['tenant_id' => $this->tenant($r)->id, 'keyword' => 'cortes']);
         $videoUrl = (string) $r->input('videoUrl');
         if ($videoUrl === '') {
             return response()->json(['ok' => false, 'error' => 'informe a URL do vídeo longo'], 400);
@@ -5531,7 +5681,7 @@ class StudioController extends Controller implements HasMiddleware
             $this->usage->refund($t, 'video', $notGenerated * $unit);
         }
 
-        return response()->json(['ok' => true, 'message' => "{$added} short(s) gerado(s).", 'media' => $media]);
+        return response()->json(['ok' => true, 'message' => "{$added} short(s) gerado(s).", 'media' => $media, 'draftId' => $d->id]);
     }
 
     /** POST /api/studio/upload (multipart: file, draftId?, kind) → salva no storage e acumula. */
@@ -5541,7 +5691,11 @@ class StudioController extends Controller implements HasMiddleware
         // AUD-006: allowlist de mídia real (sem svg/html/xml).
         // AUD-024 (DoS): limites de tamanho POR TIPO, bem abaixo dos 200MB anteriores —
         // imagem 10MB, áudio 50MB, vídeo 100MB. Reduz superfície de exaustão de memória/disco.
+        // Tipo fechado: o valor entra no nome do arquivo gravado, não pode ser texto livre do cliente.
         $kind = (string) $r->input('kind', 'image');
+        if (! in_array($kind, ['image', 'video', 'audio'], true)) {
+            $kind = 'image';
+        }
         $rules = match ($kind) {
             'video' => 'required|file|mimes:mp4,mov|max:102400',          // 100MB
             'audio' => 'required|file|mimes:m4a,mp3|max:51200',           // 50MB
@@ -5560,7 +5714,18 @@ class StudioController extends Controller implements HasMiddleware
         // AUD-024: streaming via Storage::putFileAs — não carrega o arquivo inteiro em memória.
         $url = self::storeUploadedFile($file, $ext, $kind);
 
-        return response()->json(['ok' => true, 'draftId' => $d->id, 'media' => $this->attach($d, $kind, $url)]);
+        // Arquivo que chega pronto: mede (tamanho, duração, peso) e marca a origem — o motor não
+        // existe aqui, e a galeria mostra "enviado" no lugar em vez de ficar sem nada.
+        $ficha = ['origin' => 'upload'] + Draft::medidas($kind, $url);
+        // Quem envia pode dizer que modelo gerou (ex.: o comfy-galeria, que traz as saídas do
+        // ComfyUI: "z_image_turbo_bf16 (servidor remoto)"). É só rótulo de galeria: texto curto,
+        // sem tag nem caractere de controle; vazio = segue aparecendo como "enviado".
+        $modelo = trim((string) preg_replace('/[\x00-\x1F\x7F<>]/u', '', (string) $r->input('model', '')));
+        if ($modelo !== '') {
+            $ficha['model'] = mb_substr($modelo, 0, 80);
+        }
+
+        return response()->json(['ok' => true, 'draftId' => $d->id, 'media' => $this->attach($d, $kind, $url, $ficha)]);
     }
 
     /**
@@ -5595,7 +5760,15 @@ class StudioController extends Controller implements HasMiddleware
         $draftId = $r->input('draftId');
         $d = $draftId ? $this->draft($r, $draftId) : Draft::create(['tenant_id' => $t->id, 'keyword' => 'galeria']);
 
-        return response()->json(['ok' => true, 'draftId' => $d->id, 'kind' => $kind, 'media' => $this->attach($d, $kind, $url)]);
+        // A cópia adotada leva a ficha do original (motor, medidas, origem): é a MESMA mídia, e
+        // sem isto ela aparecia na galeria como um item sem dados ao lado do original completo.
+        $ficha = array_intersect_key(Draft::itemPorUrl((int) $t->id, $url) ?? [], array_flip(
+            ['model', 'model_slug', 'image_model', 'style', 'origin', 'w', 'h', 'bytes', 'dur', 'fps']));
+        if (! isset($ficha['w']) && ! isset($ficha['bytes'])) {
+            $ficha += Draft::medidas($kind, $url);
+        }
+
+        return response()->json(['ok' => true, 'draftId' => $d->id, 'kind' => $kind, 'media' => $this->attach($d, $kind, $url, $ficha)]);
     }
 
     /** POST /api/studio/voice-clone (multipart: file) → clona a voz e salva no tenant.
@@ -5679,7 +5852,7 @@ class StudioController extends Controller implements HasMiddleware
         // Achata o array `media` de cada rascunho, anexando origem (draft_id/keyword/data).
         $items = $drafts->flatMap(function (Draft $d) {
             return collect($d->media ?? [])->map(fn (array $m) => [
-                'id' => (string) ($m['id'] ?? ''),
+                'id' => ($m['id'] ?? '') !== '' ? (string) $m['id'] : 'url:'.md5((string) ($m['url'] ?? '')),
                 'kind' => (string) ($m['kind'] ?? ''),
                 'url' => (string) ($m['url'] ?? ''),
                 'style' => $m['style'] ?? null,
@@ -5689,9 +5862,15 @@ class StudioController extends Controller implements HasMiddleware
                 // Ficha técnica: motor que gerou + dimensões. Itens antigos não têm (só passou a
                 // ser gravado em 2026-07-20) — o front trata a ausência, não inventa valor.
                 'model' => $m['model'] ?? null,
+                // Filme montado: o `model` acima é o dos CLIPES; este é o dos quadros das cenas.
+                'image_model' => $m['image_model'] ?? null,
+                // 'upload' = arquivo enviado pronto (não tem motor nosso pra mostrar).
+                'origin' => $m['origin'] ?? null,
                 'w' => $m['w'] ?? null,
                 'h' => $m['h'] ?? null,
                 'bytes' => $m['bytes'] ?? null,
+                'dur' => $m['dur'] ?? null,
+                'fps' => $m['fps'] ?? null,
                 'draft_id' => $d->id,
                 'keyword' => $d->keyword,
                 'date' => (string) $d->updated_at,

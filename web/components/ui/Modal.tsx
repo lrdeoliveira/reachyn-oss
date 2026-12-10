@@ -17,6 +17,10 @@ type Props = {
 
 export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  // `onClose` costuma chegar como função nova a cada render do pai. Com ele nas dependências o
+  // efeito refazia tudo a cada atualização da tela de trás e ROUBAVA o foco de quem digitava.
+  const fechar = useRef(onClose);
+  fechar.current = onClose;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -24,7 +28,7 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
     const prevFocus = document.activeElement as HTMLElement | null;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+      if (e.key === "Escape") { e.stopPropagation(); fechar.current(); }
       if (e.key === "Tab" && boxRef.current) {
         // foco preso: Tab circula só dentro do modal
         const focusables = boxRef.current.querySelectorAll<HTMLElement>(
@@ -50,7 +54,7 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
       window.clearTimeout(t);
       prevFocus?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="modal-overlay" onClick={onClose}>

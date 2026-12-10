@@ -41,7 +41,7 @@ class CliBridgeImageModelTest extends TestCase
         $this->cliente = User::factory()->create([
             'tenant_id' => $this->marca->id,
             'organization_id' => $this->marca->organization_id,
-            'role' => 'client',
+            'role' => 'operator', // modelos mmx da CLI são só do operador (2026-12-07)
         ]);
         config(['services.engine.url' => 'http://engine.test', 'services.engine.admin_token' => 'x']);
 
@@ -57,6 +57,13 @@ class CliBridgeImageModelTest extends TestCase
             'slug' => 'img-cli-mmx', 'kind' => 'image', 'subtype' => 'text_to_image',
             'provider' => 'cli-bridge', 'provider_model_id' => 'mmx',
             'is_active' => true, 'min_plan' => null,
+        ]);
+        // Padrão t2i desde 2026-12-05 (GenModel::DEFAULT_T2I). Sem `async` aqui para o teste
+        // seguir síncrono; em prod ele vai pela fila. updateOrCreate: a migration de dados o cria.
+        GenModel::updateOrCreate(['slug' => 'img-mmx-h3'], [
+            'display_name' => 'MiniMax H3', 'kind' => 'image', 'subtype' => 'text_to_image',
+            'provider' => 'cli-bridge', 'provider_model_id' => 'mmx-h3-image',
+            'cost_credits' => 2, 'is_active' => true, 'min_plan' => null, 'capabilities' => ['refs' => true],
         ]);
         // updateOrCreate, não factory: a migration que criou este motor é uma data-migration,
         // então o RefreshDatabase já deixa a linha no banco — factory()->create() colidiria
@@ -203,10 +210,11 @@ class CliBridgeImageModelTest extends TestCase
             'kind' => 'image', 'prompt' => 'raposa', 'model' => 'img-restrito',
         ])->assertOk();
 
-        // O slug pedido não resolve pro plano → cai no t2i padrão (cli-bridge/mmx) SEM erro.
+        // O slug pedido não resolve pro plano → cai no t2i padrão SEM erro. Desde 2026-12-09 o
+        // padrão é o gerador do Google (img-google-nano2): o MiniMax saiu do Reachyn.
         Http::assertSent(fn ($req) => str_ends_with($req->url(), '/v1/image')
-            && $req['provider'] === 'cli-bridge'
-            && $req['model'] === 'mmx');
+            && $req['provider'] === 'google'
+            && $req['model'] === 'gemini-2.5-flash-image');
     }
 
     public function test_falha_do_engine_estorna_credito(): void

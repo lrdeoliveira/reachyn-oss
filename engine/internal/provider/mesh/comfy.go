@@ -6,8 +6,8 @@
 // vinda daqui, o caminho inteiro passa a ser do estúdio: imagem → malha → âncora no ângulo do
 // plano → ControlNet (img-local-pose) → e a exportação pro Unity que já existe.
 //
-// POR QUE ISTO NÃO RODA NO MAC: os modelos de malha rodam em CUDA, e o ComfyUI do Mac é Metal.
-// Por isso o motor é o mesmo ComfyUI remoto que já serve imagem e vídeo (Colab/GPU), e não uma
+// POR QUE ISTO NÃO RODA EM GPU METAL: os modelos de malha rodam em CUDA, e o ComfyUI é Metal.
+// Por isso o motor é o mesmo ComfyUI remoto que já serve imagem e vídeo (servidor remoto/GPU), e não uma
 // segunda infraestrutura.
 //
 // O MOTOR É NATIVO DO COMFYUI — e essa escolha é o coração deste arquivo. Até 2026-07-31 aqui
@@ -21,7 +21,7 @@
 // compilada, nenhum repo gated, e o torch fica intocado — instalar 3D deixa de poder quebrar o
 // resto. O `SaveGLB` do core ainda escreve o GLB em Python puro e PUBLICA no history
 // (`ui.3d`), que é justamente o que o exportador do TRELLIS não fazia. Instalar = baixar UM
-// arquivo: scripts/comfy/colab_3d.py.
+// arquivo: o script de preparo do servidor script de preparo do servidor.
 package mesh
 
 import (
@@ -47,6 +47,9 @@ var comfyHTTP = &http.Client{Timeout: 1800 * time.Second}
 
 type Client struct {
 	comfyURL string
+	mlxURL   string
+	tripoKey string // API paga Tripo (modelo "tripo") — ver nuvem.go
+	meshyKey string // API paga Meshy (modelo "meshy") — ver nuvem.go
 }
 
 // New devolve o cliente de malha. baseURL vazio = motor desligado: as chamadas falham com erro
@@ -55,8 +58,24 @@ func New(baseURL string) *Client {
 	return &Client{comfyURL: strings.TrimRight(strings.TrimSpace(baseURL), "/")}
 }
 
+// WithMLX habilita o sidecar local MLX (Hunyuan3D-2.1-mlx no máquina local, porta 3923)
+// como motor de malha 3D sem CUDA. Quando COMFY_URL não tem checkpoint CUDA Hunyuan3D (ou está
+// vazio), Malha() roteia automaticamente para o sidecar MLX.
+func (c *Client) WithMLX(baseURL string) *Client {
+	c.mlxURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	return c
+}
+
+// Alvo — ponto de extensão para escolher o servidor ComfyUI pelo id do modelo. Nesta edição há um
+// único servidor (COMFY_URL): devolve o próprio client e o id inalterado.
+func (c *Client) Alvo(model string) (*Client, string, error) {
+	return c, model, nil
+}
+
 // Ligado diz se há motor configurado — o console usa pra não oferecer o botão que falharia.
-func (c *Client) Ligado() bool { return c.comfyURL != "" }
+func (c *Client) Ligado() bool {
+	return c.comfyURL != "" || c.mlxURL != "" || c.tripoKey != "" || c.meshyKey != ""
+}
 
 // catalogo — o /object_info inteiro. Serve para DOIS usos: saber quais nós existem e, na hora
 // de montar o grafo, preencher os campos obrigatórios com o default DO SERVIDOR.
@@ -152,25 +171,43 @@ var nosNativos = []string{
 // São coisas diferentes: o ComfyUI sobe perfeitamente sem o checkpoint, e o operador só
 // descobriria minutos depois de clicar. Lista vazia = de pé, mas sem gerador.
 func (c *Client) Nos(ctx context.Context) ([]string, error) {
-	info, err := c.catalogo(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var nos []string
-	for _, n := range nosNativos {
-		if _, ok := info[n]; ok {
-			nos = append(nos, n)
+	if c.comfyURL != "" {
+		if info, err := c.catalogo(ctx); err == nil {
+			var nos []string
+			for _, n := range nosNativos {
+				if _, ok := info[n]; ok {
+					nos = append(nos, n)
+				}
+			}
+			if ckpt := escolherCheckpoint(info); ckpt != "" {
+				nos = append(nos, "checkpoint:"+ckpt)
+				return nos, nil
+			}
+		} else if c.mlxURL == "" {
+			return nil, err
 		}
 	}
-	// Sem checkpoint não há malha, por mais nós que existam. Reportar isso aqui é o que faz o
-	// botão sumir da aba 3D em vez de falhar no clique.
-	if ckpt := escolherCheckpoint(info); ckpt != "" {
-		nos = append(nos, "checkpoint:"+ckpt)
-	} else {
-		nos = nil
+	if c.mlxURL != "" {
+		hctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(hctx, http.MethodGet, c.mlxURL+"/health", nil)
+		if err == nil {
+			resp, rerr := http.DefaultClient.Do(req)
+			if rerr == nil {
+				defer resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return []string{"mlx:hunyuan3d-2.1-mlx"}, nil
+				}
+			} else if c.comfyURL == "" {
+				return nil, fmt.Errorf("malha 3D (mlx): %w", rerr)
+			}
+		}
+	}
+	if c.comfyURL == "" && c.mlxURL == "" {
+		return nil, gerr.Configf("malha 3D: motor local não configurado (COMFY_URL ou MLX_3D_URL)")
 	}
 
-	return nos, nil
+	return nil, nil
 }
 
 // escolherCheckpoint — qual modelo de malha está instalado, perguntando ao servidor em vez de
@@ -212,20 +249,29 @@ func escolherCheckpoint(info map[string]any) string {
 // Sem fallback: não existe "outro motor de malha" pra onde cair, e inventar um custo em serviço
 // pago seria o oposto do que este caminho promete.
 func (c *Client) Malha(ctx context.Context, imageURL string, seed int64) ([]byte, string, error) {
-	if c.comfyURL == "" {
-		return nil, "", gerr.Configf("malha 3D: motor local não configurado (COMFY_URL)")
+	if c.comfyURL == "" && c.mlxURL == "" {
+		return nil, "", gerr.Configf("malha 3D: motor local não configurado (COMFY_URL ou MLX_3D_URL)")
 	}
 	if strings.TrimSpace(imageURL) == "" {
 		return nil, "", gerr.Configf("malha 3D: escolha a imagem que vai virar objeto")
 	}
+	if c.comfyURL == "" {
+		return c.malhaViaMLX(ctx, imageURL, seed)
+	}
 	// Perguntar ANTES de trabalhar. Subir a imagem primeiro fazia o erro honesto ("falta o
-	// modelo, rode colab_3d.py") ser encoberto por qualquer tropeço no download da imagem — e o
+	// modelo, rode o script de preparo do servidor") ser encoberto por qualquer tropeço no download da imagem — e o
 	// operador ia depurar a imagem, não o motor. Barato: uma requisição.
 	info, err := c.catalogo(ctx)
 	if err != nil {
+		if c.mlxURL != "" {
+			return c.malhaViaMLX(ctx, imageURL, seed)
+		}
 		return nil, "", err
 	}
 	if err = validar(info); err != nil {
+		if c.mlxURL != "" {
+			return c.malhaViaMLX(ctx, imageURL, seed)
+		}
 		return nil, "", err
 	}
 	nome, err := c.upload(ctx, imageURL, fmt.Sprintf("malha_%d.png", rand.Int64N(1<<50)))
@@ -267,11 +313,11 @@ func (c *Client) Malha(ctx context.Context, imageURL string, seed int64) ([]byte
 	return c.baixar(ctx, arquivo, subpasta)
 }
 
-// naoEhComfy — resposta que não veio da API (o proxy do túnel respondendo por ele). Mesmo
+// naoEhComfy — resposta que não veio da API (o proxy do proxy respondendo por ele). Mesmo
 // tratamento do motor de vídeo: "http 404" apontaria pro nosso código quando o motor é que caiu.
 func naoEhComfy(status int, corpo []byte) error {
 	if t := strings.TrimSpace(string(corpo)); strings.HasPrefix(t, "<") {
-		return fmt.Errorf("o endereço do motor local respondeu uma página web (http %d), não a API — servidor fora do ar ou túnel expirado; confira o COMFY_URL", status)
+		return fmt.Errorf("o endereço do motor local respondeu uma página web (http %d), não a API — servidor fora do ar ou proxy expirado; confira o COMFY_URL", status)
 	}
 
 	return fmt.Errorf("http %d: %s", status, clip(corpo, 300))
@@ -557,7 +603,7 @@ func validar(info map[string]any) error {
 		return gerr.Configf("malha 3D: este ComfyUI é antigo demais — faltam nós que hoje são nativos (%s); atualize o ComfyUI da sessão", strings.Join(faltam, ", "))
 	}
 	if escolherCheckpoint(info) == "" {
-		return gerr.Configf("malha 3D: o servidor está de pé mas não tem o modelo de malha (rode scripts/comfy/colab_3d.py na sessão do Colab — é um download, sem instalação)")
+		return gerr.Configf("malha 3D: o servidor está de pé mas não tem o modelo de malha (rode o script de preparo do servidor script de preparo do servidor na sessão do servidor remoto — é um download, sem instalação)")
 	}
 
 	return nil
@@ -597,4 +643,60 @@ func montarGrafo(info map[string]any, imagem, prefixo string, seed int64) map[st
 	completarObrigatorios(g, info)
 
 	return g
+}
+
+// malhaViaMLX envia a imagem para o sidecar local MLX (Hunyuan3D-2.1-mlx no máquina local)
+// via POST /generate (multipart) e devolve os bytes do GLB validado.
+func (c *Client) malhaViaMLX(ctx context.Context, imageURL string, seed int64) ([]byte, string, error) {
+	imgReq, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("malha 3D (mlx): url inválida: %w", err)
+	}
+	imgResp, err := comfyHTTP.Do(imgReq)
+	if err != nil {
+		return nil, "", fmt.Errorf("malha 3D (mlx): baixar imagem: %w", err)
+	}
+	defer imgResp.Body.Close()
+	if imgResp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("malha 3D (mlx): baixar imagem http %d", imgResp.StatusCode)
+	}
+	imgBytes, err := io.ReadAll(io.LimitReader(imgResp.Body, 25<<20))
+	if err != nil || len(imgBytes) == 0 {
+		return nil, "", fmt.Errorf("malha 3D (mlx): imagem vazia")
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "input.png")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err = fw.Write(imgBytes); err != nil {
+		return nil, "", err
+	}
+	if seed > 0 {
+		_ = mw.WriteField("seed", fmt.Sprintf("%d", seed))
+	}
+	_ = mw.WriteField("shape_only", "true")
+	_ = mw.Close()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.mlxURL+"/generate", &buf)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := comfyHTTP.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("malha 3D (mlx): %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return nil, "", fmt.Errorf("malha 3D (mlx): http %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 80<<20))
+	if err != nil || len(data) < 4 || string(data[:4]) != "glTF" {
+		return nil, "", fmt.Errorf("malha 3D (mlx): resposta inválida (não é GLB)")
+	}
+	return data, "glb", nil
 }

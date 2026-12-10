@@ -56,7 +56,7 @@ class ModelSheetServiceTest extends TestCase
     public function test_human_with_fur_clothing_keeps_human_anchors(): void
     {
         $c = $this->char([
-            'name' => 'Luciano',
+            'name' => 'o dono',
             'lock' => "MANDATORY CHARACTER LOCK:\nhuman male, adult\naverage build\nhair or fur or skin: short brown hair, light skin\nsignature clothing: green fur-trimmed parka jacket",
             'description' => '',
         ]);

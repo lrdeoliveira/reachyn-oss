@@ -20,7 +20,7 @@ func TestI2IIdentityRuleKeepsHumanAndAnimalIdentity(t *testing.T) {
 func TestCompilePromptWithAnchorIdentity(t *testing.T) {
 	s := &Service{}
 	prompt := "A character walking in a park."
-	
+
 	// Case 1: anchorIdentity = false, hasImages = false
 	got1 := s.CompilePrompt(prompt, nil, "", "", false, false)
 	if got1 != prompt {

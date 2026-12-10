@@ -78,7 +78,8 @@ class AnimationController extends Controller
             ? (string) $r->input('sequenceMode')
             : ($mode === 'animacao' ? 'encadeado' : 'solto');
         $sequenceMode = ($mode === 'quadrinhos' && $seq === 'plano') ? 'encadeado' : $seq;
-        $style = in_array($r->input('style'), array_keys(AnimationFlow::STYLE_LEADS), true) ? (string) $r->input('style') : '3d';
+        $defaultStyle = ($mode === 'documentario') ? 'documentario' : '3d';
+        $style = in_array($r->input('style'), array_keys(AnimationFlow::STYLE_LEADS), true) ? (string) $r->input('style') : $defaultStyle;
         $quality = in_array($r->input('quality'), ['economico', 'padrao', 'premium'], true) ? (string) $r->input('quality') : 'padrao';
         $maxScenes = $mode === 'animacao' ? 12 : 20; // modos narrados são mais baratos por cena → teto maior
         $scenes = max(1, min($maxScenes, (int) $r->input('scenes', 6)));
@@ -1079,6 +1080,176 @@ class AnimationController extends Controller
         }
 
         return response()->json(['ok' => true, 'status' => 'assembling']);
+    }
+
+    /** GET /api/animation/{id}/flow-manifest — exporta os blocos de comando prontos para o
+     *  Agente do Google Flow (ou Midjourney/Kling/ChatGPT), facilitando geração em lote externa. */
+    public function flowManifest(Request $r, int $id): JsonResponse
+    {
+        $p = $this->project($r, $id);
+        $storyboard = (array) ($p->storyboard ?? []);
+        $styleLead = AnimationFlow::STYLE_LEADS[$p->style] ?? AnimationFlow::STYLE_LEADS['realista'];
+
+        $imagePrompts = [];
+        $videoPrompts = [];
+        $narrations = [];
+
+        foreach ($storyboard as $idx => $sc) {
+            $num = sprintf('%03d', $idx + 1);
+            $action = trim((string) ($sc['action'] ?? ''));
+            $setting = trim((string) ($sc['setting'] ?? ''));
+            $camera = trim((string) ($sc['camera'] ?? 'cinematic camera motion'));
+            $voice = trim((string) ($sc['voiceover'] ?? ''));
+
+            // Prompt de Imagem em lote
+            $imgPrompt = "imagem {$num}: {$action}. {$setting}. {$styleLead} Aspect: {$p->aspect}";
+            $imagePrompts[] = $imgPrompt;
+
+            // Prompt de Animação em lote para Agente
+            $vidPrompt = "Animate imagem {$num} with Omni Flash, 10 seconds, {$camera}. Seamless motion, high cinematic realism.";
+            $videoPrompts[] = $vidPrompt;
+
+            if ($voice !== '') {
+                $narrations[] = "Cena {$num}: {$voice}";
+            }
+        }
+
+        $cleanNarration = implode("\n\n", array_map(fn($sc) => trim((string) ($sc['voiceover'] ?? '')), $storyboard));
+        $musicPrompt = $p->music_prompt ?: "cinematic historical documentary soundtrack, slow dramatic tension, orchestral strings, solemn brass, atmospheric, no lyrics";
+
+        return response()->json([
+            'ok' => true,
+            'title' => $p->title,
+            'aspect' => $p->aspect,
+            'scenesCount' => count($storyboard),
+            'blocks' => [
+                'images' => implode("\n\n", $imagePrompts),
+                'videos' => implode("\n\n", $videoPrompts),
+                'narration_by_scene' => implode("\n\n", $narrations),
+                'narration_clean' => $cleanNarration,
+                'music' => $musicPrompt,
+            ],
+            'instructions' => [
+                'flow_agent_step_1' => 'Cole o bloco de imagens no Agente do Google Flow para gerar todas as imagens em lote.',
+                'flow_agent_step_2' => 'Cole o bloco de vídeos no Agente para animar todas as imagens com Omni Flash (10s).',
+                'flow_agent_step_3' => 'Crie uma coleção com o nome do projeto no Flow e baixe o arquivo .zip.',
+                'reachyn_step_4' => 'Faça o upload do .zip no Reachyn em POST /api/animation/' . $p->id . '/import-collection para vincular todos os clipes de uma vez.',
+            ],
+        ]);
+    }
+
+    /** POST /api/animation/{id}/import-collection — sobe a coleção (.zip ou arquivos) gerada
+     *  fora (ex: Google Flow / Grok / Midjourney) e associa diretamente aos slots das cenas
+     *  por ordem numérica (001.mp4 -> cena 0, 002.mp4 -> cena 1, etc.) sem custo de geração. */
+    public function importCollection(Request $r, int $id): JsonResponse
+    {
+        $p = $this->project($r, $id);
+        $storyboard = (array) ($p->storyboard ?? []);
+        if (empty($storyboard)) {
+            return response()->json(['ok' => false, 'error' => 'Projeto sem storyboard definido.'], 422);
+        }
+
+        if (! $r->hasFile('file')) {
+            return response()->json(['ok' => false, 'error' => 'Envie o arquivo .zip da coleção (campo: file).'], 422);
+        }
+
+        // Teto do arquivo enviado: 600 MB (antes não havia limite nem tipo).
+        $r->validate(['file' => 'required|file|max:614400']);
+        $file = $r->file('file');
+        $ext = strtolower((string) ($file->guessExtension() ?: 'zip'));
+
+        $importedVideos = [];
+        $importedImages = [];
+
+        if ($ext === 'zip' || $file->getClientOriginalExtension() === 'zip') {
+            $zip = new \ZipArchive();
+            $res = $zip->open($file->getRealPath());
+            if ($res !== true) {
+                return response()->json(['ok' => false, 'error' => 'Não foi possível descompactar o arquivo .zip.'], 422);
+            }
+
+            // Lê as entradas DIRETO do .zip, sem extrair para o disco (auditoria de 2026-12-10): a
+            // extração cega aceitava bomba de compressão (poucos MB viram dezenas de GB), milhares
+            // de arquivos e atalhos (symlink) apontando para fora da pasta.
+            $maxArquivos = 120;
+            $maxPorArquivo = 300 * 1024 * 1024;   // 300 MB por clipe
+            $maxTotal = 1536 * 1024 * 1024;       // 1,5 GB descompactado
+            $entradas = [];
+            $total = 0;
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $st = $zip->statIndex($i);
+                $nome = (string) ($st['name'] ?? '');
+                $base = basename($nome);
+                $fExt = strtolower(pathinfo($base, PATHINFO_EXTENSION));
+                if ($nome === '' || str_ends_with($nome, '/') || str_starts_with($base, '.') || str_contains($nome, '__MACOSX/')
+                    || ! in_array($fExt, ['mp4', 'mov', 'webm', 'jpg', 'jpeg', 'png', 'webp'], true)) {
+                    continue;
+                }
+                $tam = (int) ($st['size'] ?? 0);
+                $total += $tam;
+                if ($tam <= 0 || $tam > $maxPorArquivo || $total > $maxTotal || count($entradas) >= $maxArquivos) {
+                    $zip->close();
+
+                    return response()->json(['ok' => false, 'error' => 'Coleção grande demais: até 120 arquivos, 300 MB por arquivo e 1,5 GB no total.'], 422);
+                }
+                $entradas[$i] = $nome;
+            }
+            // Ordenação natural pelo nome do arquivo (001.mp4, 002.mp4, etc.)
+            natcasesort($entradas);
+
+            $disco = \Illuminate\Support\Facades\Storage::disk('media');
+            foreach ($entradas as $i => $nome) {
+                $fExt = strtolower(pathinfo($nome, PATHINFO_EXTENSION));
+                $ehVideo = in_array($fExt, ['mp4', 'mov', 'webm'], true);
+                $fluxo = $zip->getStreamIndex($i);
+                if (! is_resource($fluxo)) {
+                    continue;
+                }
+                $name = 'reachyn/uploads/' . ($ehVideo ? 'video_' : 'image_') . (int) (microtime(true) * 1000) . '-' . bin2hex(random_bytes(3)) . '.' . $fExt;
+                $disco->put($name, $fluxo, 'public');
+                if (is_resource($fluxo)) {
+                    fclose($fluxo);
+                }
+                if ($ehVideo) {
+                    $importedVideos[] = $disco->url($name);
+                } else {
+                    $importedImages[] = $disco->url($name);
+                }
+            }
+            $zip->close();
+        } else {
+            // Upload de vídeo único
+            if (in_array($ext, ['mp4', 'mov'], true)) {
+                $url = StudioController::storeUploadedFile($file, $ext, 'video');
+                $importedVideos[] = $url;
+            } else {
+                return response()->json(['ok' => false, 'error' => 'Formato não suportado. Envie um .zip ou .mp4.'], 422);
+            }
+        }
+
+        $updatedCount = 0;
+        foreach ($storyboard as $i => &$sc) {
+            if (isset($importedVideos[$i])) {
+                $sc['video_url'] = $importedVideos[$i];
+                $sc['video_status'] = 'ready';
+                $updatedCount++;
+            }
+            if (isset($importedImages[$i])) {
+                $sc['keyframe_url'] = $importedImages[$i];
+                $sc['keyframe_status'] = 'ready';
+            }
+        }
+        unset($sc);
+
+        $p->update(['storyboard' => $storyboard]);
+
+        return response()->json([
+            'ok' => true,
+            'imported_videos' => count($importedVideos),
+            'imported_images' => count($importedImages),
+            'scenes_updated' => $updatedCount,
+            'project' => $p->fresh(),
+        ]);
     }
 
     /** POST /api/animation/{id}/auto — MODO AUTOMÁTICO DESATIVADO (2026-07-18): já entrou em loop

@@ -18,33 +18,37 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // ORG cliente-zero (dogfooding RedFoxCode) — plano interno 'unlimited' + exempt (não debita).
+        // ORG cliente-zero (organização inicial) — plano interno 'unlimited' + exempt (não debita).
         $redfoxOrg = Organization::firstOrCreate(
             ['slug' => 'redfox-org'],
-            ['name' => 'RedFoxCode', 'plan' => 'unlimited', 'billing_status' => 'exempt'],
+            ['name' => 'Minha organização', 'plan' => 'unlimited', 'billing_status' => 'exempt'],
         );
 
         // Primeira MARCA da org (conteúdo).
         $redfox = Tenant::firstOrCreate(
             ['slug' => 'redfox'],
-            ['name' => 'RedFoxCode', 'organization_id' => $redfoxOrg->id],
+            ['name' => 'Minha marca', 'organization_id' => $redfoxOrg->id],
         );
 
-        // Operador único (Luciano) — acessa o painel /admin.
-        // email_verified_at: o User é MustVerifyEmail, então SEM isto o seeder cria uma conta que
-        // não passa do "Verifique seu e-mail" — e em dev não há SMTP pra receber o link. Conta
-        // semeada = confiável por definição (quem roda o seeder já é dono do banco).
-        User::firstOrCreate(
-            ['email' => 'lrdeoliveira@live.com'],
-            [
-                'name' => 'Luciano',
-                'organization_id' => $redfoxOrg->id,
-                'tenant_id' => $redfox->id,
-                'role' => 'operator',
-                'password' => Hash::make('change-me'),
-                'email_verified_at' => now(),
-            ],
-        );
+        // Operador inicial — acessa o painel /admin. Só é criado quando SEED_OPERATOR_EMAIL e
+        // SEED_OPERATOR_PASSWORD estão definidos no .env (nenhuma credencial padrão no repositório).
+        // email_verified_at: o User é MustVerifyEmail, então SEM isto a conta semeada não passaria do
+        // "Verifique seu e-mail" — e em dev não há SMTP pra receber o link.
+        $emailOperador = (string) env('SEED_OPERATOR_EMAIL', '');
+        $senhaOperador = (string) env('SEED_OPERATOR_PASSWORD', '');
+        if ($emailOperador !== '' && $senhaOperador !== '') {
+            User::firstOrCreate(
+                ['email' => $emailOperador],
+                [
+                    'name' => 'Operador',
+                    'organization_id' => $redfoxOrg->id,
+                    'tenant_id' => $redfox->id,
+                    'role' => 'operator',
+                    'password' => Hash::make($senhaOperador),
+                    'email_verified_at' => now(),
+                ],
+            );
+        }
 
         // Prompts (🎬 Roteiristas + 🎥 Diretores) da aba Prompts. Precisa rodar DEPOIS do tenant
         // acima: as migrations que os criam rodam antes de existir tenant e pulam pra sempre —

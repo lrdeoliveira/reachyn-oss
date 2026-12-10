@@ -7,18 +7,17 @@
 // escolhidos na tela, como na geração de personagem. Salva via PATCH /api/scenarios/{id}.
 
 import { useEffect, useState } from "react";
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { HistoricoDeVersoes } from "@/components/HistoricoDeVersoes";
 import { sfetch, Console, type GenModelInfo } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { Sparkles, ImageIcon, Save } from "lucide-react";
+import { INP } from "@/components/ui/Etapas";
 
 type Dict = Record<string, unknown>;
 type Scenario = { id: number; name: string; description?: string | null; spec?: Dict | null; image_model?: string | null; image_url?: string | null };
 
-const inputStyle: React.CSSProperties = {
-  width: "100%", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)",
-  borderRadius: 8, padding: "8px 10px", fontSize: ".88rem", fontFamily: "inherit",
-};
+const inputStyle: React.CSSProperties = INP;
 
 /** Lê a ficha JSON da persona. Tolerante: o modelo às vezes embrulha em ```json ou solta um
  *  parágrafo antes — o que importa é o objeto no meio. */
@@ -123,7 +122,7 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
       // executa o binário no host: com o web em container isso era 403 "motor local desativado".
       const res = await sfetch("/api/characters/persona-chat", {
         method: "POST",
-        body: JSON.stringify({ persona: "Arquiteto de Cenário", message: `PREMISSA: ${premissa.trim()}`, json: true }),
+        body: JSON.stringify({ persona: "Arquiteto de Cenário", message: `PREMISSA: ${premissa.trim()}`, json: true, textModel: modeloEscolhido("text") || undefined }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || !j?.ok) {
@@ -246,8 +245,9 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
         <textarea value={premissa} onChange={(e) => setPremissa(e.target.value)} disabled={gerando} rows={2}
           placeholder="Ex.: o posto de gasolina em ruínas onde a caçadora reencontra o vilão ao crepúsculo"
           style={{ ...inputStyle, resize: "vertical", marginBottom: 8 }} />
-        <button type="button" className="btn ok" onClick={arquiteto} disabled={gerando}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 16px" }}>
+        <Modelo kind="text" style={{ marginBottom: 8 }} />
+        <button type="button" className="btn ok auto" onClick={arquiteto} disabled={gerando}
+         >
           {gerando ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Sparkles size={15} />}
           {gerando ? "Montando…" : "Arquiteto preenche"}
         </button>
@@ -339,13 +339,13 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
             {["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </label>
-        <button type="button" className="btn edit" onClick={gerarImagem} disabled={gerandoImg || salvando}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+        <button type="button" className="btn edit auto" onClick={gerarImagem} disabled={gerandoImg || salvando}
+         >
           {gerandoImg ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <ImageIcon size={15} />}
           {gerandoImg ? "Gerando…" : "Gerar imagem"}
         </button>
-        <button type="button" className="btn ok" onClick={salvar} disabled={salvando || gerandoImg}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 7, padding: "10px 20px" }}>
+        <button type="button" className="btn ok auto" onClick={salvar} disabled={salvando || gerandoImg}
+         >
           {salvando ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Save size={15} />}
           {salvando ? "Salvando…" : "Salvar"}
         </button>

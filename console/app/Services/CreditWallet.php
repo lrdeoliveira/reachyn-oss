@@ -40,7 +40,7 @@ class CreditWallet
     {
         if (($org->billing_status ?? null) === 'exempt') {
             // Exempt NÃO cobra, mas REGISTRA (delta 0 + custo-que-seria no meta) — é o que permite
-            // monitorar o consumo das contas internas/dogfooding no extrato (pedido Luciano 2026-07-10).
+            // monitorar o consumo das contas internas/dogfooding no extrato (pedido dono 2026-07-10).
             return $this->logExempt($org, -abs($amount), $type, $opts);
         }
 

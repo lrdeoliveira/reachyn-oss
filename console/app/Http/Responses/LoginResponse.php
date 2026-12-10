@@ -5,7 +5,7 @@ namespace App\Http\Responses;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse as Contract;
 use Filament\Facades\Filament;
 
-// Pós-login: o painel do CLIENTE (id "app") cai direto no Studio na RAIZ (app.reachyn.agency/),
+// Pós-login: o painel do CLIENTE (id "app") cai direto no Studio na RAIZ (app.example.com/),
 // servido na MESMA origem pelo Next.js — NÃO no painel Filament /app.
 // O OPERADOR (painel "admin") segue pro painel normalmente.
 class LoginResponse implements Contract

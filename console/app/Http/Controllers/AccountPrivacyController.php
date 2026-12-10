@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Hash;
  * e excluir a conta (eliminação, art. 18 VI), além do contato do Encarregado.
  *
  * A "conta" é a Organization do usuário logado. Exclusão exige tripla confirmação
- * (senha + slug + ciência), espelhando o padrão do Nexusyn.
+ * (senha + slug + ciência), espelhando o padrão de outro produto.
  */
 class AccountPrivacyController extends Controller
 {

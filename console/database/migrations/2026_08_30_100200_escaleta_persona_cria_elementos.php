@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * "📝 Escaleta" v3 — o roteiro passa a criar também os ELEMENTOS (objetos de cena) que a história
- * pede, fechando o trio personagem/cenário/elemento. Pedido do Luciano (2026-08-30): a ordem do
+ * pede, fechando o trio personagem/cenário/elemento. pedido do dono (2026-08-30): a ordem do
  * fluxo é roteiro → personagens → cenários → elementos → montagem, e o roteiro tem de derivar as
  * TRÊS fichas sozinho. O elemento já era o elo que faltava: a `scenes.element_ids` existia e
  * nunca era preenchida pelo plano, então o carro da cena 7 nunca era o carro da cena 2 a não ser

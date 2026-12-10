@@ -3,9 +3,9 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
-// Reestrutura da escada de planos (2026-06-27): novo Starter barato (R$30) + nomes deslizam pra cima.
-//   Antes: starter($39/4500) · pro($99/12000) · studio($269/30000)
-//   Agora: starter(R$30/600) · pro(R$100/2000) · studio(R$250/5000) · enterprise(R$600/12000)
+// Reestrutura da escada de planos (2026-06-27): novo Starter barato + nomes deslizam pra cima.
+//   Antes: starter/4500 · pro/12000 · studio/30000 (créditos)
+//   Agora: starter/600 · pro/2000 · studio/5000 · enterprise/12000 (créditos)
 // As ORGS existentes deslizam um degrau pra PRESERVAR a capacidade (vídeo/veo) que já tinham —
 // senão um 'studio' antigo (tinha Veo) viraria o novo 'studio' (sem Veo). Saldo é rollover (já
 // preservado, independe do plano). Ordem dos updates evita cascata (renomear de cima pra baixo).

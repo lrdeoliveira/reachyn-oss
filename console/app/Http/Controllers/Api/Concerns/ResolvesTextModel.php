@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Log;
 trait ResolvesTextModel
 {
     /** Slug default do texto premium quando o cliente não escolhe. */
-    private static string $textDefault = 'txt-equilibrado';
+    private static string $textDefault = 'txt-google-flash';
 
     /**
      * Resolve o modelo de texto escolhido (request `textModel`) validado pro plano; fallback default.
@@ -38,7 +38,8 @@ trait ResolvesTextModel
             return $escolhido;
         }
 
-        $padrao = GenModel::resolveSelectable(self::$textDefault, 'text', $plan);
+        $padrao = GenModel::resolveSelectable(self::$textDefault, 'text', $plan)
+            ?? GenModel::resolveSelectable('txt-equilibrado', 'text', $plan);
         if ($padrao && ! $padrao->is_unstable) {
             return $padrao;
         }
@@ -54,10 +55,35 @@ trait ResolvesTextModel
             ->first() ?? $padrao;
     }
 
+    /**
+     * Pedaço do payload do engine com o modelo de texto ESCOLHIDO na tela: `['gen_lines' => …]`.
+     * Sem `textModel` no pedido devolve [] — o engine segue no padrão dele, como sempre foi nas
+     * rotas que não tinham seletor (plano do filme, ganchos, batidas, prompts de mídia).
+     *
+     * @return array<string, mixed>
+     */
+    private function textLinesFor(Request $r): array
+    {
+        if (trim((string) $r->input('textModel')) === '') {
+            return [];
+        }
+        $lines = $this->textGenLines(GenModel::resolveSelectable($r->input('textModel'), 'text', $r->user()?->tenant?->plan));
+
+        return $lines === [] ? [] : ['gen_lines' => $lines];
+    }
+
     /** `gen_lines` com a line de texto do modelo (payload engine); [] quando não resolvido. */
     private function textGenLines(?GenModel $gm): array
     {
-        return $gm ? ['text' => ['model' => (string) $gm->provider_model_id]] : [];
+        if (! $gm) {
+            return [];
+        }
+        $line = ['model' => (string) $gm->provider_model_id];
+        if (($p = trim((string) $gm->provider)) !== '') {
+            $line['primary'] = $p;
+        }
+
+        return ['text' => $line];
     }
 
     /**

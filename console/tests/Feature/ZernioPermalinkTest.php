@@ -114,11 +114,11 @@ class ZernioPermalinkTest extends TestCase
         // O Reddit devolve o permalink como CAMINHO. Gravado cru, o href do arquivo apontaria pro
         // NOSSO domínio e o cliente clicaria num 404 — pior que não ter link, porque parece funcionar.
         Http::fake(['*/posts' => Http::response(['post' => ['_id' => 'p1', 'platforms' => [
-            ['platform' => 'reddit', 'platformPostUrl' => '/r/redfoxcode/comments/1vf860s/x/'],
+            ['platform' => 'reddit', 'platformPostUrl' => '/r/exemplo/comments/1vf860s/x/'],
         ]]])]);
 
         $this->assertSame(
-            'https://www.reddit.com/r/redfoxcode/comments/1vf860s/x/',
+            'https://www.reddit.com/r/exemplo/comments/1vf860s/x/',
             app(ZernioService::class)->createPost('reddit', 'acc1', 'oi')['url']
         );
     }

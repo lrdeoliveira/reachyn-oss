@@ -39,14 +39,13 @@ export function GalleryPicker({ onPick, onClose, kind = "image" }: { onPick: (ur
           <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>
             {kind === "all" ? "Escolher da galeria" : tipo === "video" ? "Escolher vídeo da galeria" : "Escolher imagem da galeria"}
           </strong>
-          <button className="btn edit" style={{ flex: "none", padding: "6px 12px" }} onClick={onClose}>Fechar</button>
+          <button className="btn edit sm" onClick={onClose}>Fechar</button>
         </div>
         {kind === "all" && (
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
             {([["image", "🖼️ Imagens"], ["video", "🎬 Vídeos"]] as const).map(([k, rotulo]) => (
               <button key={k} type="button" onClick={() => setAba(k)}
-                className={aba === k ? "btn ok" : "btn edit"}
-                style={{ flex: "none", padding: "6px 14px", fontSize: ".82rem" }}>
+                className={aba === k ? "chip on" : "chip"}>
                 {rotulo}{!loading && ` (${contagem(k)})`}
               </button>
             ))}

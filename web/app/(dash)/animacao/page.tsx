@@ -1,0 +1,135 @@
+"use client";
+
+// 🕺 ANIMAÇÃO (2026-12-05) — personagem 3D do Reachyn ganha movimento no Motiva Studio.
+//
+// O Motiva roda na VPS junto do Reachyn; é 100% estático: não tem API nem carrega modelo por link
+// (só pelo botão de upload dele), e bloqueia iframe. Por isso o caminho é em 3 passos de arquivo:
+// baixar o .glb daqui → animar no Motiva (abre em nova aba) → subir o .glb animado de volta. O
+// upload usa o mesmo /api/mesh-upload da aba 3D, que guarda o arquivo como veio (esqueleto e
+// clipes intactos) e publica na Galeria; a malha anterior continua na Galeria.
+
+import { useCallback, useEffect, useState } from "react";
+import { sfetch } from "@/lib/api";
+import { useToast } from "@/components/ui/Toast";
+
+type Item = { tipo: "character" | "element"; id: number; nome: string; thumb: string | null; mesh: string };
+type Row = { id: number; name: string; mesh_url?: string | null; base_url?: string | null; image_url?: string | null };
+
+const CHAVE_URL = "reachyn.motiva.endereco";
+const URL_PADRAO = "https://motiva.example.com/studio/#upload";
+
+export default function AnimacaoPage() {
+  const toast = useToast();
+  const [itens, setItens] = useState<Item[] | null>(null);
+  const [sel, setSel] = useState<Item | null>(null);
+  const [motiva, setMotiva] = useState(URL_PADRAO);
+  const [subindo, setSubindo] = useState(false);
+
+  useEffect(() => { const u = localStorage.getItem(CHAVE_URL); if (u) setMotiva(u); }, []);
+
+  const carregar = useCallback(async () => {
+    const [rc, re] = await Promise.all([sfetch("/api/characters"), sfetch("/api/elements")]);
+    const jc = await rc.json().catch(() => []);
+    const je = await re.json().catch(() => []);
+    const lista = (j: unknown) => (Array.isArray(j) ? j : (j as { data?: Row[] })?.data ?? []) as Row[];
+    const out: Item[] = [
+      ...lista(jc).filter((c) => c.mesh_url).map((c) => ({ tipo: "character" as const, id: c.id, nome: c.name, thumb: c.base_url ?? null, mesh: c.mesh_url as string })),
+      ...lista(je).filter((e) => e.mesh_url).map((e) => ({ tipo: "element" as const, id: e.id, nome: e.name, thumb: e.image_url ?? null, mesh: e.mesh_url as string })),
+    ];
+    setItens(out);
+    // ?item=character:12 — vem do botão "Animar" da aba 3D: já abre com esse item escolhido.
+    const pedido = new URLSearchParams(window.location.search).get("item");
+    setSel((s) => (s ? out.find((x) => x.tipo === s.tipo && x.id === s.id) ?? null
+      : out.find((x) => `${x.tipo}:${x.id}` === pedido) ?? out[0] ?? null));
+  }, []);
+  useEffect(() => { carregar().catch(() => { setItens([]); toast.err("Não foi possível carregar seus personagens e modelos. Recarregue a página."); }); }, [carregar]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function salvarUrl(u: string) {
+    setMotiva(u);
+    localStorage.setItem(CHAVE_URL, u);
+  }
+
+  async function subir(f: File) {
+    if (!sel) return;
+    if (!f.name.toLowerCase().endsWith(".glb")) return toast.err("Envie o arquivo .glb que o Motiva baixou.");
+    setSubindo(true);
+    try {
+      const fd = new FormData();
+      fd.append("tipo", sel.tipo);
+      fd.append("id", String(sel.id));
+      fd.append("file", f);
+      const r = await sfetch("/api/mesh-upload", { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d?.ok) return toast.err(d?.error || d?.message || "Não foi possível enviar o arquivo.");
+      toast.ok(`${sel.nome} animado — está na Galeria e na aba 3D.`);
+      await carregar();
+    } finally {
+      setSubindo(false);
+    }
+  }
+
+  const passo = (n: number, titulo: string, filho: React.ReactNode) => (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <div className="body" style={{ gap: 10 }}>
+        <strong>{n}. {titulo}</strong>
+        {filho}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <h1 className="h1">Animação</h1>
+      <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+        <p className="sub" style={{ margin: 0 }}>Dê movimento a um personagem 3D no Motiva Studio e traga o resultado de volta.</p>
+        <a className="btn sm" href={motiva} target="_blank" rel="noopener noreferrer"
+          title="Abre o Motiva Studio numa nova aba"
+          style={{ marginLeft: "auto" }}>🕺 Abrir o Motiva ↗</a>
+      </div>
+
+      {itens === null && <p className="sub">Carregando…</p>}
+      {itens && itens.length === 0 && (
+        <div className="empty">Nenhum personagem com modelo 3D ainda. Crie um na aba <a href="/3d">3D</a>.</div>
+      )}
+
+      {itens && itens.length > 0 && (
+        <>
+          {passo(1, "Escolha o personagem e baixe o modelo", (
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <select value={sel ? `${sel.tipo}:${sel.id}` : ""}
+                onChange={(e) => setSel(itens.find((x) => `${x.tipo}:${x.id}` === e.target.value) ?? null)}
+                style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".86rem" }}>
+                {itens.map((x) => <option key={`${x.tipo}:${x.id}`} value={`${x.tipo}:${x.id}`}>{x.nome}{x.tipo === "element" ? " (elemento)" : ""}</option>)}
+              </select>
+              {sel && <a className="btn ok auto" href={sel.mesh} download={`${sel.nome}.glb`}>⬇️ Baixar .glb</a>}
+            </div>
+          ))}
+
+          {passo(2, "Anime no Motiva Studio", (
+            <>
+              <p className="txt" style={{ color: "var(--muted)", fontSize: ".82rem", margin: 0 }}>
+                No Motiva, clique em <b>Enviar personagem</b>, escolha o .glb baixado, escolha as animações e clique em <b>Baixar</b> (formato GLB).
+              </p>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                <a className="btn ok auto" href={motiva} target="_blank" rel="noopener noreferrer">🕺 Abrir o Motiva</a>
+                <details>
+                  <summary className="txt" style={{ cursor: "pointer", fontSize: ".78rem", color: "var(--muted)" }}>Endereço do Motiva</summary>
+                  <input value={motiva} onChange={(e) => salvarUrl(e.target.value)}
+                    style={{ marginTop: 6, width: 320, background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "7px 10px", fontSize: ".8rem" }} />
+                </details>
+              </div>
+            </>
+          ))}
+
+          {passo(3, "Envie o modelo animado", (
+            <label className="btn ok auto" style={{ alignSelf: "flex-start", cursor: subindo ? "wait" : "pointer" }}>
+              {subindo ? "Enviando…" : "⬆️ Enviar .glb animado"}
+              <input type="file" accept=".glb,model/gltf-binary" hidden disabled={subindo || !sel}
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void subir(f); }} />
+            </label>
+          ))}
+        </>
+      )}
+    </>
+  );
+}

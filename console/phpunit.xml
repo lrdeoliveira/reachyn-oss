@@ -24,6 +24,7 @@
              RefreshDatabase; a memória acumula. Fixar aqui vale mais que no CI: o mesmo comando
              passa na máquina de quem desenvolve e no runner. -->
         <ini name="memory_limit" value="1G"/>
+        <env name="REACHYN_MOSTRAR_PRECOS" value="true"/>
         <env name="APP_ENV" value="testing"/>
         <!-- Chave FIXA só do ambiente de teste (não protege nada real): sem ela todo Feature
              test morre em "No application encryption key has been specified". -->

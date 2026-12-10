@@ -18,7 +18,7 @@ use Tests\TestCase;
  *
  * ⚠️ METADE DESTES TESTES TRAVA O *FAIL-OPEN*, e isso é de propósito. O scope NÃO filtra para
  * operador/CLI/job/webhook — quem "consertar" isso achando que é vazamento derruba o painel
- * /admin (que é cross-tenant por definição), os jobs de fila e os webhooks do Stripe, que rodam
+ * /admin (que é cross-tenant por definição), os jobs de fila e os webhooks, que rodam
  * sem sessão. O controle primário é o controller; este scope é rede de segurança.
  */
 class TenantIsolationTest extends TestCase

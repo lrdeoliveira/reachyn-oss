@@ -196,6 +196,31 @@ class AnimationSceneJob implements ShouldQueue
             $flow->patchScene($p, $this->index, ['video_stage' => 'lipsync_falhou']);
         }
 
+        // 2.5) 🎥 Plano-sequência: a câmera é escrita por quem VIU o quadro inicial e o final
+        // (/v1/transition). Texto guardado na cena: a retomada reusa e a tela pode mostrar. Sem
+        // resposta, o clipe sai com a câmera do roteiro que já está em $clip['prompt'].
+        $transicao = $clip['transicao'] ?? null;
+        unset($clip['transicao']); // peça do console, não vai para o /v1/filmclip
+        if (is_array($transicao) && ($clip['endImageUrl'] ?? '') !== '') {
+            $camera = $resume ? trim((string) ($sc['transition_prompt'] ?? '')) : '';
+            if ($camera === '') {
+                $res = $engine()->timeout(120)->post('/v1/transition', [
+                    'imageUrl' => (string) $clip['imageUrl'],
+                    'endImageUrl' => (string) $clip['endImageUrl'],
+                    'hint' => (string) ($transicao['contexto'] ?? ''),
+                ]);
+                $camera = $res->successful() ? trim((string) $res->json('prompt')) : '';
+                if ($camera !== '') {
+                    $flow->patchScene($p, $this->index, ['transition_prompt' => $camera]);
+                } else {
+                    Log::warning('AnimationSceneJob: transição sem texto — segue com a câmera do roteiro', ['project' => $this->projectId, 'i' => $this->index, 'status' => $res->status()]);
+                }
+            }
+            if ($camera !== '') {
+                $clip['prompt'] = AnimationFlow::promptDoClipe((string) ($transicao['acao'] ?? ''), $camera, (string) ($transicao['trava'] ?? ''));
+            }
+        }
+
         // 3) i2v do keyframe (mudo). Diálogo longo pede o clipe de 10s (menos freeze-frame no mux).
         if ($audioDur > 5.5) {
             $clip['duration'] = '10';

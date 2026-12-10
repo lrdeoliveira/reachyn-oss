@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tool;
 
 #[Name('reachyn_generate_music')]
-#[Description('Gera uma faixa de música no Reachyn (MiniMax). ASSÍNCRONO: retorna draftId na hora; use reachyn_check_media com esse draftId depois de alguns instantes pra pegar a URL final.')]
+#[Description('Gera uma faixa de música no Reachyn. ASSÍNCRONO: retorna draftId na hora; use reachyn_check_media com esse draftId depois de alguns instantes pra pegar a URL final.')]
 class GenerateMusicTool extends Tool
 {
     use CallsStudioController;

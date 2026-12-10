@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -22,6 +23,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateFilmKeyframeJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $timeout = 420;

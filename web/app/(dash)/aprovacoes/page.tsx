@@ -1,7 +1,9 @@
 "use client";
 
 import { RichTextArea } from "@/components/RichTextArea";
+import { confirmar } from "@/components/ui/Dialogo";
 import { Modal } from "@/components/ui/Modal";
+import { useToast } from "@/components/ui/Toast";
 import { SkeletonCards } from "@/components/ui/Spinner";
 import { sfetch } from "@/lib/api";
 import { useEffect, useState } from "react";
@@ -21,11 +23,14 @@ export default function AprovacoesPage() {
   const [loading, setLoading] = useState(true);
   // Peça aberta para visualização (texto completo + mídia ampliada).
   const [view, setView] = useState<Approval | null>(null);
+  const [agindo, setAgindo] = useState<number | null>(null);
+  const toast = useToast();
 
   async function load() {
     setLoading(true);
     try {
       const r = await sfetch("/api/approvals");
+      if (!r.ok) throw new Error(`o servidor respondeu ${r.status}`);
       const d = await r.json();
       setItems(Array.isArray(d) ? d.filter((a: Approval) => a.status === "pendente") : []);
       setErr(null);
@@ -41,9 +46,27 @@ export default function AprovacoesPage() {
     return () => clearInterval(t);
   }, []);
 
-  async function act(id: number, action: "approve" | "reject") {
-    await sfetch(`/api/approvals/${id}/${action}`, { method: "POST" }).catch(() => {});
-    setItems((prev) => prev.filter((i) => i.id !== id));
+  // Aprovar PUBLICA nas redes e rejeitar descarta: os dois pedem confirmação, travam o card
+  // enquanto a chamada roda e só tiram a peça da fila se o servidor confirmou (antes a falha era
+  // engolida e a peça sumia da tela como se tivesse dado certo).
+  async function act(it: Approval, action: "approve" | "reject") {
+    if (agindo) return;
+    const nome = it.keyword || "esta peça";
+    const ok = action === "approve"
+      ? await confirmar(`Aprovar "${nome}"?\n\nA peça é publicada AGORA nas redes conectadas. Publicação não tem desfazer.`, { confirmar: "Aprovar e publicar" })
+      : await confirmar(`Rejeitar "${nome}"?\n\nA peça sai da fila de aprovação.`, { perigo: true, confirmar: "Rejeitar" });
+    if (!ok) return;
+    setAgindo(it.id);
+    try {
+      const r = await sfetch(`/api/approvals/${it.id}/${action}`, { method: "POST" });
+      if (!r.ok) throw new Error(String(r.status));
+      setItems((prev) => prev.filter((i) => i.id !== it.id));
+      toast.ok(action === "approve" ? "Peça aprovada." : "Peça rejeitada.");
+    } catch {
+      toast.err(action === "approve" ? "Não foi possível aprovar. A peça continua na fila; tente de novo." : "Não foi possível rejeitar. Tente de novo.");
+    } finally {
+      setAgindo(null);
+    }
   }
 
   // Reflete a edição salva na lista (e no modal aberto), sem recarregar tudo.
@@ -60,7 +83,7 @@ export default function AprovacoesPage() {
       {err && <div className="err">Não consegui carregar a fila: {err}.</div>}
       {loading && items.length === 0 && !err && <SkeletonCards n={3} />}
       {!loading && items.length === 0 && !err && (
-        <div className="empty">Nenhuma peça na fila agora. Crie conteúdo em Conteúdo/Mídia e envie para aprovação. ✨</div>
+        <div className="empty">Nenhuma peça na fila agora. Crie uma imagem ou um vídeo no menu Criar e envie para aprovação. ✨</div>
       )}
 
       <div className="grid">
@@ -78,11 +101,11 @@ export default function AprovacoesPage() {
               {it.preview_text && (
                 <p className="txt" style={{ whiteSpace: "pre-wrap", maxHeight: 96, overflow: "hidden", maskImage: "linear-gradient(180deg,#000 60%,transparent)", WebkitMaskImage: "linear-gradient(180deg,#000 60%,transparent)" }}>{it.preview_text}</p>
               )}
-              <button className="btn edit" style={{ alignSelf: "flex-start", padding: "5px 12px", marginTop: 2 }} onClick={() => setView(it)}>👁 Visualizar / editar</button>
+              <button className="btn edit xs" style={{ alignSelf: "flex-start", marginTop: 2 }} onClick={() => setView(it)}>👁 Visualizar / editar</button>
             </div>
             <div className="acts">
-              <button className="btn ok" onClick={() => act(it.id, "approve")}>Aprovar</button>
-              <button className="btn no" onClick={() => act(it.id, "reject")}>Rejeitar</button>
+              <button className="btn ok" disabled={agindo !== null} onClick={() => act(it, "approve")}>{agindo === it.id ? "Enviando…" : "Aprovar"}</button>
+              <button className="btn no" disabled={agindo !== null} onClick={() => act(it, "reject")}>Rejeitar</button>
             </div>
           </article>
         ))}
@@ -126,8 +149,8 @@ function EditModal({ item, onClose, onSaved }: { item: Approval; onClose: () => 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 10 }}>
         <strong style={{ fontSize: "1.05rem", color: "var(--peach)" }}>Revisar peça</strong>
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn ok" style={{ flex: "none", padding: "6px 14px" }} disabled={busy || !dirty} onClick={salvar}>{busy ? "Salvando…" : "💾 Salvar"}</button>
-          <button className="btn edit" style={{ flex: "none", padding: "6px 12px" }} onClick={onClose}>Fechar</button>
+          <button className="btn ok sm" disabled={busy || !dirty} onClick={salvar}>{busy ? "Salvando…" : "💾 Salvar"}</button>
+          <button className="btn edit sm" onClick={onClose}>Fechar</button>
         </div>
       </div>
 

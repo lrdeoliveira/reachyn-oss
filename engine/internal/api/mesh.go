@@ -2,7 +2,7 @@
 // e âncora de ângulo renderizadas do .glb do asset, SEM Blender aberto e sem agente.
 //
 // Topologia igual ao mmx-bridge/ComfyUI: o Blender é app do macOS (GPU Metal), roda no HOST;
-// o engine chama o sidecar via BLENDER_BRIDGE_URL (host.docker.internal:3922) e persiste os
+// o engine chama o sidecar via BLENDER_BRIDGE_URL e persiste os
 // bytes no Scality via ffmpeg-service (/persist-bytes — safe_fetch não alcança o host, e nem
 // deve: anti-SSRF). Quem valida DONO da malha é o console (mesh_url sai do banco, nunca do
 // cliente); aqui só se valida receita e se repassa.
@@ -22,7 +22,7 @@ import (
 )
 
 // meshReceitas — allowlist local (espelho da do bridge): nome fora daqui nem sai do engine.
-var meshReceitas = map[string]bool{"turntable": true, "direcoes": true, "angulo": true, "limpar": true}
+var meshReceitas = map[string]bool{"turntable": true, "direcoes": true, "angulo": true, "limpar": true, "previz": true}
 
 // bridgeArq — um arquivo devolvido pelo blender-bridge, já decodificado.
 type bridgeArq struct {
@@ -87,7 +87,7 @@ func bridgeReceita(ctx context.Context, receita, meshURL string, params map[stri
 }
 
 // meshRender — POST /v1/mesh/render {meshUrl, receita, params?} → {files: [{name, url, mime}]}.
-// Síncrono como o resto do FoxAssets local: turntable de 72 frames leva ~30s no Mac; o teto
+// Síncrono como o resto do FoxAssets local: turntable de 72 frames leva ~30s no máquina local; o teto
 // de 8min cobre malha pesada com folga.
 func (s *Server) meshRender(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -102,7 +102,7 @@ func (s *Server) meshRender(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "receita desconhecida"})
 		return
 	}
-	if strings.TrimSpace(in.MeshURL) == "" {
+	if strings.TrimSpace(in.MeshURL) == "" && in.Receita != "previz" {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "meshUrl obrigatória"})
 		return
 	}

@@ -13,21 +13,14 @@ import { useToast } from "@/components/ui/Toast";
 import { Engine, Console, Sprite, ApiError, type GenModelInfo } from "@/lib/api";
 import { Wand2, Save, Check, Grid3x3 } from "lucide-react";
 import { ComfyStatus, useComfy } from "@/components/ComfyStatus";
-import { marcaMotor, nomeModelo } from "@/lib/motor";
+import { rotuloModelo as rotuloBase } from "@/lib/motor";
 import { ASSET_KINDS, GAME_STYLE_LABELS, assetPrompt, type AssetKind } from "@/lib/gameAssets";
+import { INP, SEL } from "@/components/ui/Etapas";
 
 const IMAGE_PREF = ["img-pro", "img-criativo", "img-ultra"]; // prancha/tileset pedem disciplina de layout → pro primeiro
 
-const selectStyle: React.CSSProperties = {
-  background: "var(--bg2)",
-  color: "var(--text)",
-  border: "1px solid var(--line2)",
-  borderRadius: 10,
-  padding: "10px 12px",
-  fontSize: ".9rem",
-  fontFamily: "inherit",
-};
-const inputStyle: React.CSSProperties = { ...selectStyle };
+const selectStyle: React.CSSProperties = SEL;
+const inputStyle: React.CSSProperties = INP;
 const fieldLabel: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5 };
 const capText: React.CSSProperties = { color: "var(--muted)", fontSize: ".78rem" };
 
@@ -38,7 +31,7 @@ function pick(models: GenModelInfo[], prefs: string[]): string {
 
 function rotuloModelo(m: GenModelInfo): string {
   const custo = m.cost_credits != null ? ` · ${m.cost_credits} cr` : "";
-  return `${marcaMotor(m)} · ${nomeModelo(m)}${custo}${m.is_unstable ? " ⚠️" : ""}`;
+  return `${rotuloBase(m)}${custo}${m.is_unstable ? " ⚠️" : ""}`;
 }
 
 export function AssetStudio() {
@@ -113,7 +106,7 @@ export function AssetStudio() {
     try {
       await Sprite.assetGallery(resultado, tema.trim().slice(0, 50) || info.label);
       setSalvo(true);
-      toast.ok("Salvo no acervo — o asset está na Galeria.");
+      toast.ok("Salvo na Galeria.");
     } catch (e) {
       toast.err(e instanceof ApiError ? e.message : "Erro ao salvar na Galeria.");
     } finally {
@@ -134,12 +127,7 @@ export function AssetStudio() {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {(Object.entries(ASSET_KINDS) as [AssetKind, (typeof ASSET_KINDS)[AssetKind]][]).map(([k, v]) => (
               <button key={k} type="button" onClick={() => trocarTipo(k)} disabled={busy} title={v.hint}
-                style={{
-                  padding: "6px 13px", borderRadius: 999, fontSize: ".82rem", cursor: "pointer",
-                  border: `1px solid ${kind === k ? "var(--red)" : "var(--line2)"}`,
-                  background: kind === k ? "rgba(226,74,49,.16)" : "var(--bg2)",
-                  color: kind === k ? "var(--text)" : "var(--muted)",
-                }}>
+                className={kind === k ? "chip on" : "chip"}>
                 {v.label}
               </button>
             ))}
@@ -190,7 +178,7 @@ export function AssetStudio() {
               </label>
             )}
             <button type="button" className="btn ok" onClick={gerar} disabled={busy}
-              style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+             >
               {busy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Wand2 size={15} />}
               {resultado ? "Regerar asset" : "Gerar asset"}
             </button>
@@ -233,13 +221,13 @@ export function AssetStudio() {
                   <Check size={14} /> Salvo na Galeria
                 </span>
               ) : (
-                <button type="button" className="btn ok" onClick={salvar} disabled={salvando}
-                  style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }}>
+                <button type="button" className="btn ok sm" onClick={salvar} disabled={salvando}
+                 >
                   {salvando ? <span className="spinner" style={{ width: 12, height: 12 }} /> : <Save size={14} />}
                   Salvar no acervo
                 </button>
               )}
-              <a className="btn" href={resultado} target="_blank" rel="noreferrer" style={{ fontSize: ".8rem", textDecoration: "none" }}>abrir arquivo</a>
+              <a className="btn sm" href={resultado} target="_blank" rel="noreferrer">abrir arquivo</a>
             </div>
           </div>
         </div>

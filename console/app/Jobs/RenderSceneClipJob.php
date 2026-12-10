@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\GenModel;
@@ -32,6 +33,7 @@ use Illuminate\Support\Facades\Log;
  */
 class RenderSceneClipJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // O i2v leva minutos e o engine ainda faz o poll do provedor; a fluidez soma o pós-processo.
@@ -60,6 +62,7 @@ class RenderSceneClipJob implements ShouldQueue
         $res = EngineClient::make(840)->post('/v1/video', $this->payload);
         $url = $this->engineUrlOrRetry($res, 'RenderSceneClipJob', ['draft' => $this->draftId, 'index' => $this->index]);
         if ($url === '') {
+            $this->markError('Não foi possível gerar o clipe com o modelo escolhido.');
             $this->refund();
 
             return; // o trait já decidiu entre retentar e desistir
@@ -76,6 +79,7 @@ class RenderSceneClipJob implements ShouldQueue
                 return;
             }
             $beats[$this->index]['clip_url'] = $url;
+            unset($beats[$this->index]['clip_error'], $beats[$this->index]['clip_pending']);
             if ($this->modelSlug) {
                 $beats[$this->index]['model_slug'] = $this->modelSlug; // qual motor fez ESTA cena
             }
@@ -101,7 +105,27 @@ class RenderSceneClipJob implements ShouldQueue
     {
         // A cena fica sem clip_url e o front a mostra como pendente — repetir o lote refaz só ela.
         Log::warning('RenderSceneClipJob falhou', ['draft' => $this->draftId, 'index' => $this->index, 'error' => $e->getMessage()]);
+        $this->markError('Não foi possível gerar o clipe com o modelo escolhido.');
         $this->refund();
+    }
+
+    private function markError(string $msg): void
+    {
+        DB::transaction(function () use ($msg) {
+            $d = Draft::lockForUpdate()->find($this->draftId);
+            if (! $d) {
+                return;
+            }
+            $film = is_array($d->film) ? $d->film : [];
+            $beats = array_values((array) ($film['beats'] ?? []));
+            if (! isset($beats[$this->index])) {
+                return;
+            }
+            $beats[$this->index]['clip_error'] = $msg;
+            unset($beats[$this->index]['clip_pending']);
+            $film['beats'] = $beats;
+            $d->update(['film' => $film]);
+        });
     }
 
     private function refund(): void

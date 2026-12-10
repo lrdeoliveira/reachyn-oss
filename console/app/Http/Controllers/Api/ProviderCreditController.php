@@ -30,14 +30,14 @@ use Illuminate\Support\Facades\Log;
  *     de tela não pode virar rajada de requisição no provedor.
  *
  * FONTES (todas verificadas em produção, não deduzidas):
- *   (o agregador saiu daqui em 2026-08-04, junto com o motor: consultar saldo de um provedor
- *   que ninguém mais chama só mantinha viva uma credencial sem dono.)
- *   - Higgsfield: NÃO tem API REST nossa. O saldo vem do bridge (tools/cli-bridge) em
- *     GET {CLI_BRIDGE_URL}/health → providers.higgsfield.credits.
  *   - ElevenLabs: GET https://api.elevenlabs.io/v1/user/subscription (header xi-api-key) →
  *     character_count / character_limit / next_character_count_reset_unix / tier. Essa chave
  *     precisa do escopo `user_read`; sem ele o provedor devolve 401 missing_permissions, que é
  *     um problema de PERMISSÃO e não "saldo zerado" — por isso tem mensagem própria.
+ *   - Higgsfield (2026-12-09, volta): saldo da ASSINATURA, não da conta de API. Lido pela CLI
+ *     `higgsfield account status --json` no host (timer de 5 min,
+ *     script próprio, fora deste repositório), que grava pelo comando provedor:higgsfield-saldo.
+ *     Leitura com mais de 20 min = timer parado ou CLI deslogada, e aparece como erro.
  *   - MiniMax e Google: sem endpoint de saldo verificado. Aparecem como `ok:false` com aviso
  *     explícito. Exibir número inventado aqui seria pior que admitir que não sabemos.
  *
@@ -50,6 +50,12 @@ class ProviderCreditController extends Controller
         ['id' => 'minimax', 'label' => 'MiniMax'],
         ['id' => 'google', 'label' => 'Google'],
     ];
+
+    /** Chave da última leitura gravada pelo timer da VPS (ver SaldoHiggsfield). */
+    public const HIGGSFIELD_CACHE = 'provider:higgsfield:leitura';
+
+    /** Leitura mais velha que isto (min) não vale: o timer roda a cada 5. */
+    private const HIGGSFIELD_VALIDADE_MIN = 20;
 
     public function show(Request $request): JsonResponse
     {
@@ -71,7 +77,7 @@ class ProviderCreditController extends Controller
         // certo e são contáveis em crédito.
         $saldos = array_values(array_map(
             fn ($p) => ['provider' => $p['label'], 'balance' => (float) $p['saldo']],
-            array_filter($provedores, fn ($p) => $p['ok'] && $p['tipo'] === 'creditos' && $p['saldo'] !== null),
+            array_filter($provedores, fn ($p) => $p['ok'] && $p['saldo'] !== null),
         ));
         $primeiro = $saldos[0] ?? null;
 
@@ -82,40 +88,6 @@ class ProviderCreditController extends Controller
             'saldos' => $saldos,
             'provedores' => $provedores,
         ]);
-    }
-
-    private function higgsfield(): array
-    {
-        $base = ['id' => 'higgsfield', 'label' => 'Higgsfield', 'tipo' => 'creditos', 'unidade' => 'créditos'];
-
-        $url = (string) config('services.cli_bridge.url', '');
-        if ($url === '') {
-            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Bridge de CLI não configurado.'];
-        }
-
-        $r = Cache::remember('provider:higgsfield:credit:v2', 300, function () use ($url) {
-            try {
-                $req = Http::timeout(5)->acceptJson();
-                if ($token = (string) config('services.cli_bridge.token', '')) {
-                    $req = $req->withToken($token);
-                }
-                $resp = $req->get(rtrim($url, '/').'/health');
-                if (! $resp->successful()) {
-                    return ['saldo' => null, 'erro' => 'Bridge indisponível (HTTP '.$resp->status().').'];
-                }
-                $v = $resp->json('providers.higgsfield.credits');
-
-                return is_numeric($v)
-                    ? ['saldo' => (float) $v, 'erro' => null]
-                    : ['saldo' => null, 'erro' => 'Bridge no ar, mas sem saldo do Higgsfield (CLI deslogada?).'];
-            } catch (\Throwable $e) {
-                Log::debug('saldo Higgsfield indisponível', ['erro' => $e->getMessage()]);
-
-                return ['saldo' => null, 'erro' => 'Não foi possível falar com o bridge.'];
-            }
-        });
-
-        return $base + ['saldo' => $r['saldo'], 'ok' => $r['saldo'] !== null, 'erro' => $r['erro']];
     }
 
     /**
@@ -173,6 +145,32 @@ class ProviderCreditController extends Controller
             'reset_em' => $r['reset_em'] ?? null,
             'ok' => ($r['saldo'] ?? null) !== null,
             'erro' => $r['erro'],
+        ];
+    }
+
+    /** Saldo da assinatura Higgsfield, da última leitura do timer da VPS. */
+    private function higgsfield(): array
+    {
+        $base = ['id' => 'higgsfield', 'label' => 'Higgsfield', 'tipo' => 'creditos', 'unidade' => 'créditos'];
+        $r = Cache::get(self::HIGGSFIELD_CACHE);
+
+        if (! is_array($r)) {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Sem leitura da assinatura: o timer da VPS ainda não rodou.'];
+        }
+
+        $idade = isset($r['em']) ? (int) abs(now()->diffInMinutes($r['em'])) : PHP_INT_MAX;
+        if ($idade > self::HIGGSFIELD_VALIDADE_MIN) {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Leitura velha: o timer da VPS parou ou a CLI saiu do login.'];
+        }
+
+        $saldo = is_numeric($r['saldo'] ?? null) ? (float) $r['saldo'] : null;
+
+        return $base + [
+            'saldo' => $saldo,
+            'plano' => $r['plano'] ?? null,
+            'lido_em' => $r['em'],
+            'ok' => $saldo !== null,
+            'erro' => $r['erro'] ?? null,
         ];
     }
 }

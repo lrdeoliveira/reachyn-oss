@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Http\Controllers\Api\StudioController;
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\Tenant;
@@ -22,7 +23,7 @@ use Illuminate\Support\Facades\Log;
  * caminho síncrono.
  *
  * POR QUE EXISTE (2026-07-20): o motor `cursor` do CLI bridge leva 110-145s por imagem — é um
- * agente rodando um loop de tools, não uma CLI de mídia direta. O app.reachyn.agency está atrás
+ * agente rodando um loop de tools, não uma CLI de mídia direta. O app.example.com está atrás
  * do CLOUDFLARE, que corta a requisição em ~100s com **HTTP 524**. Ou seja: a imagem era gerada
  * e salva no S3 com sucesso, mas o navegador recebia erro — o usuário esperava 100s pra ver
  * falha e depois achava a imagem "aparecida" na galeria. Nossa cadeia interna de timeouts
@@ -40,6 +41,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateImageJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // Teto acima do pior caso medido do cursor (145s) com folga para fila do bridge e persistência.
@@ -79,6 +81,13 @@ class GenerateImageJob implements ShouldQueue
 
         $url = $this->engineUrlOrRetry($res, 'GenerateImageJob', ['draft' => $this->draftId]);
         if ($url === '') {
+            $this->refund($usage);
+
+            return;
+        }
+
+        // Cancelado enquanto gerava: a imagem chegou, mas o usuário desistiu. Não entra na galeria e a cota volta.
+        if ($this->canceladaPeloUsuario()) {
             $this->refund($usage);
 
             return;

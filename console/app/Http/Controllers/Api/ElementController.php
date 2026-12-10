@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\GenerateElementJob;
 use App\Models\Element;
 use App\Models\GenModel;
+use App\Rules\MidiaDaCasa;
 use App\Services\UsageService;
 use App\Support\AssetPrompt;
 use App\Support\GenPayload;
@@ -148,7 +149,7 @@ class ElementController extends Controller
             'name' => ($criando ? 'required' : 'nullable').'|string|max:120',
             'categoria' => ['nullable', 'string', 'in:'.implode(',', array_keys(Element::CATEGORIAS))],
             'description' => 'nullable|string|max:4000',
-            'image_url' => 'nullable|string|max:500',
+            'image_url' => ['nullable', 'string', 'max:500', new MidiaDaCasa],
         ];
     }
 }

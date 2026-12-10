@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { History, RotateCcw, X } from "lucide-react";
+import { confirmar } from "@/components/ui/Dialogo";
 
 type Versao = { id: number; url: string; campo: string; model?: string | null; created_at?: string };
 
@@ -48,8 +49,12 @@ export function HistoricoDeVersoes({ tipo, id, campo, onRestaurado }: {
   }
 
   async function esquecer(v: Versao) {
+    if (!(await confirmar("Tirar esta versão do histórico?\n\nVocê não vai mais conseguir voltar para ela por aqui.", { perigo: true, confirmar: "Tirar" }))) return;
+    const antes = versoes;
     setVersoes((p) => (p ?? []).filter((x) => x.id !== v.id));
-    await sfetch(`/api/asset-versions/${v.id}`, { method: "DELETE" }).catch(() => {});
+    // Só some de vez se o servidor confirmou; senão volta para a lista.
+    const r = await sfetch(`/api/asset-versions/${v.id}`, { method: "DELETE" }).catch(() => null);
+    if (!r?.ok) setVersoes(antes);
   }
 
   // Sem histórico não ocupa espaço: a maioria dos assets tem uma versão só, e uma faixa vazia em

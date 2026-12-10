@@ -35,7 +35,21 @@ class GenModel extends Model
     // ⚠️ Isso põe o sidecar do bridge no caminho crítico do t2i: bridge fora do ar = t2i fora do
     // ar (não há fallback cross-provider, é decisão explícita — ver content.go). Se o bridge cair,
     // a saída é reativar o img-padrao no Filament e apontar esta constante de volta pra ele.
-    public const DEFAULT_T2I = 'img-cli-mmx';
+    // Desde 2026-12-05 é o img-mmx-h3 (MiniMax H3 Image, 2K): mesmo bridge e mesmo custo, e o
+    // image-01 (img-cli-mmx) gerava imagem deformada no mesmo pedido. O img-cli-mmx foi desligado.
+    // Desde 2026-12-07 é o img-api-h3: o MESMO MiniMax-H3-Image, mas pela API oficial (chave paga do
+    // engine) em vez da CLI mmx (assinatura pessoal do operador) — não depende do bridge nem da cota
+    // da assinatura. Os modelos de CLI seguem no catálogo, para o operador.
+    public const DEFAULT_T2I = 'img-google-nano2';
+
+    // Modelo de vídeo PADRÃO — o que responde quando o cliente não escolheu (ex.: MCP
+    // reachyn_generate_video sem `model`). Sem isto o pedido ia sem gen_lines e o engine recusava
+    // TODO clipe com 422 "modelo de vídeo não suportado neste fluxo". Sem imagem, o engine gera
+    // antes a imagem de partida no formato pedido.
+    public const DEFAULT_VIDEO = 'vid-grok';
+
+    // Vídeo padrão de quem NÃO é operador: a ponte de CLIs. Mesmo valor do padrão nesta edição.
+    public const DEFAULT_VIDEO_NUVEM = 'vid-grok';
 
     protected $fillable = [
         'slug', 'display_name', 'kind', 'subtype',
@@ -93,7 +107,7 @@ class GenModel extends Model
      */
     public function isClipCapable(): bool
     {
-        return in_array($this->provider, ['cli-bridge', 'magnific', 'minimax'], true);
+        return in_array($this->provider, ['cli-bridge', 'magnific', 'minimax', 'google', 'heygen', 'kie', 'comfy', 'higgsfield'], true);
     }
 
     /** Aceita PRIMEIRO+ÚLTIMO frame no i2v (refs em array — Kling image_urls[0..1])? Habilita o
@@ -107,11 +121,18 @@ class GenModel extends Model
         // refs" NÃO implica tail — um modelo multi-ref pode tratar a 2ª imagem como REFERÊNCIA
         // solta, e o fim do trecho sai espelhado/derivado (caso real 2026-07-16, vid-economico em
         // modo keyframe). Por isso a flag `tail` é EXPLÍCITA no catálogo, e não inferida.
-        //
-        // Desde a saída do agregador (2026-08-03) o modo keyframe roda no provider `magnific`.
-        return $this->provider === 'magnific'
+        return in_array($this->provider, ['magnific', 'kie'], true)
             && (($spec['refs_single'] ?? true) === false)
             && (bool) ($spec['tail'] ?? false);
+    }
+
+    /** O clipe pode TERMINAR num quadro dado (quadro inicial + final)? É o que a aba Vídeo → Filme usa para
+     *  animar o par de quadros de cada cena. Vale quando o catálogo marca `capabilities.last_frame = true`
+     *  (MiniMax-H3: role last_frame na API v2) ou quando o motor já é tail-capable (primeiro+último frame
+     *  validados em kie/magnific). Sem isto o clipe sai só do quadro inicial. Fonte ÚNICA da regra. */
+    public function aceitaQuadroFinal(): bool
+    {
+        return ($this->capabilities['last_frame'] ?? false) === true || $this->isTailCapable();
     }
 
     /**
@@ -191,9 +212,15 @@ class GenModel extends Model
         return max(1, (int) ($kie['refs_max'] ?? 5));
     }
 
+    /**
+     * Ativo E visível para quem pede: no pedido de um cliente, os modelos do GPU pequena e do máquina local
+     * saem (ver scopeVisivelPara). Fica aqui, e não só no seletor, porque os fallbacks ("o mais
+     * barato", "o primeiro do catálogo") também passam por active() — e o modelo local, de custo
+     * zero, seria justamente o escolhido.
+     */
     public function scopeActive($q)
     {
-        return $q->where('is_active', true);
+        return $q->where('is_active', true)->visivelPara(auth()->user());
     }
 
     public function scopeKind($q, string $kind)
@@ -263,7 +290,44 @@ class GenModel extends Model
     public static function topoDe(string $kind, string $subtype, ?string $plan): ?self
     {
         return static::active()->kind($kind)->where('subtype', $subtype)->forPlan($plan)
+            ->visivelPara(auth()->user())
             ->orderBy('sort_order')->orderBy('id')->first();
+    }
+
+    /** Provedores que rodam nas máquinas do operador (GPU pequena e máquina local), não na nuvem. */
+    public const PROVEDORES_LOCAIS = ['comfy', 'comfyui'];
+
+    /** Só o operador usa (2026-12-07): as máquinas dele e a HeyGen, que gasta o saldo pré-pago
+     *  da conta dele (sem recarga automática). */
+    public const SO_OPERADOR = [...self::PROVEDORES_LOCAIS, 'heygen'];
+
+    /** Modelos de assinatura pessoal pela CLI (MiniMax `mmx`) que ficam só do operador desde que o H3
+     *  passou a sair pela API (2026-12-07). O Grok, também pela ponte de CLIs, segue aberto. */
+    public const SLUGS_SO_OPERADOR = ['img-mmx-h3', 'img-referencia', 'vid-mmx-cli'];
+
+    /**
+     * 🔒 MODELOS DE MÁQUINA LOCAL SÃO SÓ DO OPERADOR.
+     *
+     * Os modelos do ComfyUI rodam em máquinas do operador, que dormem, desligam e têm uma fila só.
+     * Cliente não vê nem usa. A ponte de CLIs roda no servidor e segue o catálogo normal.
+     *
+     * Sem usuário (fila, agendador, comando) não filtra: o pedido já passou por aqui quando entrou.
+     */
+    public function scopeVisivelPara($q, mixed $user)
+    {
+        if ($user instanceof User && ! $user->isOperator()) {
+            $q->whereNotIn('provider', self::SO_OPERADOR);
+            $q->whereNotIn('slug', self::SLUGS_SO_OPERADOR);
+            // Conta com lista de modelos liberados (ex.: conta de teste de convidado): imagem e vídeo
+            // só dentro da lista. Vale para o seletor, para os padrões e para a validação, porque
+            // tudo passa por aqui.
+            if ($liberados = $user->organization?->modelosLiberados()) {
+                $q->where(fn ($w) => $w->whereNotIn('kind', Organization::KINDS_RESTRITOS)
+                    ->orWhereIn('slug', $liberados));
+            }
+        }
+
+        return $q;
     }
 
     public static function resolveSelectable(mixed $slug, string $kind, ?string $plan): ?self
@@ -276,6 +340,7 @@ class GenModel extends Model
             ->kind($kind)
             ->where('slug', $slug)
             ->forPlan($plan)
+            ->visivelPara(auth()->user())
             ->first();
     }
 }

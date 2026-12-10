@@ -16,6 +16,9 @@
 // + reddit do 18a53d2 fica) — o que morre é só a ida forçada do upload manual pra lá.
 
 import { sfetch } from "@/lib/api";
+import { confirmar } from "@/components/ui/Dialogo";
+import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { useEffect, useRef, useState } from "react";
 import { UploadCloud } from "lucide-react";
 import { GalleryPicker } from "@/components/GalleryPicker";
@@ -66,6 +69,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
   const [redditTitulo, setRedditTitulo] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  useRedeDeProtecao((m) => { setBusy(false); setMsg("❌ " + m); });
   const [needsPub, setNeedsPub] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const draftRef = useRef<string | null>(null); // rascunho criado (memoizado) — reusado por gerar textos + publicar
@@ -90,6 +94,10 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
     }
     const f = typeof window !== "undefined" ? localStorage.getItem("reachyn_reddit_formato") : null;
     if (f === "imagem" || f === "texto") setRedditFormato(f);
+    // ✂️ Vindo do Acabamento ("Publicar este vídeo"): a mídia já está no acervo e chega por URL
+    // (?midia=). Entra pelo mesmo caminho da galeria — o servidor confere que é mídia nossa.
+    const midia = new URLSearchParams(window.location.search).get("midia");
+    if (midia && /^https?:\/\//.test(midia)) pickFromGallery(midia);
   }, []);
 
   // Redes (plataformas únicas) conectadas NOS PERFIS MARCADOS — não em todos. Oferecer uma rede
@@ -163,7 +171,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
   // ✨ Gera o texto de UMA rede (mesmo POST /api/studio/text da aba Conteúdo — o servidor grava
   // em draft.texts[platform], que é exatamente o que o submit publica em cada rede).
   async function gerarTextoDe(draftId: string, platform: string): Promise<string> {
-    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform }) });
+    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform, textModel: modeloEscolhido("text") || undefined }) });
     const d = await r.json();
     if (!d.ok || !String(d.post || "").trim()) throw new Error(d.error || `não foi possível gerar o texto de ${PLATFORM_LABEL[platform] ?? platform}`);
     return String(d.post).trim();
@@ -225,12 +233,16 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
       setMsg(`❌ Escreva o alvo do Reddit (${redditAlvo}/…) antes de publicar.`);
       return;
     }
+    // Publicar vai ao ar na hora e não tem desfazer: confirma com as redes escritas.
+    if (!(await confirmar(`Publicar agora em ${selected.map((p) => PLATFORM_LABEL[p] ?? p).join(", ")}?\n\nO post vai ao ar em seguida. Publicação não tem desfazer.`, { confirmar: "Publicar" }))) return;
     setBusy(true); setMsg(""); setNeedsPub(false);
     try {
       const draftId = await ensureDraft();
       // Texto FINAL de cada rede = o da tela (o cliente pode ter editado por cima do gerado).
       for (const p of selected) {
-        await sfetch("/api/studio/text", { method: "PATCH", body: JSON.stringify({ draftId, platform: p, text: texts[p] }) });
+        const gravou = await sfetch("/api/studio/text", { method: "PATCH", body: JSON.stringify({ draftId, platform: p, text: texts[p] }) });
+        // Texto que não gravou NÃO pode seguir: o servidor publicaria a versão anterior.
+        if (!gravou.ok) throw new Error(`Não foi possível gravar o texto de ${PLATFORM_LABEL[p] ?? p}. Nada foi publicado; tente de novo.`);
       }
       const redditTarget = redditSubreddit.trim() ? `${redditAlvo}/${redditSubreddit.trim()}` : "";
       if (redditTarget) localStorage.setItem("reachyn_reddit_subreddit", redditTarget);
@@ -257,7 +269,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
           <p className="sub">Suba (ou escolha da galeria) uma mídia pronta, gere a legenda de cada rede a partir do prompt e <b>publique direto</b> — mídia que você mesmo subiu já está aprovada por definição.</p>
         </div>
         {onClose && (
-          <button type="button" className="btn edit" style={{ flex: "none", padding: "8px 14px" }} onClick={onClose}>← Voltar ao Publicar</button>
+          <button type="button" className="btn edit sm" onClick={onClose}>← Voltar ao Publicar</button>
         )}
       </div>
 
@@ -294,7 +306,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
               </label>
               <input id="novopost-file" ref={fileRef} type="file" accept="image/*,video/mp4,video/quicktime"
                 onChange={(e) => pick(e.target.files?.[0] ?? null)} style={{ display: "none" }} />
-              <button type="button" className="btn edit" style={{ marginTop: 8, padding: "8px 12px", fontSize: ".85rem" }} disabled={busy} onClick={() => setGalleryOpen(true)}>📁 Escolher da galeria</button>
+              <button type="button" className="btn edit sm" style={{ marginTop: 8 }} disabled={busy} onClick={() => setGalleryOpen(true)}>📁 Escolher da galeria</button>
             </div>
             {preview && ((file?.type.startsWith("video") || (!file && galeriaKind === "video"))
               ? <video src={preview} controls style={{ maxWidth: "100%", borderRadius: 10, maxHeight: 300 }} />
@@ -379,7 +391,8 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                   <span className="txt"><b>Texto por rede</b></span>
-                  <button type="button" className="btn edit" style={{ flex: "0 0 auto", padding: "5px 12px", fontSize: ".78rem", whiteSpace: "nowrap" }}
+                  <Modelo kind="text" style={{ marginLeft: "auto" }} />
+                  <button type="button" className="btn edit xs" style={{ whiteSpace: "nowrap" }}
                     disabled={genBusy !== null || !temMidia || !prompt.trim()}
                     title={temMidia ? (prompt.trim() ? "Gera a legenda de cada rede selecionada a partir do prompt" : "Escreva o prompt primeiro") : "Escolha a mídia primeiro"}
                     onClick={gerarTextos}>{genBusy === "all" ? "Gerando…" : "✨ Gerar textos"}</button>
@@ -388,7 +401,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
                   <label key={p}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
                       <span className="txt" style={{ fontSize: ".82rem" }}>{PLATFORM_LABEL[p] ?? p}</span>
-                      <button type="button" className="btn edit" style={{ flex: "0 0 auto", padding: "3px 10px", fontSize: ".74rem", whiteSpace: "nowrap" }}
+                      <button type="button" className="btn edit xs" style={{ whiteSpace: "nowrap" }}
                         disabled={genBusy !== null || !temMidia || !prompt.trim()} onClick={() => regerarTexto(p)}
                         title="Regenera só o texto desta rede — as outras ficam como estão.">
                         {genBusy === p ? "…" : "↻"}

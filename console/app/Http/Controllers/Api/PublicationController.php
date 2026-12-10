@@ -224,7 +224,7 @@ class PublicationController extends Controller
             }
             // Rede NOVA (ou sem texto) → GERA a legenda dela (per-network, via engine); fallback = texto base.
             $entry = $snap[$p] ?? ['platform' => $p];
-            $gen = $this->generatePostText($publication, $p, $base, $lang, $persona);
+            $gen = $this->generatePostText($publication, $p, $base, $lang, $persona, $tm ??= GenModel::resolveSelectable($request->input('textModel'), 'text', $publication->tenant?->plan));
             $entry['text'] = $gen !== '' ? $gen : $base;
             if (empty($entry['media'])) {
                 $entry['media'] = $publication->media ?? [];
@@ -244,18 +244,18 @@ class PublicationController extends Controller
      * Gera a legenda de UMA rede a partir do tema + do texto existente da publicação (via engine /v1/text,
      * respeitando a Voz da Marca e o idioma da conta). Best-effort: falha → devolve '' (cai no texto base).
      */
-    private function generatePostText(Publication $publication, string $platform, string $base, string $lang, string $persona): string
+    private function generatePostText(Publication $publication, string $platform, string $base, string $lang, string $persona, ?GenModel $tm = null): string
     {
         $keyword = trim((string) $publication->keyword);
         if ($keyword === '' && $base === '') {
             return '';
         }
         try {
-            // Legenda de rede NOVA no repost: cobrada como texto (custo default; sem seletor aqui).
-            // Sem saldo → devolve '' (o repost cai no texto base, sem gerar).
+            // Legenda de rede NOVA no repost: cobrada como texto, no preço do modelo escolhido na
+            // tela (`textModel`) ou do padrão. Sem saldo → devolve '' (cai no texto base, sem gerar).
             $t = $publication->tenant;
             $usage = app(UsageService::class);
-            $tmCost = GenModel::resolveSelectable('txt-equilibrado', 'text', $t?->plan)?->cost_credits;
+            $tmCost = ($tm ?? GenModel::resolveSelectable('txt-equilibrado', 'text', $t?->plan))?->cost_credits;
             if (! $t || ! $usage->tryConsume($t, 'text', 1, $tmCost)) {
                 return '';
             }
@@ -267,7 +267,7 @@ class PublicationController extends Controller
                     'platform' => $platform,
                     'lang' => $lang,
                     'persona' => $persona,
-                ]);
+                ] + ($tm ? ['gen_lines' => ['text' => array_filter(['model' => (string) $tm->provider_model_id, 'primary' => (string) $tm->provider])]] : []));
 
             return $res->successful() ? trim((string) $res->json('post')) : '';
         } catch (\Throwable $e) {

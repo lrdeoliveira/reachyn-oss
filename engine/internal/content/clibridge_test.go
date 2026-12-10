@@ -78,15 +78,15 @@ func TestClipCliBridgePropagaDuracaoResolucaoEPersiste(t *testing.T) {
 		video.New("").WithCliBridge(br.URL, "tok"),
 		nil, nil, media.New(ff.URL, "tok"), nil, nil)
 
-	url, err := s.clipModelOrdered(t.Context(), "cli-bridge", "higgsfield-cinema", "",
-		[]string{"https://exemplo/keyframe.jpg"}, "uma raposa na colina", "10", "9:16", video.MagnificVideoSpec{})
+	url, err := s.clipModelOrdered(t.Context(), "cli-bridge", "grok", "",
+		[]string{"https://exemplo/keyframe.jpg"}, "uma raposa na colina", "10", "9:16", video.MagnificVideoSpec{}, video.KieVideoSpec{})
 	if err != nil {
 		t.Fatalf("cli-bridge deveria gerar, veio erro: %v", err)
 	}
 	if url != "https://s3.exemplo/midia.mp4" {
 		t.Fatalf("url persistida = %q", url)
 	}
-	if pedido["provider"] != "higgsfield-cinema" {
+	if pedido["provider"] != "grok" {
 		t.Errorf("provider enviado ao bridge = %v (o `model` é o adapter)", pedido["provider"])
 	}
 	if d, _ := pedido["duration_sec"].(float64); d != 10 {
@@ -113,8 +113,8 @@ func TestClipCliBridgeNaoRetenta(t *testing.T) {
 	s := New(nil, nil, nil, nil, nil,
 		video.New("").WithCliBridge(br.URL, "tok"), nil, nil, media.New("http://127.0.0.1:9", ""), nil, nil)
 
-	_, err := s.clipModelOrdered(t.Context(), "cli-bridge", "higgsfield-cinema", "",
-		[]string{"https://exemplo/k.jpg"}, "p", "6", "9:16", video.MagnificVideoSpec{})
+	_, err := s.clipModelOrdered(t.Context(), "cli-bridge", "grok", "",
+		[]string{"https://exemplo/k.jpg"}, "p", "6", "9:16", video.MagnificVideoSpec{}, video.KieVideoSpec{})
 	if err == nil {
 		t.Fatal("falha do bridge deveria subir como erro")
 	}
@@ -127,8 +127,8 @@ func TestClipCliBridgeNaoRetenta(t *testing.T) {
 // provedor em silêncio (o cliente ESCOLHEU este motor).
 func TestClipCliBridgeDesligado(t *testing.T) {
 	s := New(nil, nil, nil, nil, nil, video.New(""), nil, nil, media.New("", ""), nil, nil)
-	_, err := s.clipModelOrdered(t.Context(), "cli-bridge", "higgsfield-cinema", "",
-		nil, "p", "6", "9:16", video.MagnificVideoSpec{})
+	_, err := s.clipModelOrdered(t.Context(), "cli-bridge", "grok", "",
+		nil, "p", "6", "9:16", video.MagnificVideoSpec{}, video.KieVideoSpec{})
 	if err == nil || !strings.Contains(err.Error(), "CLI_BRIDGE_URL") {
 		t.Fatalf("bridge desligado deveria falhar citando a env, veio: %v", err)
 	}
@@ -139,58 +139,28 @@ func TestClipCliBridgeDesligado(t *testing.T) {
 func TestClipProviderDesconhecidoContinuaConfig(t *testing.T) {
 	s := New(nil, nil, nil, nil, nil, video.New(""), nil, nil, media.New("", ""), nil, nil)
 	_, err := s.clipModelOrdered(t.Context(), "provedor-que-nao-existe", "m", "",
-		nil, "p", "6", "9:16", video.MagnificVideoSpec{})
+		nil, "p", "6", "9:16", video.MagnificVideoSpec{}, video.KieVideoSpec{})
 	if gerr.KindOf(err) != gerr.Config {
 		t.Fatalf("provider desconhecido deveria ser erro de config, veio: %v", err)
 	}
 }
 
-// ÁUDIO: o slug do catálogo roteia a narração pro bridge e os bytes viram URL durável.
-func TestSynthesizeSpeechPeloCliBridge(t *testing.T) {
-	var pedido, persistido map[string]any
-	br := bridgeFake(t, "/v1/generate-audio", &pedido, nil, false)
+// O slug antigo da voz do MiniMax não pode mais chegar à ponte: a narração segue pelo motor
+// principal (ffmpeg-service), e a ponte não recebe pedido nenhum.
+func TestSynthesizeSpeechNaoMandaMaisMmxParaAPonte(t *testing.T) {
+	chamou := false
+	br := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chamou = true
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
 	defer br.Close()
-	ff := persistFake(t, &persistido)
-	defer ff.Close()
 
 	s := New(nil, nil, nil, nil, nil, nil,
-		speech.New("").WithCliBridge(br.URL, "tok"), nil, media.New(ff.URL, "tok"), nil, nil)
+		speech.New("").WithCliBridge(br.URL, "tok"), nil, media.New("", ""), nil, nil)
 
-	url, err := s.SynthesizeSpeech(t.Context(), "boa noite", "", "pt", "audio-higgsfield-tts", "", "")
-	if err != nil {
-		t.Fatalf("narração pelo bridge falhou: %v", err)
-	}
-	if url == "" {
-		t.Fatal("narração deveria devolver a URL persistida")
-	}
-	if pedido["provider"] != "higgsfield-tts" || pedido["prompt"] != "boa noite" {
-		t.Errorf("payload de áudio errado: %v", pedido)
-	}
-	if _, tem := pedido["aspect"]; tem {
-		t.Error("áudio não tem aspect — o campo não deveria existir no payload")
-	}
-	if persistido["kind"] != "tts" {
-		t.Errorf("persist-bytes kind = %v, queria tts", persistido["kind"])
-	}
-}
-
-// A voz default do ElevenLabs não existe no catálogo do bridge: mandá-la faria o bridge recusar
-// (não tem forma de UUID). Ela vira "" = voz default do adapter.
-func TestSynthesizeSpeechCliBridgeNaoMandaVozDoOutroMotor(t *testing.T) {
-	var pedido map[string]any
-	br := bridgeFake(t, "/v1/generate-audio", &pedido, nil, false)
-	defer br.Close()
-	ff := persistFake(t, nil)
-	defer ff.Close()
-
-	s := New(nil, nil, nil, nil, nil, nil,
-		speech.New("").WithCliBridge(br.URL, "tok"), nil, media.New(ff.URL, "tok"), nil, nil)
-
-	if _, err := s.SynthesizeSpeech(t.Context(), "oi", defaultVoice, "pt", "higgsfield-tts", "", ""); err != nil {
-		t.Fatalf("narração falhou: %v", err)
-	}
-	if v, tem := pedido["voice_id"]; tem {
-		t.Errorf("voice_id = %v — a voz de outro motor não pode viajar pro bridge", v)
+	_, _ = s.SynthesizeSpeech(t.Context(), "oi", defaultVoice, "pt", "mmx-tts", "", "")
+	if chamou {
+		t.Fatal("a ponte recebeu um pedido de voz da conta que saiu do Reachyn")
 	}
 }
 
@@ -201,9 +171,10 @@ func TestCliSpeechAdapterSoAceitaOQueExisteNoBridge(t *testing.T) {
 			t.Errorf("cliSpeechAdapter(%q) = %q, queria vazio (cai no caminho antigo)", m, got)
 		}
 	}
-	for _, m := range []string{"audio-higgsfield-tts", " higgsfield-tts "} {
-		if got := cliSpeechAdapter(m); got != "higgsfield-tts" {
-			t.Errorf("cliSpeechAdapter(%q) = %q, queria higgsfield-tts", m, got)
+	// A voz da conta MiniMax saiu em 2026-12-09: o slug antigo cai no motor principal.
+	for _, m := range []string{"audio-mmx-tts", " mmx-tts ", "mmx"} {
+		if got := cliSpeechAdapter(m); got != "" {
+			t.Errorf("cliSpeechAdapter(%q) = %q, queria vazio (motor principal)", m, got)
 		}
 	}
 }
@@ -226,10 +197,18 @@ func TestCliTextAdapterIgnoraModeloDeCatalogo(t *testing.T) {
 }
 
 func TestCliTextAdapterAceitaAdapterExplicito(t *testing.T) {
-	for _, m := range []string{"codex", "mmx", "cursor", "agy"} {
+	for _, m := range []string{"codex", "claude", "cursor", "agy"} {
 		if got := cliTextAdapter(m); got != m {
 			t.Errorf("cliTextAdapter(%q) = %q, queria %q", m, got, m)
 		}
+	}
+}
+
+// O MiniMax saiu do Reachyn em 2026-12-09: "mmx" não é mais adapter de texto aceito. Pedido
+// antigo com esse nome cai no adapter principal, e não na conta que é de outro produto.
+func TestCliTextAdapterRecusaMmx(t *testing.T) {
+	if got := cliTextAdapter("mmx"); got != "" {
+		t.Errorf("cliTextAdapter(\"mmx\") = %q, queria vazio", got)
 	}
 }
 
@@ -274,13 +253,20 @@ func TestTextPrimeSaiPeloBridge(t *testing.T) {
 // Bridge DESLIGADO (URL vazia) não pode derrubar a geração: cai na reserva, como era com a
 // chave do agregador ausente.
 func TestTextPrimeSemBridgeCaiNaReserva(t *testing.T) {
-	mm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var caminho string
+	g := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caminho = r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"reserva ok"}}]}`))
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"reserva ok"}]}}]}`))
+	}))
+	defer g.Close()
+	// Servidor da conta antiga: se a reserva bater aqui, o teste falha.
+	mm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a reserva de texto chamou a conta que saiu do Reachyn")
 	}))
 	defer mm.Close()
 
-	s := New(nil, nil, llm.New("", "k", llm.LLMConfig{MinimaxBaseURL: mm.URL}),
+	s := New(nil, nil, llm.New("", "k", llm.LLMConfig{MinimaxBaseURL: mm.URL}).WithGoogle("g", g.URL, "gemini-teste"),
 		nil, nil, nil, nil, nil, nil, nil, nil)
 
 	out, err := s.textPrime(t.Context(), "sys", "user", 2048)
@@ -289,5 +275,23 @@ func TestTextPrimeSemBridgeCaiNaReserva(t *testing.T) {
 	}
 	if out != "reserva ok" {
 		t.Errorf("reserva devolveu %q", out)
+	}
+	if caminho != "/models/gemini-teste:generateContent" {
+		t.Errorf("a reserva pediu %q; o nome do adapter da ponte não pode virar modelo", caminho)
+	}
+}
+
+func TestVozMmxSoAceitaVozDaMinimax(t *testing.T) {
+	casos := map[string]string{
+		"":                            "",
+		defaultVoice:                  "",
+		"pNInz6obpgDQGcFmaJgB":        "", // ElevenLabs (inclusive voz clonada do tenant)
+		"English_expressive_narrator": "English_expressive_narrator",
+		" Portuguese_FemaleNarrator ": "Portuguese_FemaleNarrator",
+	}
+	for in, quer := range casos {
+		if got := vozMmx(in); got != quer {
+			t.Fatalf("vozMmx(%q) = %q, quer %q", in, got, quer)
+		}
 	}
 }

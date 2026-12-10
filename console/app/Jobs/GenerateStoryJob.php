@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateStoryJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     // Teto: o engine já bounda a geração em ~200s; damos margem e falhamos rápido, liberando o worker.
@@ -72,7 +74,7 @@ class GenerateStoryJob implements ShouldQueue
             return;
         }
         // Título: o do operador manda; vazio = o que a IA escolheu no roteiro (mesmo padrão do
-        // Estúdio de Animação/Movies — se o Luciano não escolher, a IA escolhe).
+        // Estúdio de Animação/Movies — se o dono não escolher, a IA escolhe).
         $engineTitle = mb_substr(trim((string) ($res->json('title') ?? '')), 0, 120);
         $title = $this->title !== '' ? $this->title : $engineTitle;
 

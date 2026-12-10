@@ -1,4 +1,4 @@
-# Landing institucional reachyn.agency — site estático servido por nginx.
+# Landing institucional example.com — site estático servido por nginx.
 # Imagem UNPRIVILEGED (roda como uid 101, porta 8080) — secure-baseline: container não-root.
 FROM nginxinc/nginx-unprivileged:alpine
 # COPY como root (build); o USER runtime vem depois. A imagem base já roda como uid 101 no fim,

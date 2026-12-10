@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ProviderKey;
 use App\Models\Publication;
 use App\Models\Tenant;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -74,5 +75,30 @@ class BackfillPermalinksTest extends TestCase
         $this->artisan('reachyn:backfill-permalinks', ['--dry-run' => true])->assertSuccessful();
 
         $this->assertNull($p->fresh()->networks[0]['url']);
+    }
+
+    public function test_janela_de_dias_deixa_publicacao_antiga_em_paz(): void
+    {
+        // O agendador roda a cada 10 minutos com `--dias=3`: sem a janela ele bateria no
+        // provedor pra sempre por toda rede que nunca devolve link.
+        Http::fake(['*/posts/novo' => Http::response(['post' => [
+            '_id' => 'novo', 'platforms' => [['platform' => 'instagram', 'platformPostUrl' => 'https://instagram.com/p/x']],
+        ]])]);
+        $velha = $this->pub([['platform' => 'tiktok', 'ok' => true, 'post_id' => 'velho', 'url' => null]]);
+        Publication::withoutGlobalScopes()->whereKey($velha->id)->update(['created_at' => now()->subDays(10)]);
+        $nova = $this->pub([['platform' => 'instagram', 'ok' => true, 'post_id' => 'novo', 'url' => null]]);
+
+        $this->artisan('reachyn:backfill-permalinks', ['--dias' => 3])->assertSuccessful();
+
+        $this->assertSame('https://instagram.com/p/x', $nova->fresh()->networks[0]['url']);
+        $this->assertNull($velha->fresh()->networks[0]['url']);
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/posts/velho'));
+    }
+
+    public function test_busca_de_link_esta_agendada(): void
+    {
+        $agendados = collect(app(Schedule::class)->events())->map(fn ($e) => $e->command);
+
+        $this->assertTrue($agendados->contains(fn ($c) => str_contains((string) $c, 'reachyn:backfill-permalinks --dias=3')));
     }
 }

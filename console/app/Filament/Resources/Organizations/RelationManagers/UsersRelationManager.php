@@ -34,8 +34,8 @@ class UsersRelationManager extends RelationManager
                     ->label('Papel')
                     ->options([
                         'member' => 'Membro',
-                        'operator' => 'Operador (admin RedFoxCode)',
-                        'admin' => 'Admin (RedFoxCode)',
+                        'operator' => 'Operador (admin)',
+                        'admin' => 'Admin',
                     ])
                     ->default('member')
                     ->required(),

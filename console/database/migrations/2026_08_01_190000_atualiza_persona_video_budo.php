@@ -7,14 +7,14 @@ use Illuminate\Support\Facades\DB;
  * Atualiza a persona "🎬 Diretor de Fotografia (BUDO — Vídeo)" (semeada em
  * 2026_08_01_180000) pelo BUDO DE VERDADE — a versão anterior tinha sido inferida à mão
  * (filosofia do Human Images, que BANE buzzword). O BUDO de vídeo (budo-foundation +
- * budo-seedance-cinematic, /Volumes/M5SSD/Assets/Budobonus/BUDOSKILL_Pack_v2.1) tem
+ * budo-seedance-cinematic, um pacote local de prompts) tem
  * filosofia OPOSTA nesse ponto: usa "8K, ultra-HD, shot on ARRI Alexa, anamorphic,
  * teal-and-orange, 35mm grain" como VOCABULÁRIO DE QUALIDADE legítimo (Base §3), não como
  * buzzword proibido — a régua ali é ESPECIFICIDADE (nome + número + técnica), não a
  * ausência de certas palavras. Trocado pelo melhor que o BUDO tem: hook de 2 segundos
  * (framework universal §2), técnica de câmera nomeada com velocidade física (§3 do
  * cinematic), setup de luz nomeado com Kelvin, grade nomeada, vocabulário empilhado de
- * camadas diferentes (não da mesma), marcadores de tempo. Pedido do Luciano (2026-08-01).
+ * camadas diferentes (não da mesma), marcadores de tempo. pedido do dono (2026-08-01).
  *
  * Teto de 1200 runas em personaDirective. Idempotente (update by title).
  */

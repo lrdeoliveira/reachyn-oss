@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,15 +38,15 @@ import (
 // plano virou um mastro liso no meio do clipe. Rascunho só serve se a cena chegar inteira ao
 // fim; por isso os parâmetros abaixo (960×544, cfg 3.5) foram medidos OLHANDO os quadros.
 //
-// CUSTO REAL: o servidor é o ComfyUI do operador (Colab/host), então não há crédito de API —
-// mas há TEMPO. Medido no Colab L4: ~380 s para os 3 s do rascunho em 960×544. É rascunho, não
+// CUSTO REAL: o servidor é o ComfyUI do operador (servidor remoto/host), então não há crédito de API —
+// mas há TEMPO. Medido no servidor remoto L4: ~380 s para os 3 s do rascunho em 960×544. É rascunho, não
 // entrega: sai pequeno, mudo e em webm.
 //
-// O grafo abaixo é o mesmo de scripts/comfy/previa_bench.py — se mudar um, mude o outro, senão
+// O grafo abaixo é o mesmo de o script de preparo do servidor — se mudar um, mude o outro, senão
 // a bancada deixa de medir o que o produto roda.
 
 // previaCkpt — nomes dos arquivos como o ComfyUI os enxerga (models/…, ligados ao Drive pelo
-// colab_bootstrap.py). Trocar de modelo aqui é trocar de motor: mantenha o trio coerente.
+// o script de preparo do servidor). Trocar de modelo aqui é trocar de motor: mantenha o trio coerente.
 const (
 	previaUNet = "wan2.2_ti2v_5B_fp16.safetensors"
 	previaVAE  = "wan2.2_vae.safetensors"
@@ -162,13 +163,88 @@ func previaGraph(prompt, aspect, imageName string, seed int64) map[string]any {
 	}
 }
 
+// ── Wan 2.2 14B I2V (workflow vid-05 dos workflows locais do ComfyUI, 2026-12-05) ──
+// O clipe de QUALIDADE local, não rascunho: 14B fp8 com a LoRA lightx2v de 4 passos (2 no modelo
+// de ruído alto, 2 no baixo, CFG 1) e interpolação FILM 2× → 3 s a 32 qps. Medido no GPU pequena
+// 8 GB: 9 min 10 s para 480×480 (49 quadros gerados, 97 entregues), identidade mantida do 1º ao
+// último quadro. Lado maior 640 de propósito: o tempo cresce com a área.
+const wan14Negative = "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走"
+
+func wan14Size(aspect string) (w, h int) {
+	switch aspect {
+	case "9:16":
+		return 352, 640
+	case "16:9":
+		return 640, 352
+	default:
+		return 480, 480
+	}
+}
+
+// wan14Frames — quadros gerados pelo Wan 14B conforme a duração pedida (16 fps antes do FILM):
+// 5 s ou mais = 81 quadros (teto de treino do modelo, ~5 s); menos que isso = 49 (~3 s).
+func wan14Frames(duration string) int {
+	if d, err := strconv.Atoi(strings.TrimSpace(duration)); err == nil && d >= 5 {
+		return 81
+	}
+	return 49
+}
+
+func wan14Graph(prompt, aspect, imageName string, seed int64, frames int) map[string]any {
+	w, h := wan14Size(aspect)
+	k := func(model []any, addNoise string, ns int64, ini, fim int, sobra string, lat []any) map[string]any {
+		return map[string]any{"class_type": "KSamplerAdvanced", "inputs": map[string]any{
+			"model": model, "positive": []any{"i2v", 0}, "negative": []any{"i2v", 1}, "latent_image": lat,
+			"add_noise": addNoise, "noise_seed": ns, "steps": 4, "cfg": 1.0, "sampler_name": "euler",
+			"scheduler": "simple", "start_at_step": ini, "end_at_step": fim, "return_with_leftover_noise": sobra}}
+	}
+	unet := func(nome string) map[string]any {
+		return map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{"unet_name": nome, "weight_dtype": "default"}}
+	}
+	lora := func(base, nome string) map[string]any {
+		return map[string]any{"class_type": "LoraLoaderModelOnly", "inputs": map[string]any{"model": []any{base, 0}, "lora_name": nome, "strength_model": 1.0}}
+	}
+	shift := func(base string) map[string]any {
+		return map[string]any{"class_type": "ModelSamplingSD3", "inputs": map[string]any{"model": []any{base, 0}, "shift": 5.0}}
+	}
+	return map[string]any{
+		"img":  map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": imageName}},
+		"clip": map[string]any{"class_type": "CLIPLoader", "inputs": map[string]any{"clip_name": previaCLIP, "type": "wan", "device": "default"}},
+		"vae":  map[string]any{"class_type": "VAELoader", "inputs": map[string]any{"vae_name": "wan_2.1_vae.safetensors"}},
+		"pos":  map[string]any{"class_type": "CLIPTextEncode", "inputs": map[string]any{"clip": []any{"clip", 0}, "text": prompt}},
+		"neg":  map[string]any{"class_type": "CLIPTextEncode", "inputs": map[string]any{"clip": []any{"clip", 0}, "text": wan14Negative}},
+		"uh":   unet("wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"),
+		"ul":   unet("wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"),
+		"lh":   lora("uh", "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"),
+		"ll":   lora("ul", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"),
+		"sh":   shift("lh"),
+		"sl":   shift("ll"),
+		"i2v": map[string]any{"class_type": "WanImageToVideo", "inputs": map[string]any{
+			"positive": []any{"pos", 0}, "negative": []any{"neg", 0}, "vae": []any{"vae", 0}, "start_image": []any{"img", 0},
+			"width": w, "height": h, "length": frames, "batch_size": 1}},
+		"k1":  k([]any{"sh", 0}, "enable", seed, 0, 2, "enable", []any{"i2v", 2}),
+		"k2":  k([]any{"sl", 0}, "disable", 0, 2, 4, "disable", []any{"k1", 0}),
+		"dec": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"k2", 0}, "vae": []any{"vae", 0}}},
+		"fm":  map[string]any{"class_type": "FrameInterpolationModelLoader", "inputs": map[string]any{"model_name": "film_net_fp16.safetensors"}},
+		"fi":  map[string]any{"class_type": "FrameInterpolate", "inputs": map[string]any{"interp_model": []any{"fm", 0}, "images": []any{"dec", 0}, "multiplier": 2}},
+		"vid": map[string]any{"class_type": "CreateVideo", "inputs": map[string]any{"images": []any{"fi", 0}, "fps": 32}},
+		"out": map[string]any{"class_type": "SaveVideo", "inputs": map[string]any{"video": []any{"vid", 0}, "filename_prefix": "video/wan14", "format": "auto", "codec": "auto"}},
+	}
+}
+
+// ComfyAlvo — ponto de extensão para escolher o servidor ComfyUI pelo id do modelo. Nesta edição há um
+// único servidor (COMFY_URL): devolve o próprio client e o id inalterado.
+func (c *Client) ComfyAlvo(model string) (*Client, string, error) {
+	return c, model, nil
+}
+
 // ComfyPrevia — gera a prévia de movimento e devolve os BYTES (o caller persiste). i2v puro: o
 // ComfyUI não busca URL, então a imagem-base é baixada do nosso acervo e subida pro input/ dele.
 //
 // Sem fallback cross-provider, igual ao motor local de imagem: a prévia é escolha EXPLÍCITA do
 // operador. Se o servidor estiver fora, o erro diz isso — trocar por um clipe pago em silêncio
 // seria cobrar por algo que o usuário pediu de graça.
-func (c *Client) ComfyPrevia(ctx context.Context, prompt, aspect, duration, imageURL string, seed int64) ([]byte, string, error) {
+func (c *Client) ComfyPrevia(ctx context.Context, modelo, prompt, aspect, duration, imageURL string, seed int64) ([]byte, string, error) {
 	if c.comfyURL == "" {
 		return nil, "", gerr.Configf("prévia de movimento: motor local não configurado (COMFY_URL)")
 	}
@@ -187,7 +263,20 @@ func (c *Client) ComfyPrevia(ctx context.Context, prompt, aspect, duration, imag
 		seed = rand.Int64N(1 << 62)
 	}
 
-	body, _ := json.Marshal(map[string]any{"prompt": previaGraph(prompt, aspect, name, seed)})
+	grafo := previaGraph(prompt, aspect, name, seed)
+	if modelo == "wan14-i2v" {
+		grafo = wan14Graph(prompt, aspect, name, seed, wan14Frames(duration))
+	}
+	if modelo == pikaFlexModel {
+		grafo = pikaFlexGraph(prompt, aspect, name, seed, pikaFlexFrames(duration))
+	}
+	if modelo == h3I2VModel {
+		grafo = h3I2VGraph(prompt, aspect, name, seed, h3I2VFrames(duration))
+	}
+	if modelo == ltx25Model {
+		grafo = ltx25Graph(prompt, aspect, name, seed, ltx25Frames(duration))
+	}
+	body, _ := json.Marshal(map[string]any{"prompt": grafo})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.comfyURL+"/prompt", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := comfyVideoHTTP.Do(req)
@@ -215,13 +304,13 @@ func (c *Client) ComfyPrevia(ctx context.Context, prompt, aspect, duration, imag
 }
 
 // naoEhComfy — traduz uma resposta que NÃO veio do ComfyUI. Quando o servidor está atrás de um
-// túnel (Colab/ngrok) e o túnel cai, o proxy responde no lugar dele: uma PÁGINA HTML de erro com
+// proxy (servidor remoto/proxy) e o proxy cai, o proxy responde no lugar dele: uma PÁGINA HTML de erro com
 // status 404. O erro que chegava ao operador era "http 404", que aponta pro lugar errado — parece
 // endpoint trocado no nosso código quando, na verdade, o motor sumiu do ar (2026-07-30, com o
-// Colab desconectado no meio de uma prévia). Aqui a diferença fica explícita.
+// servidor remoto desconectado no meio de uma prévia). Aqui a diferença fica explícita.
 func naoEhComfy(status int, corpo []byte) error {
 	if t := strings.TrimSpace(string(corpo)); strings.HasPrefix(t, "<") {
-		return fmt.Errorf("o endereço do motor local respondeu uma página web (http %d), não a API — servidor fora do ar ou túnel expirado; confira o COMFY_URL", status)
+		return fmt.Errorf("o endereço do motor local respondeu uma página web (http %d), não a API — servidor fora do ar ou proxy expirado; confira o COMFY_URL", status)
 	}
 
 	return fmt.Errorf("http %d: %s", status, clipBody(corpo))
@@ -231,6 +320,12 @@ func naoEhComfy(status int, corpo []byte) error {
 // arquivo que já está no servidor). Nome ÚNICO por chamada: o upload acontece ANTES da fila
 // serial, e nome fixo faria duas prévias concorrentes trocarem a base uma da outra.
 func (c *Client) comfyUploadImage(ctx context.Context, imageURL, filename string) (string, error) {
+	return c.comfyUploadFile(ctx, imageURL, filename, 30<<20)
+}
+
+// comfyUploadFile — o mesmo upload pra qualquer arquivo de entrada (o /upload/image do ComfyUI
+// guarda vídeo também, e o LoadVideo lê do mesmo input/). limite = teto do download, em bytes.
+func (c *Client) comfyUploadFile(ctx context.Context, imageURL, filename string, limite int64) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {
 		return "", err
@@ -241,9 +336,9 @@ func (c *Client) comfyUploadImage(ctx context.Context, imageURL, filename string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download da imagem base: http %d", resp.StatusCode)
+		return "", fmt.Errorf("download do arquivo de entrada: http %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 30<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limite))
 	if err != nil {
 		return "", err
 	}
@@ -268,7 +363,7 @@ func (c *Client) comfyUploadImage(ctx context.Context, imageURL, filename string
 	}
 	corpo, _ := io.ReadAll(io.LimitReader(ur.Body, 1<<20))
 	if derr := json.Unmarshal(corpo, &out); derr != nil || out.Name == "" {
-		return "", fmt.Errorf("upload da imagem base: %w", naoEhComfy(ur.StatusCode, corpo))
+		return "", fmt.Errorf("upload do arquivo de entrada: %w", naoEhComfy(ur.StatusCode, corpo))
 	}
 	if out.Subfolder != "" {
 		return out.Subfolder + "/" + out.Name, nil
@@ -326,6 +421,14 @@ func (c *Client) comfyWaitMedia(ctx context.Context, promptID string) (filename,
 			msg := "erro de execução"
 			for _, m := range entry.Status.Messages {
 				if len(m) >= 2 && fmt.Sprint(m[0]) == "execution_error" {
+					// A frase do erro primeiro: no JSON inteiro as chaves saem em ordem alfabética e
+					// "current_inputs" (o prompt todo) empurra "exception_message" pra fora do corte.
+					if d, ok := m[1].(map[string]any); ok {
+						if em := strings.TrimSpace(fmt.Sprint(d["exception_message"])); em != "" && d["exception_message"] != nil {
+							msg = clipBody([]byte(em))
+							continue
+						}
+					}
 					if b, jerr := json.Marshal(m[1]); jerr == nil {
 						msg = clipBody(b)
 					}

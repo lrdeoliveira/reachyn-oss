@@ -53,11 +53,12 @@ export function ProviderCredit() {
     };
   }, []);
 
-  if (!saldos.length) return null;
+  const linhas: Item[] = saldos;
+  if (!linhas.length) return null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {saldos.map((s) => {
+      {linhas.map((s) => {
         // O limiar depende da UNIDADE: crédito abaixo de 1000 some numa sessão de geração;
         // cota de caracteres é relativa, então o que importa é a fração restante.
         const frac = s.limite ? s.saldo! / s.limite : null;

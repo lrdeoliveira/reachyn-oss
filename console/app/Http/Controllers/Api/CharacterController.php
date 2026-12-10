@@ -9,6 +9,7 @@ use App\Jobs\GenerateModelSheetJob;
 use App\Models\Character;
 use App\Models\GenModel;
 use App\Models\Prompt;
+use App\Rules\MidiaDaCasa;
 use App\Services\ModelSheetService;
 use App\Services\UsageService;
 use App\Support\AssetPrompt;
@@ -159,7 +160,7 @@ class CharacterController extends Controller implements HasMiddleware
             'logline' => 'nullable|string|max:240',
             'bible' => 'nullable|array',
             // F2: a base gerada localmente pela ficha aponta pra /api/image/file/... (URL local).
-            'base_url' => 'nullable|string|max:1000',
+            'base_url' => ['nullable', 'string', 'max:1000', new MidiaDaCasa],
         ]);
         $upd = [];
         if (array_key_exists('name', $data)) {
@@ -269,7 +270,12 @@ class CharacterController extends Controller implements HasMiddleware
         // silêncio.
         $tmp = tempnam(sys_get_temp_dir(), 'extract');
         try {
-            $resp = Http::timeout(30)->get($c->base_url);
+            // Só busca foto do NOSSO armazenamento: base_url antiga ou gravada por outro caminho não
+            // pode levar o servidor a um endereço interno (SSRF).
+            if (! StudioController::isOwnMediaUrl($c->base_url)) {
+                return response()->json(['ok' => false, 'error' => 'Envie a foto de novo para ler os traços.'], 422);
+            }
+            $resp = Http::timeout(30)->withOptions(['allow_redirects' => false])->get($c->base_url);
             if (! $resp->successful() || $resp->body() === '') {
                 return response()->json(['ok' => false, 'error' => 'Não foi possível ler a foto enviada. Suba de novo.'], 502);
             }
@@ -372,7 +378,7 @@ class CharacterController extends Controller implements HasMiddleware
         }
         $style = $this->normStyle($r->input('style') ?: $c->style);
         // Modelo da BASE: request explícito > o SALVO no personagem (regenerar reusa a escolha
-        // original — pedido Luciano) > fallback topo. O slug usado é PERSISTIDO no personagem.
+        // original — pedido dono) > fallback topo. O slug usado é PERSISTIDO no personagem.
         if (! is_string($r->input('model')) || trim((string) $r->input('model')) === '') {
             $r->merge(['model' => (string) ($c->image_model ?: '')]);
         }
@@ -568,8 +574,8 @@ class CharacterController extends Controller implements HasMiddleware
 
     // Pranchas canônicas do MODEL SHEET v3 (ordem fixa; [0]=angles vira o sheet_url primário). Usada
     // pra validar o kind na regeneração/remoção per-prancha e pra saber quantas são numa geração cheia.
-    // 'shots' (planos de câmera) é OPT-IN — fica de fora do bundle padrão do generateSheet() (ver lá),
-    // mas é válido pra regeneratePanel() (o mesmo botão gera a 1ª vez e regenera depois).
+    // 'shots' (planos de câmera) e 'lighting' entram no pacote padrão desde 2026-12-09 (ver
+    // ModelSheetService::KINDS); esta lista é a do caminho legado de prancha única.
     private const PANEL_KINDS = ['angles', 'head', 'poses', 'palette', 'shots'];
 
     /**
@@ -578,7 +584,7 @@ class CharacterController extends Controller implements HasMiddleware
      * entre pranchas (o v2 espalhava top/bottom e paleta na folha de poses → repetição). Ordem fixa
      * (= PANEL_KINDS); [0]=angles (turnaround) vira o sheet_url primário.
      *
-     * Organização (pedido do Luciano, espelha o model sheet de referência):
+     * Organização (pedido do dono, espelha o model sheet de referência):
      *  - angles : turnaround 360° de 8 vistas + TOPO (bird's eye) + BASE (worm's eye) — todos os ângulos e posições.
      *  - head   : detalhe da cabeça em 3 ângulos (frente/perfil/traseira) + grade de EXPRESSÕES faciais.
      *  - poses  : poses de corpo inteiro (em pé, sentada, deitada, pulando, andando) + mão + pé + corpo.
@@ -664,7 +670,7 @@ class CharacterController extends Controller implements HasMiddleware
 
         $panels = [
             // Prancha 1 — ÂNGULOS & POSIÇÕES: turnaround 360° (8 vistas em DUAS fileiras de 4 pra não cortar
-            // as figuras — pedido do Luciano) + topo + base. As DIREÇÕES de encaramento (borda esquerda/
+            // as figuras — pedido do dono) + topo + base. As DIREÇÕES de encaramento (borda esquerda/
             // direita) e o ESPELHAMENTO dos perfis são explícitos — sem isso o modelo virava os dois perfis
             // (e as 3/4) pro mesmo lado.
             'angles' => ['kind' => 'angles', 'aspect' => '4:3', 'prompt' => $id.$sheetBase
@@ -939,7 +945,7 @@ class CharacterController extends Controller implements HasMiddleware
         if ($lock !== null && trim($lock) !== '') {
             $c->lock = $lock;
             // NÃO copiar o lock pra description: a identidade vive em $c->lock; jogar o lock inteiro na
-            // description fazia o "Editar" mostrar o CHARACTER LOCK repetido (feedback Luciano 2026-07-13).
+            // description fazia o "Editar" mostrar o CHARACTER LOCK repetido (feedback o dono 2026-07-13).
         }
         if ($bible !== null) {
             $c->bible = $bible;

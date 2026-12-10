@@ -15,6 +15,7 @@ import { Sprite, ApiError, type SpriteJob, type SpriteMe } from "@/lib/api";
 import { Gamepad2, RefreshCcw, Save, Plus, Shirt, ExternalLink, ChevronDown, ChevronUp } from "lucide-react";
 import { MotorLocal } from "./MotorLocal";
 import { AssetStudio } from "./AssetStudio";
+import { INP, SEL } from "@/components/ui/Etapas";
 
 const RUN_PAGE = "https://app.spriterrific.com/jobs/"; // página viva do job (frame picker etc.)
 
@@ -57,16 +58,8 @@ const PRESETS: [string, string][] = [
 
 const TERMINAL = new Set(["completed", "partial", "failed", "canceled"]);
 
-const selectStyle: React.CSSProperties = {
-  background: "var(--bg2)",
-  color: "var(--text)",
-  border: "1px solid var(--line2)",
-  borderRadius: 10,
-  padding: "10px 12px",
-  fontSize: ".9rem",
-  fontFamily: "inherit",
-};
-const inputStyle: React.CSSProperties = { ...selectStyle, padding: "10px 12px" };
+const selectStyle: React.CSSProperties = SEL;
+const inputStyle: React.CSSProperties = INP;
 const fieldLabel: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5 };
 const capText: React.CSSProperties = { color: "var(--muted)", fontSize: ".78rem" };
 
@@ -222,7 +215,7 @@ export default function SpritePage() {
       if (contexto.trim()) payload.actionContext = contexto.trim().slice(0, 130);
       const r = await Sprite.create(payload);
       if (r.notice) toast.ok(r.notice);
-      toast.ok(`Na fila! ${r.credits ?? custoNovo} créditos debitados (passo que falhar é estornado).`);
+      toast.ok("Na fila!");
       setPrompt("");
       carregarJobs();
       carregarMe();
@@ -253,7 +246,7 @@ export default function SpritePage() {
       if (custom) payload.actionBaselines = { [acao]: customBase };
       if (acaoContexto.trim()) payload.actionContext = acaoContexto.trim().slice(0, 130);
       const r = await Sprite.create(payload);
-      toast.ok(`Animação "${acao}" na fila (${r.credits ?? 100} créditos).`);
+      toast.ok(`Animação "${acao}" na fila.`);
       setQuickForm("");
       setNovaAcao("");
       setCustomNome("");
@@ -291,7 +284,7 @@ export default function SpritePage() {
       if (varEdit.trim()) payload.editPrompt = varEdit.trim().slice(0, 1000);
       if (varDir) payload.direction = varDir;
       const r = await Sprite.create(payload);
-      toast.ok(`Variação "${name}" na fila (${r.credits ?? 60 + varAcoes.length * 100} créditos).`);
+      toast.ok(`Variação "${name}" na fila.`);
       setQuickForm("");
       setVarNome("");
       setVarEdit("");
@@ -314,7 +307,7 @@ export default function SpritePage() {
     try {
       const r = await Sprite.persist(job.id, job.characterName);
       setPersistido((prev) => ({ ...prev, [job.id]: r.files ?? {} }));
-      toast.ok("Salvo no acervo — as peças estão na Galeria.");
+      toast.ok("Salvo na Galeria.");
     } catch (e) {
       toast.err(e instanceof ApiError ? e.message : "Erro ao salvar os artefatos.");
     } finally {
@@ -417,7 +410,7 @@ export default function SpritePage() {
 
           {/* Animações — o preço é por animação, então a seleção é o orçamento. */}
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={{ ...capText, color: "var(--text)", fontWeight: 600 }}>Animações (100 créditos cada)</span>
+            <span style={{ ...capText, color: "var(--text)", fontWeight: 600 }}>Animações</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {[...CORE_ACTIONS, ...(maisAcoes ? EXTRA_ACTIONS : [])].map((a) => (
                 <button
@@ -503,17 +496,14 @@ export default function SpritePage() {
             </label>
             <button
               type="button"
-              className="btn ok"
+              className="btn ok auto"
               onClick={gerar}
               disabled={busy || keyMissing}
-              style={{ flex: "0 0 auto", display: "flex", alignItems: "center", gap: 8, padding: "11px 20px" }}
-            >
+           >
               {busy ? <span className="spinner" style={{ width: 15, height: 15 }} /> : <Gamepad2 size={16} />}
               {busy ? "Enfileirando…" : "Gerar sprite"}
             </button>
-            <span className="badge" style={{ marginLeft: "auto" }}>
-              custo: {custoNovo} créditos{saldo != null ? ` · saldo: ${saldo}` : ""}
-            </span>
+            {/* Preço escondido no Reachyn de uso interno (2026-12-10). */}
           </div>
 
           <span style={capText}>
@@ -526,7 +516,7 @@ export default function SpritePage() {
       {/* ——— JOBS ——— */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
         <h2 style={{ fontSize: "1.05rem", margin: 0 }}>Gerações</h2>
-        <button type="button" className="btn" onClick={() => { carregarJobs(); carregarMe(); }} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", fontSize: ".82rem" }}>
+        <button type="button" className="btn sm" onClick={() => { carregarJobs(); carregarMe(); }}>
           <RefreshCcw size={13} /> Atualizar
         </button>
       </div>
@@ -607,7 +597,7 @@ export default function SpritePage() {
                 {sheets.length > 0 && (
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                     {sheets.map((a) => (
-                      <a key={a.name} className="btn" href={a.url} target="_blank" rel="noreferrer" style={{ fontSize: ".8rem", textDecoration: "none" }}>
+                      <a key={a.name} className="btn sm" href={a.url} target="_blank" rel="noreferrer">
                         spritesheet {a.name.replace("/spritesheet", "")}
                       </a>
                     ))}
@@ -617,23 +607,23 @@ export default function SpritePage() {
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   {done && (d.status === "completed" || d.status === "partial") && (
                     <>
-                      <button type="button" className="btn ok" onClick={() => salvar(d)} disabled={salvando === j.id} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }}>
+                      <button type="button" className="btn ok sm" onClick={() => salvar(d)} disabled={salvando === j.id}>
                         {salvando === j.id ? <span className="spinner" style={{ width: 12, height: 12 }} /> : <Save size={14} />}
                         Salvar no acervo
                       </button>
                       {d.type !== "action" && (
                         <>
-                          <button type="button" className="btn" onClick={() => setQuickForm(quickForm === "acao" ? "" : "acao")} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }}>
+                          <button type="button" className="btn sm" onClick={() => setQuickForm(quickForm === "acao" ? "" : "acao")}>
                             <Plus size={14} /> Nova animação (100)
                           </button>
-                          <button type="button" className="btn" onClick={() => setQuickForm(quickForm === "variacao" ? "" : "variacao")} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem" }}>
+                          <button type="button" className="btn sm" onClick={() => setQuickForm(quickForm === "variacao" ? "" : "variacao")}>
                             <Shirt size={14} /> Variação (60+)
                           </button>
                         </>
                       )}
                     </>
                   )}
-                  <a className="btn" href={RUN_PAGE + j.id} target="_blank" rel="noreferrer" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", textDecoration: "none" }}
+                  <a className="btn sm" href={RUN_PAGE + j.id} target="_blank" rel="noreferrer"
                     title="Página viva do job: progresso passo a passo e o seletor de quadros (re-picks grátis)">
                     <ExternalLink size={14} /> Acompanhar / ajustar quadros
                   </a>
@@ -672,7 +662,7 @@ export default function SpritePage() {
                       <span style={capText}>Contexto (opcional, até 130)</span>
                       <input value={acaoContexto} onChange={(e) => setAcaoContexto(e.target.value.slice(0, 130))} placeholder="ex.: deslize rasteiro agressivo, perna estendida" style={inputStyle} />
                     </label>
-                    <button type="button" className="btn ok" onClick={() => gerarAcao(d)} disabled={busy} style={{ fontSize: ".82rem" }}>
+                    <button type="button" className="btn ok sm" onClick={() => gerarAcao(d)} disabled={busy}>
                       Enfileirar
                     </button>
                   </div>
@@ -720,7 +710,7 @@ export default function SpritePage() {
                           {a}
                         </button>
                       ))}
-                      <button type="button" className="btn ok" onClick={() => gerarVariacao(d)} disabled={busy} style={{ fontSize: ".82rem", marginLeft: "auto" }}>
+                      <button type="button" className="btn ok sm" onClick={() => gerarVariacao(d)} disabled={busy} style={{ marginLeft: "auto" }}>
                         Enfileirar ({60 + varAcoes.length * 100})
                       </button>
                     </div>

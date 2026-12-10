@@ -4,7 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
- * SAÍDA DO AGREGADOR (2026-08-03, ordem do Luciano: "vamos remover o kie, e deixar o
+ * SAÍDA DO AGREGADOR (2026-08-03, ordem do dono: "vamos remover o kie, e deixar o
  * higgsfield, incluir o magnific e o local mmx").
  *
  * Esta migration é a metade de CATÁLOGO da mudança; a metade de CÓDIGO (remoção do provider no
@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
  * ── TEXTO ────────────────────────────────────────────────────────────────────────────────
  * Os 7 txt-* eram o SELETOR QUE O CLIENTE VÊ (Fable, Opus, Sonnet, Haiku, Gemini, GPT), todos
  * pelo agregador. Sucessor: a CLI de assinatura no host, via cli-bridge (ver o canal /v1/text
- * em tools/cli-bridge). Sobram DUAS linhas de verdade — `codex` (agente, régua alta) e `mmx`
+ * no sidecar). Sobram DUAS linhas de verdade — `codex` (agente, régua alta) e `mmx`
  * (resposta em segundos). Manter as 7 apontando para os mesmos 2 adapters seria um seletor de
  * mentira: 7 nomes diferentes entregando 2 resultados. As outras 5 saem do ar.
  *

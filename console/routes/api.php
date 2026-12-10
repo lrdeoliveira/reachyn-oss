@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\Api\AcabamentoController;
 use App\Http\Controllers\Api\AnimationController;
 use App\Http\Controllers\Api\ApprovalController;
 use App\Http\Controllers\Api\AssetVersionController;
+use App\Http\Controllers\Api\CenaController;
 use App\Http\Controllers\Api\CharacterController;
 use App\Http\Controllers\Api\ConnectionController;
 use App\Http\Controllers\Api\ElementController;
@@ -24,6 +26,7 @@ use App\Http\Controllers\Api\StudioAssetController;
 use App\Http\Controllers\Api\StudioController;
 use App\Http\Controllers\Api\StudioTemplateController;
 use App\Http\Controllers\Api\UsageController;
+use App\Http\Controllers\Api\ZernioKeyController;
 use App\Models\AnimationProject;
 use App\Models\Connection;
 use App\Models\Draft;
@@ -31,6 +34,7 @@ use App\Models\Organization;
 use App\Models\Publication;
 use App\Models\User;
 use App\Scopes\TenantScope;
+use App\Support\Skills;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
@@ -69,6 +73,10 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            // A tela decide por aqui o que é só do operador (botão de ligar/desligar o ComfyUI,
+            // Chaves API, Admin). Sem este campo ninguém era reconhecido como operador e o botão
+            // nunca aparecia (achado em 2026-12-07). É só para exibir: cada rota confere de novo.
+            'role' => $user->role,
             'tenant' => $active ? [
                 'id' => $active->id, 'name' => $active->name,
                 'plan' => $active->plan, 'voice_id' => $active->voice_id,
@@ -186,6 +194,7 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/studio/imageprompt', [StudioController::class, 'imagePrompt'])->middleware('throttle:30,1,imageprompt');
     Route::post('/studio/mediaprompts', [StudioController::class, 'mediaPrompts'])->middleware('throttle:30,1,mediaprompts');
     Route::get('/studio/voices', [StudioController::class, 'voices']);
+    Route::post('/studio/voice-samples', [StudioController::class, 'voiceSamples'])->middleware('throttle:6,1,voice-samples'); // 🔊 mesma frase em até 6 vozes (1 narração por rodada)
     Route::get('/studio/search-keys', [StudioController::class, 'searchKeys']);
     Route::post('/studio/search-keys', [StudioController::class, 'searchKeysUpdate']);
     // Principal/fallback por função de pesquisa (normal/deep/scraper) + teste de chave.
@@ -196,10 +205,6 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     // Criar rascunho EM BRANCO (sem pesquisa) — só o tema; a geração roda com brief vazio.
     Route::post('/studio/draft', [StudioController::class, 'createBlank']);
     Route::post('/studio/text', [StudioController::class, 'text'])->middleware('throttle:30,1,text');
-    Route::post('/studio/ideas', [StudioController::class, 'ideas'])->middleware('throttle:20,1,ideas'); // 💡 gerador de ideias (F1 da Fábrica de Conteúdo, texto puro)
-    Route::post('/studio/optimize', [StudioController::class, 'optimize'])->middleware('throttle:20,1,optimize'); // 🚀 pacote de otimização (F4 da Fábrica de Conteúdo, texto puro)
-    Route::post('/studio/repurpose', [StudioController::class, 'repurpose'])->middleware('throttle:20,1,repurpose'); // ♻️ transformação de formato (F6 da Fábrica de Conteúdo, texto puro)
-    Route::post('/studio/calendar', [StudioController::class, 'calendar'])->middleware('throttle:20,1,calendar'); // 🗓️ calendário editorial + séries (F5 da Fábrica de Conteúdo, texto puro)
     // 🎞️ Motion: anima a TELA ESTÁTICA aprovada (gate de aprovação — a tela custa pouco, o vídeo caro).
     Route::post('/studio/motion-clip', [StudioController::class, 'motionClip'])->middleware('throttle:20,1,motion-clip');
     // 🎬 JUNTAR os clipes de motion num vídeo só. Não gera nem cobra crédito de IA — os clipes já
@@ -256,7 +261,12 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     // 💾 Storyboard do Vox persistido no rascunho (story.vox) + 🎬 geração/regeneração de UMA
     // cena (job assíncrono → clip_url no beat). Ver voxStoryboard/voxCena.
     Route::post('/studio/vox-storyboard', [StudioController::class, 'voxStoryboard'])->middleware('throttle:30,1,vox-storyboard');
-    Route::post('/studio/vox-cena', [StudioController::class, 'voxCena'])->middleware('throttle:20,1,vox-cena');
+    // 🎬 GERADOR ÚNICO DE CENA (CenaController): quadro → aprovar → animar, e "Gerar tudo" que
+    // enfileira as mesmas etapas. `vox-cena` mantém o nome antigo e agora EXIGE o quadro aprovado.
+    Route::post('/studio/cena-quadro', [CenaController::class, 'quadro'])->middleware(['subscribed', 'throttle:30,1,cena-quadro']);
+    Route::post('/studio/cena-aprovar', [CenaController::class, 'aprovar'])->middleware('throttle:60,1,cena-aprovar');
+    Route::post('/studio/vox-cena', [CenaController::class, 'animar'])->middleware(['subscribed', 'throttle:20,1,vox-cena']);
+    Route::post('/studio/cena-gerar-tudo', [CenaController::class, 'gerarTudo'])->middleware(['subscribed', 'throttle:6,1,cena-gerar-tudo']);
     Route::post('/studio/media', [StudioController::class, 'media']);
     Route::delete('/studio/media', [StudioController::class, 'mediaDelete']);
     Route::post('/studio/media-clear', [StudioController::class, 'mediaClear']);
@@ -289,14 +299,25 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/studio/thumbnail', [StudioController::class, 'thumbnail']);
     Route::post('/studio/clip', [StudioController::class, 'clip']);
     Route::post('/studio/dub', [StudioController::class, 'dub']);
-    Route::post('/studio/voice-clone', [StudioController::class, 'voiceClone']);
+    // Cada clonagem cria uma voz paga na conta do operador: no máximo 5 por hora por usuário.
+    Route::post('/studio/voice-clone', [StudioController::class, 'voiceClone'])->middleware('throttle:5,60,voice-clone');
     Route::post('/studio/upload', [StudioController::class, 'upload']);
     // Mídia que JÁ é nossa (galeria) → anexa por URL, sem trafegar bytes pelo navegador.
     Route::post('/studio/adopt', [StudioController::class, 'adopt']);
+    // ✂️ Acabamento: o vídeo é finalizado no navegador; o servidor só transcreve a fala (legenda).
+    Route::post('/acabamento/transcrever', [AcabamentoController::class, 'transcrever'])->middleware('throttle:10,1,acabamento-transcrever');
     Route::post('/studio/submit', [StudioController::class, 'submit']);
     Route::post('/studio/schedule', [StudioController::class, 'schedule'])->middleware('throttle:30,1,studio-schedule'); // 🗓️ agenda a publicação
+    // ⛔ Central de tarefas: cancela a geração em andamento de um rascunho (ou de todos os pedidos, nas máquinas locais).
+    Route::post('/generation/cancel', [\App\Http\Controllers\Api\GeracaoController::class, 'cancelar'])->middleware('throttle:30,1,generation-cancel');
     Route::post('/studio/unschedule', [StudioController::class, 'unschedule'])->middleware('throttle:30,1,studio-unschedule'); // cancela o agendamento
     Route::get('/studio/publish-status', [StudioController::class, 'publishStatus']);
+    // 🧭 Esteira: rascunhos da marca com a etapa (derivada) e o próximo passo de cada um.
+    Route::get('/studio/pipeline', [StudioController::class, 'pipeline'])->middleware('throttle:60,1,studio-pipeline');
+    Route::post('/studio/pipeline/limpar', [StudioController::class, 'pipelineLimpar'])->middleware('throttle:20,1,studio-pipeline-limpar');
+    Route::post('/studio/pipeline/restaurar', [StudioController::class, 'pipelineRestaurar'])->middleware('throttle:20,1,studio-pipeline-restaurar');
+    // 🎯 Nota do título (régua fixa, sem IA) — chamada enquanto o cliente digita.
+    Route::post('/studio/title-score', [StudioController::class, 'titleScore'])->middleware('throttle:120,1,title-score');
 
     // Geração (proxy autenticado → engine, com enforcement de quota)
     // AUD-003/019: research/summarize/text não têm cota (texto) → throttle dedicado 30/min
@@ -360,6 +381,8 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/animation/{id}/scene-move', [AnimationController::class, 'sceneMove'])->middleware('throttle:60,1,animation-scene-move');
     Route::post('/animation/{id}/scene-ref', [AnimationController::class, 'sceneRef'])->middleware('throttle:30,1,animation-scene-ref');
     Route::post('/animation/{id}/final-upload', [AnimationController::class, 'finalUpload'])->middleware('throttle:20,1,animation-final-upload');
+    Route::get('/animation/{id}/flow-manifest', [AnimationController::class, 'flowManifest'])->middleware('throttle:30,1,animation-manifest'); // 📋 exporta blocos pro Agente do Flow
+    Route::post('/animation/{id}/import-collection', [AnimationController::class, 'importCollection'])->middleware('throttle:20,1,animation-import-collection'); // 📦 sobe .zip da coleção externa
     Route::post('/animation/{id}/assemble', [AnimationController::class, 'assemble'])->middleware('throttle:10,1,animation-assemble');
     Route::post('/animation/{id}/auto', [AnimationController::class, 'auto'])->middleware('throttle:10,1,animation-auto');
 
@@ -403,6 +426,10 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     // Fila de aprovação (Studio Next.js + engine/web)
     // Biblioteca de prompts (CRUD) — texto livre, por tenant.
     Route::get('/prompts', [PromptController::class, 'index']);
+    // Catálogo ÚNICO de estilos (global, só leitura, igual p/ todas as marcas) — o seletor Estilo do Estúdio.
+    Route::get('/estilos', [PromptController::class, 'estilos']);
+    // Skills = regras de ofício de cada etapa do Vídeo (só nome/etapa/tipo; a regra fica no servidor).
+    Route::get('/skills', fn () => response()->json(['ok' => true, 'skills' => Skills::publicas()]));
     Route::post('/prompts', [PromptController::class, 'store']);
     Route::patch('/prompts/{prompt}', [PromptController::class, 'update']);
     Route::delete('/prompts/{prompt}', [PromptController::class, 'destroy']);
@@ -419,6 +446,7 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     // a superfície de blog: sem uso em produção e gravava credencial sem validar. Só OAuth agora.
     Route::post('/connections/profile', [ConnectionController::class, 'addProfile'])->middleware('throttle:20,1,connections-profile');
     Route::delete('/connections', [ConnectionController::class, 'destroy']);
+    Route::delete('/connections/conta-propria', [ConnectionController::class, 'desligarContaPropria']);
 
     // Chaves de geração (operador) — página nativa do Studio
     Route::get('/admin/gen-keys', [GenerationKeyController::class, 'index']);
@@ -439,6 +467,11 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::put('/admin/publish-keys', [PublishKeyController::class, 'update']);
     Route::post('/admin/publish-keys/test', [PublishKeyController::class, 'test']);
     Route::delete('/admin/publish-keys/{provider}', [PublishKeyController::class, 'destroy']);
+    // Várias contas Zernio (redes grátis de cada uma somadas) — operador
+    Route::get('/admin/zernio-keys', [ZernioKeyController::class, 'index']);
+    Route::post('/admin/zernio-keys', [ZernioKeyController::class, 'store'])->middleware('throttle:10,1,zernio-keys');
+    Route::patch('/admin/zernio-keys/{zernioKey}', [ZernioKeyController::class, 'update']);
+    Route::delete('/admin/zernio-keys/{zernioKey}', [ZernioKeyController::class, 'destroy']);
 
 
     // ── 🎬 ESTÚDIO (fusão FoxAssets, 2026-08-01): PROJETOS/ESCALETA/PLANOS/CENÁRIOS-ELEMENTOS/
@@ -526,8 +559,9 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/roteiro/camclip', [GenerateController::class, 'roteiroCamclip'])->middleware('throttle:30,1,roteiro-camclip');
     Route::get('/roteiro/{draft}', [GenerateController::class, 'roteiroStatus']);
     Route::post('/generate/filmplan', [GenerateController::class, 'filmplan'])->middleware('throttle:12,1,generate-filmplan');
+    Route::post('/generate/hooks', [GenerateController::class, 'hooks'])->middleware('throttle:12,1,generate-hooks'); // 🎣 três aberturas para a 1ª cena (texto puro)
     Route::post('/generate/assemble', [GenerateController::class, 'assemble'])->middleware('throttle:10,1,generate-assemble');
-    // ComfyUI (Estúdio local, GPU do Luciano) — só informativo, sem custo; a UI mostra "não
+    // ComfyUI (Estúdio local, GPU do dono) — só informativo, sem custo; a UI mostra "não
     // configurado" quando COMFY_URL está vazio (ver engine/internal/config, fase 4 da fusão).
     Route::get('/comfy/health', [GenerateController::class, 'comfyHealth']);
 });

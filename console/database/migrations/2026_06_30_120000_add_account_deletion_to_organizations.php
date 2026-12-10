@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Schema;
  * Exclusão de conta (LGPD art. 18, VI) — Reachyn.
  * Agendamento na ORGANIZATION (a entidade-conta: billing + users + tenants) +
  * tabela de auditoria que SOBREVIVE ao purge (sem FK), prova de cumprimento (art. 6, X).
- * Espelha o padrão do Nexusyn (console/database/migrations/..._add_account_deletion.php).
+ * Espelha o padrão de outro produto de outro produto.
  */
 return new class extends Migration
 {

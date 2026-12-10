@@ -4,8 +4,10 @@ package content
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/redfoxcode/reachyn/engine/internal/identity"
 	"log"
 	"net/http"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redfoxcode/reachyn/engine/internal/gerr"
 	"github.com/redfoxcode/reachyn/engine/internal/media"
 	"github.com/redfoxcode/reachyn/engine/internal/provider/image"
 	"github.com/redfoxcode/reachyn/engine/internal/provider/llm"
@@ -88,11 +91,39 @@ type TextResult struct {
 
 func (s *Service) Image() *image.Client { return s.image }
 
-// GenerateMusic — gera UMA faixa via MiniMax (síncrono) e persiste no S3 (URL durável). instrumental=
+// GenerateMusic — gera UMA faixa (local YuE2, KIE ou MiniMax, nessa ordem) e persiste no S3 (URL durável). instrumental=
 // true → sem vocais; senão lyrics não-vazio canta a letra dada (tags [Verse]/[Chorus]), vazio = a IA
 // escreve a letra do prompt. model vazio = music-2.6-free (grátis). White-label: o erro não cita o provedor.
 func (s *Service) GenerateMusic(ctx context.Context, model, prompt, lyrics string, instrumental bool) (string, error) {
-	url, err := s.music.Generate(ctx, model, prompt, lyrics, instrumental)
+	// Modelo do ComfyUI (COMFY_URL) quando configurado; senão o caminho padrão.
+	mc, base, aerr := s.music.ComfyAlvo(strings.TrimSpace(model))
+	if aerr != nil {
+		return "", aerr
+	}
+	m := strings.ToLower(strings.TrimSpace(base))
+	if m == "yue2" || m == "comfy" || strings.HasPrefix(m, "yue2") {
+		lyr := lyrics
+		if instrumental && strings.TrimSpace(lyr) == "" {
+			lyr = "[Instrumental]"
+		}
+		data, _, err := mc.GenerateLocal(ctx, prompt, lyr, 60, 0)
+		if err != nil {
+			return "", err
+		}
+		return s.media.PersistBytes(ctx, data, "audio", "mp3")
+	}
+	// KIE (2026-12-08): a MiniMax fechou a API de música para contas novas e o mmx não tem mais
+	// música. Com a chave do KIE, a faixa sai por lá.
+	if s.music.PelaKie() {
+		url, err := s.music.KieMusic(ctx, base, prompt, lyrics, instrumental)
+		if err != nil {
+			return "", err
+		}
+		return s.media.Persist(ctx, url, "audio", "mp3"), nil
+	}
+	// Sem KIE não há música por aqui: a conta MiniMax (ponte e API) saiu do Reachyn em
+	// 2026-12-09, e o cliente abaixo fica sem chave (ver main.go) e devolve erro de configuração.
+	url, err := s.music.Generate(ctx, base, prompt, lyrics, instrumental)
 	if err != nil {
 		return "", err
 	}
@@ -256,10 +287,12 @@ func (l Lines) withDefaults() Lines {
 type GenLine struct {
 	Primary  string `json:"primary"`
 	Fallback string `json:"fallback"`
-	Provider string `json:"provider,omitempty"` // cli-bridge | magnific | minimax; vazio = nativo
+	Provider string `json:"provider,omitempty"` // cli-bridge | magnific | minimax | heygen | kie; vazio = nativo
 	// Magnific — spec do modelo quando provider=="magnific" (API HTTP: clipe e fala
-	// sincronizada). Mesmo papel do Kie: o formato do corpo vem do catálogo, não do código.
+	// sincronizada).
 	Magnific video.MagnificVideoSpec `json:"magnific,omitempty"`
+	// Kie — spec do modelo quando provider=="kie" (KIE.ai: vídeo, clipe e lip sync schema-driven).
+	Kie video.KieVideoSpec `json:"kie,omitempty"`
 	// Model — motor de TEXTO explícito da linha (seletor do console). Vale pro provider
 	// "cli-bridge" da line de texto, onde é o nome do adapter (codex|mmx); vazio = o principal
 	// configurado no boot. Ver cliTextAdapter, que sane valor fora da allowlist.
@@ -275,7 +308,7 @@ type GenLines struct {
 }
 
 // WithDefaults — preenche os campos ausentes/vazios com os defaults do contrato:
-// text minimax→ollama; image minimax; video hailuo→seedance; voice elevenlabs.
+// text cli-bridge→google; image google; video cli-bridge; voice elevenlabs.
 // Retrocompatível: payload sem `gen_lines` ⇒ comportamento equivalente ao histórico.
 // Exportada porque os handlers HTTP (pacote api) também precisam resolver os defaults.
 func (g GenLines) WithDefaults() GenLines {
@@ -285,13 +318,15 @@ func (g GenLines) WithDefaults() GenLines {
 		g.Text.Primary = "cli-bridge"
 	}
 	if g.Text.Fallback == "" {
-		g.Text.Fallback = "minimax" // reserva: M2.7 (conta pré-paga)
+		// Reserva: Google AI Studio. Era a conta MiniMax até 2026-12-09; saiu porque a cota de lá
+		// é compartilhada com outro produto (ver textGen).
+		g.Text.Fallback = "google"
 	}
 	if g.Image.Primary == "" {
-		g.Image.Primary = "minimax"
+		g.Image.Primary = "google"
 	}
 	if g.Video.Primary == "" {
-		g.Video.Primary = "hailuo"
+		g.Video.Primary = "cli-bridge"
 	}
 	if g.Video.Fallback == "" {
 		g.Video.Fallback = "seedance"
@@ -446,9 +481,9 @@ func stripVisualScene(brief string) string {
 
 var platGuide = map[string]string{
 	"linkedin":       "LinkedIn: ~700 palavras, tom profissional, hook forte na 1ª linha, uma frase por linha, CTA no fim.",
-	"instagram":      "Instagram: legenda curta e envolvente, emojis, 3-5 hashtags relevantes.",
+	"instagram":      "Instagram: legenda mais longa, que complementa o vídeo em vez de repetir a fala. Hashtags do nicho no fim. Um único convite, suave: o link está na bio. Não copie a legenda do TikTok e não use marca d'água de outra rede.",
 	"facebook":       "Facebook: conversacional, médio, 1 CTA.",
-	"tiktok":         "TikTok: legenda curta e chamativa, tom casual/viral, 3-5 hashtags de descoberta. A 1ª LINHA é o gancho e DEVE funcionar sozinha como título com NO MÁXIMO 90 caracteres (em posts de foto o TikTok usa a 1ª linha como título do carrossel e corta acima disso) — hashtags só a partir da 2ª linha.",
+	"tiktok":         "TikTok: a 1ª LINHA é a palavra-chave de busca mais o gancho, e DEVE funcionar sozinha com NO MÁXIMO 90 caracteres (em posts de foto o TikTok usa a 1ª linha como título e corta acima disso). O resto é direto. Hashtags só a partir da 2ª linha. Não copie a legenda do Instagram. Sem marca d'água de outra rede.",
 	"threads":        "Threads: curto, direto, máx ~480 caracteres.",
 	"twitter":        "X/Twitter: ≤270 caracteres, hook + 1 ideia, sem hashtag genérica.",
 	"youtube":        "YouTube: título + descrição com keyword no início, capítulos.",
@@ -531,15 +566,24 @@ func looksLikeScratchpad(post string) bool {
 // minimaxModel override (vazio = default do client). Permite a história usar um modelo MiniMax
 // diferente do texto das redes (ver storyMinimaxModel) sem trocar o default global.
 func (s *Service) textGen(ctx context.Context, provider, sys, user string, maxTokens int, jsonMode bool, minimaxModel, textModel string) (string, error) {
-	// Ollama e agregador REMOVIDOS. Linhas de texto: "cli-bridge" (PRIMÁRIA — CLI de
-	// assinatura no host, decisão Luciano 2026-08-03) e "minimax" (RESERVA — M2.7 pré-pago).
-	// jsonMode fica na assinatura por retrocompat (o JSON é pedido no prompt e extraído por
-	// extractJSON).
-	_ = jsonMode
+	// Linhas de texto:
+	// - "cli-bridge": CLI de assinatura no host (claude | codex | agy | grok)
+	// - qualquer outra ("google", "aistudio" e o antigo "minimax"): Google AI Studio
+	//
+	// O MiniMax SAIU do Reachyn em 2026-12-09 (decisão do dono: a cota daquela conta é uma só
+	// e fica para outro produto). Payload antigo que ainda peça "minimax" é atendido pelo Google, em
+	// vez de falhar: `minimaxModel` segue na assinatura só para não mexer em vinte chamadores.
+	_ = minimaxModel
 	if provider == "cli-bridge" {
 		return s.llm.CliText(ctx, cliTextAdapter(textModel), sys, user, maxTokens)
 	}
-	return s.llm.M3WithModel(ctx, minimaxModel, sys, user, maxTokens)
+	// `textModel` aqui pode ser o nome de um adapter da ponte (quando o Google entra como
+	// reserva de uma linha "cli-bridge"); só vale como modelo se for mesmo um modelo do Google.
+	modelo := ""
+	if strings.HasPrefix(strings.TrimSpace(textModel), "gemini") {
+		modelo = strings.TrimSpace(textModel)
+	}
+	return s.llm.GoogleChat(ctx, modelo, sys, user, maxTokens, jsonMode)
 }
 
 // cliTextAdapter — traduz o `model` da gen_lines pro nome do adapter de texto no bridge.
@@ -553,28 +597,54 @@ func (s *Service) textGen(ctx context.Context, provider, sys, user string, maxTo
 // premium e recebendo reserva. Allowlist explícita, mesma régua do cliSpeechAdapter.
 func cliTextAdapter(model string) string {
 	switch strings.TrimSpace(model) {
-	case "codex", "mmx", "cursor", "agy":
+	case "cursor", "agy", "codex", "claude", "grok":
 		return model
 	}
+	// "grok@<modelo>": modelo escolhido dentro do agente do Grok (ver textAdapterFor na ponte).
+	if grokModeloRe.MatchString(strings.TrimSpace(model)) {
+		return strings.TrimSpace(model)
+	}
 	return ""
+}
+
+var grokModeloRe = regexp.MustCompile(`^grok@[a-z0-9][a-z0-9.\-]{1,40}$`)
+
+// Linha de TEXTO escolhida na tela, levada pelo contexto da requisição. Serve às rotas cujo
+// serviço chama textPrime lá no fundo (batidas do roteiro, prompts de mídia): em vez de passar
+// a linha por cada assinatura no caminho, o handler a põe no contexto e textPrime a respeita.
+type chaveLinhaTexto struct{}
+
+// ComLinhaDeTexto devolve um contexto que carrega a linha de texto pedida. Linha vazia (sem
+// primário e sem modelo) não altera nada: vale o padrão.
+func ComLinhaDeTexto(ctx context.Context, ln GenLine) context.Context {
+	if strings.TrimSpace(ln.Primary) == "" && strings.TrimSpace(ln.Model) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, chaveLinhaTexto{}, ln)
+}
+
+// linhaDeTexto — a linha do contexto com os padrões preenchidos, ou a linha padrão.
+func linhaDeTexto(ctx context.Context) GenLine {
+	if ln, ok := ctx.Value(chaveLinhaTexto{}).(GenLine); ok {
+		return GenLines{Text: ln}.WithDefaults().Text
+	}
+	return GenLines{}.WithDefaults().Text
 }
 
 // textPrime — geração de texto na LINHA DEFAULT (kie→minimax): substitui as chamadas diretas
 // a s.llm.M3 pra TODO texto (prompts, resumos, roteiros) subir de régua junto. Mesma assinatura.
 func (s *Service) textPrime(ctx context.Context, sys, user string, maxTokens int) (string, error) {
-	return s.genTextOrdered(ctx, GenLines{}.WithDefaults().Text, sys, user, maxTokens, false, "")
+	return s.genTextOrdered(ctx, linhaDeTexto(ctx), sys, user, maxTokens, false, "")
 }
 
 // textFast — linha RÁPIDA (modelo barato) pra tarefas MECÂNICAS de alto volume (tradução de
-// prompt roda em TODA geração de imagem — topo de linha ali era desperdício). Fallback M2.7.
+// prompt roda em TODA geração de imagem — topo de linha ali era desperdício). Fallback Google / M2.7.
 func (s *Service) textFast(ctx context.Context, sys, user string, maxTokens int) (string, error) {
-	// Ordem: CLI rápida no host (assinatura, custo zero) → M2.7 pré-pago. A CLI vem primeiro
-	// porque esta linha roda em TODA geração de imagem: é o maior volume do sistema e o que
-	// menos justifica pagar por chamada.
+	// Ordem: CLI rápida no host → Google AI Studio (gemini-3.8-flash).
 	raw, err := s.llm.CliFast(ctx, sys, user, maxTokens)
 	if err != nil || strings.TrimSpace(raw) == "" || hasCJK(raw) {
 		marcaReserva(ctx)
-		raw, err = s.llm.M3(ctx, sys, user, maxTokens)
+		raw, err = s.llm.GoogleChat(ctx, "", sys, user, maxTokens, false)
 	}
 	return raw, err
 }
@@ -585,7 +655,21 @@ func (s *Service) textFast(ctx context.Context, sys, user string, maxTokens int)
 // jsonMode liga o modo JSON no provedor que suporta (Ollama). Mantém o comportamento default
 // minimax→ollama quando a gen_lines está ausente.
 func (s *Service) genTextOrdered(ctx context.Context, ln GenLine, sys, user string, maxTokens int, jsonMode bool, minimaxModel string) (string, error) {
-	raw, err := s.textGen(ctx, ln.Primary, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
+	// A primária NÃO pode gastar o prazo inteiro: com o mesmo ctx, uma primária que trava até o
+	// fim deixa a reserva nascer com o prazo vencido e ela nunca salva um timeout. Foi o que
+	// derrubou o carrossel em 2026-12-06 (draft 476): o mmx travou 200 s, o ctx venceu e o
+	// MiniMax falhou na hora com "context deadline exceeded".
+	pctx := ctx
+	if ln.Fallback != "" {
+		if dl, ok := ctx.Deadline(); ok {
+			if reserva := fatiaDaReserva(time.Until(dl)); reserva > 0 {
+				var cancel context.CancelFunc
+				pctx, cancel = context.WithDeadline(ctx, dl.Add(-reserva))
+				defer cancel()
+			}
+		}
+	}
+	raw, err := s.textGen(pctx, ln.Primary, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
 	if err != nil || strings.TrimSpace(raw) == "" || hasCJK(raw) {
 		if ln.Fallback == "" {
 			return raw, err
@@ -599,6 +683,20 @@ func (s *Service) genTextOrdered(ctx context.Context, ln GenLine, sys, user stri
 		raw, err = s.textGen(ctx, ln.Fallback, sys, user, maxTokens, jsonMode, minimaxModel, ln.Model)
 	}
 	return raw, err
+}
+
+// fatiaDaReserva — quanto do prazo restante fica guardado para a linha de reserva do texto:
+// 40% do que resta, até 90 s. Prazo curto demais para dividir (a primária ficaria com menos de
+// 30 s) devolve 0 e a primária segue com o prazo inteiro, como antes.
+func fatiaDaReserva(resta time.Duration) time.Duration {
+	reserva := resta * 2 / 5
+	if reserva > 90*time.Second {
+		reserva = 90 * time.Second
+	}
+	if resta-reserva < 30*time.Second {
+		return 0
+	}
+	return reserva
 }
 
 // GenerateText — texto por plataforma. A ORDEM (principal→reserva) entre minimax e ollama vem
@@ -700,6 +798,11 @@ func (s *Service) GenerateText(ctx context.Context, keyword, brief, facts, visua
 		o.Grounding = s.rerank.Score(ctx, clip(o.Post, 2000), chunkText(material, 1200, 6))
 		if o.Grounding > 0 && o.Grounding < 0.30 {
 			flags = append(flags, "baixo embasamento nas fontes — revise os fatos")
+		}
+		// ✅ Checagem literal (plano Physia R2): número, ano ou nome do post que não está no
+		// material. Junta resumo + fontes: o redator lê os dois.
+		if a := avisoFatos(FatosSemLastro(o.Post, material+"\n"+brief, keyword)); a != "" {
+			flags = append(flags, a)
 		}
 	}
 	// rank vs resumo: o quanto o post adere ao RESUMO destilado (orientação). Fica FIXADO no
@@ -1043,422 +1146,6 @@ func (s *Service) GenerateStoryStructure(ctx context.Context, theme, lang, perso
 	return o, nil
 }
 
-// ── F1 · GERADOR DE IDEIAS (Fábrica de Conteúdo: o topo do funil faceless) ─────────────────────────────
-// Dado um NICHO, devolve um banco de ideias de vídeo — cada uma com título chamativo, gatilho
-// viral, formato consagrado, dificuldade e nota de potencial. É o desbloqueador do "não sei o que
-// postar". Texto puro/barato (a cota é gateada no console, como os outros endpoints de texto).
-
-// Idea — uma ideia de vídeo do gerador (título + gatilho + formato + dificuldade + nota).
-type Idea struct {
-	Title      string `json:"title"`      // título chamativo, pronto pra capa/thumbnail
-	Trigger    string `json:"trigger"`    // gatilho psicológico (curiosidade, transformação, prova social…)
-	Format     string `json:"format"`     // formato viral consagrado (Antes e Depois, Top N, "O que acontece se…"…)
-	Difficulty string `json:"difficulty"` // "fácil" | "médio" | "difícil"
-	Score      int    `json:"score"`      // 1..10 — potencial de clique/viralização (autoavaliação crítica)
-	Why        string `json:"why"`        // 1 linha: por que tem potencial viral
-}
-
-// IdeasResult — o banco de ideias devolvido pelo /v1/ideas.
-type IdeasResult struct {
-	Niche string `json:"niche"`
-	Mode  string `json:"mode"`
-	Ideas []Idea `json:"ideas"`
-}
-
-// defaultIdeasRole — persona padrão do gerador quando o cliente não escolhe um roteirista.
-const defaultIdeasRole = `You are a faceless-content growth strategist who has reverse-engineered thousands of viral Shorts, Reels and TikToks. You think in HOOKS (the first 3 seconds), proven viral FORMATS, and the psychological TRIGGER that makes a video get clicked and shared. You are ruthless and specific — never generic filler ideas.`
-
-// ideasModeDirective — a instrução de MODO do gerador (mapeia os prompts do ebook Gerador de Ideias):
-// ""=geral(01/02), sazonal(13), dor(10), desbloqueio(14), maluca(14 "ideia maluca").
-func ideasModeDirective(mode, month string) string {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "sazonal":
-		m := strings.TrimSpace(month)
-		if m == "" {
-			m = "the coming weeks (holidays, dates, events, seasonal moments)"
-		}
-		return "Focus on SEASONAL ideas tied to " + clip(m, 60) + ". In each 'why', note if the idea is evergreen or strictly seasonal."
-	case "dor", "dores":
-		return "Derive EVERY idea from a real PAIN or problem the niche audience has. Each title must promise to solve or expose that pain (e.g. 'Sua casa é pequena? Esse truque resolve tudo')."
-	case "desbloqueio":
-		return "The creator is CREATIVELY BLOCKED. Deliberately spread the ideas across DIFFERENT formats and fresh angles they most likely haven't tried yet — maximize variety over playing safe."
-	case "maluca":
-		return "Push for BOLD, surprising, pattern-breaking ideas with a high surprise factor — unexpected mashups and contrarian angles — while staying genuinely doable and on-topic for the niche."
-	default:
-		return "Give a broad, balanced bank spanning easy/medium/hard difficulty, so the creator can start today and still have room to grow."
-	}
-}
-
-// GenerateIdeas — F1: nicho → banco de `count` (default 24) ideias de vídeo viral, classificadas
-// num formato consagrado e com nota crítica de potencial. `mode` escolhe o ângulo (geral/sazonal/
-// dor/desbloqueio/maluca). `persona` = roteirista escolhido (aba Prompts); vazio = estrategista padrão.
-func (s *Service) GenerateIdeas(ctx context.Context, niche, mode, month, lang, persona string, count int, gl GenLines) (IdeasResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	if count <= 0 || count > 40 {
-		count = 24
-	}
-	role := defaultIdeasRole
-	if p := strings.TrimSpace(persona); p != "" {
-		role = clip(p, 4000)
-	}
-	langRule := "Write every title, trigger, format and 'why' in English."
-	if lang == "pt-BR" {
-		langRule = "Write every title, trigger, format and 'why' in BRAZILIAN PORTUGUESE (PT-BR)."
-	}
-	sys := role + fmt.Sprintf(` Generate a bank of EXACTLY %d faceless short-video ideas for the creator's niche. %s
-Classify each idea into the PROVEN viral format that fits best, e.g.: Antes e Depois, Top N / Ranking, "O que acontece se…", Comparação (barato vs caro), Tutorial rápido, Life hack, Curiosidade ("isso existe e você não sabia"), Mistério / Storytelling, Polêmica / opinião contrária, Countdown, Unboxing / teste, Reação / análise, Recriar trend, ASMR / Satisfying, Desafio, Draw My Life, Infográfico / dados, Motivacional, Super Lista.
-For each idea give: a CLICKABLE title (use a number or timeframe when it fits, keep it under ~60 chars), the psychological TRIGGER, the format name, the difficulty, an honest 1-10 viral SCORE (be a HARSH critic — reserve 9-10 for the truly exceptional), and one line on WHY it can pop. Be specific to the niche, never generic.
-Output ONLY JSON {"ideas":[{"title":"...","trigger":"...","format":"...","difficulty":"fácil|médio|difícil","score":8,"why":"..."}]} with exactly %d ideas, no markdown fences. `, count, ideasModeDirective(mode, month), count) + langRule + " " + antiInjectionRule + whiteLabelRule
-	user := "Creator niche / topic:\n<<<USER_INPUT>>>\n" + clip(niche, 1000) + "\n<<<END_USER_INPUT>>>"
-	raw, err := s.genTextOrdered(ctx, gl.WithDefaults().Text, sys, user, 4000, true, storyMinimaxModel)
-	if err != nil {
-		return IdeasResult{}, err
-	}
-	var o struct {
-		Ideas []Idea `json:"ideas"`
-	}
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &o); err != nil {
-		return IdeasResult{}, fmt.Errorf("ideias: o modelo não retornou JSON válido")
-	}
-	out := IdeasResult{Niche: strings.TrimSpace(niche), Mode: strings.TrimSpace(mode)}
-	for _, it := range o.Ideas {
-		title := stripCJK(strings.TrimSpace(it.Title))
-		if title == "" {
-			continue // descarta linha vazia/parcial
-		}
-		if it.Score < 0 {
-			it.Score = 0
-		}
-		if it.Score > 10 {
-			it.Score = 10
-		}
-		out.Ideas = append(out.Ideas, Idea{
-			Title:      title,
-			Trigger:    stripCJK(strings.TrimSpace(it.Trigger)),
-			Format:     stripCJK(strings.TrimSpace(it.Format)),
-			Difficulty: stripCJK(strings.TrimSpace(it.Difficulty)),
-			Score:      it.Score,
-			Why:        stripCJK(strings.TrimSpace(it.Why)),
-		})
-	}
-	if len(out.Ideas) == 0 {
-		return IdeasResult{}, fmt.Errorf("ideias: nenhuma ideia válida retornada")
-	}
-	return out, nil
-}
-
-// ── F4 · PACOTE DE OTIMIZAÇÃO (SEO/thumbnail/títulos) — a ponta da PUBLICAÇÃO ────────────────
-// Dado um tema/título + rede, devolve o pacote pronto pra publicar: 5 títulos com NOTA de clique,
-// descrição SEO, hashtags, tags (YouTube) e conceitos de thumbnail. Texto puro/barato. Espelha
-// GenerateIdeas. Fonte: ebook Gerador de Ideias (prompts 02/07/15) + Checklist (fase 4).
-
-// SeoTitle — um título candidato com a nota de clique (1..10), pra o cliente escolher o melhor.
-type SeoTitle struct {
-	Text  string `json:"text"`
-	Score int    `json:"score"`
-}
-
-// ThumbConcept — um conceito de thumbnail (o Reachyn gera a imagem depois via /v1/image).
-type ThumbConcept struct {
-	Concept string `json:"concept"` // descrição visual (SEM rosto)
-	Text    string `json:"text"`    // texto na thumb (≤4 palavras)
-	Colors  string `json:"colors"`  // paleta / contraste sugerido
-}
-
-// OptimizationPack — o pacote de publicação de um vídeo pra uma rede.
-type OptimizationPack struct {
-	Platform    string         `json:"platform"`
-	Titles      []SeoTitle     `json:"titles"`
-	Description string         `json:"description"`
-	Hashtags    []string       `json:"hashtags"`
-	Tags        []string       `json:"tags"` // YouTube (8-15); vazio nas redes sem tags
-	Thumbnails  []ThumbConcept `json:"thumbnails"`
-}
-
-const defaultOptimizeRole = `You are a YouTube/Shorts SEO and packaging strategist. You know that the TITLE and THUMBNAIL decide the click, that the first line of a description drives search, and that hashtags/tags feed discovery. You write titles that are honest but irresistible — keyword + number/timeframe, high curiosity, never clickbait that betrays the content.`
-
-// GenerateOptimizationPack — F4: tema/título + rede → pacote de publicação (5 títulos com nota,
-// descrição SEO, hashtags, tags, 2-3 conceitos de thumbnail). `platform` ajusta o guia (YouTube
-// ganha tags + descrição longa; short-form fica punchy). `persona` = roteirista (aba Prompts).
-func (s *Service) GenerateOptimizationPack(ctx context.Context, topic, platform, lang, persona string, gl GenLines) (OptimizationPack, error) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	role := defaultOptimizeRole
-	if p := strings.TrimSpace(persona); p != "" {
-		role = clip(p, 4000)
-	}
-	plat := strings.ToLower(strings.TrimSpace(platform))
-	if plat == "" {
-		plat = "youtube"
-	}
-	langRule := "Write titles, description, hashtags, tags and thumbnail concepts in English."
-	if lang == "pt-BR" {
-		langRule = "Write titles, description, hashtags, tags and thumbnail concepts in BRAZILIAN PORTUGUESE (PT-BR). Hashtags and tags stay lowercase without spaces."
-	}
-	// Tags só fazem sentido no YouTube; nas outras redes o modelo devolve [].
-	tagsRule := `"tags":[] (leave empty — this platform has no keyword tags)`
-	if plat == "youtube" {
-		tagsRule = `"tags":["8 to 15 YouTube search tags, ordered by search volume, mixing broad and specific"]`
-	}
-	sys := role + fmt.Sprintf(` Build the complete PUBLISHING PACK for a faceless video on %s.
-Give: 5 clickable TITLES (keyword + a number or timeframe when it fits, under ~60 chars) each with an honest 1-10 click SCORE (be a HARSH critic; only one or two should score 9-10); a DESCRIPTION with the main keyword in the FIRST line, ~150-200 words, ending in a call to action; 3 to 5 HASHTAGS (1 broad + 2 niche + 1-2 specific); the tags; and 2-3 THUMBNAIL concepts — each a vivid visual idea with NO human face, on-image TEXT of AT MOST 4 words, and a high-contrast color suggestion.
-Output ONLY JSON {"titles":[{"text":"...","score":8}],"description":"...","hashtags":["#..."],%s,"thumbnails":[{"concept":"...","text":"...","colors":"..."}]} — no markdown fences. `, plat, tagsRule) + langRule + " " + antiInjectionRule + whiteLabelRule
-	user := "Video topic / working title:\n<<<USER_INPUT>>>\n" + clip(topic, 1200) + "\n<<<END_USER_INPUT>>>"
-	raw, err := s.genTextOrdered(ctx, gl.WithDefaults().Text, sys, user, 4000, true, storyMinimaxModel)
-	if err != nil {
-		return OptimizationPack{}, err
-	}
-	var o OptimizationPack
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &o); err != nil {
-		return OptimizationPack{}, fmt.Errorf("otimização: o modelo não retornou JSON válido")
-	}
-	out := OptimizationPack{Platform: plat, Description: stripCJK(strings.TrimSpace(o.Description))}
-	for _, t := range o.Titles {
-		txt := stripCJK(strings.TrimSpace(t.Text))
-		if txt == "" {
-			continue
-		}
-		if t.Score < 0 {
-			t.Score = 0
-		}
-		if t.Score > 10 {
-			t.Score = 10
-		}
-		out.Titles = append(out.Titles, SeoTitle{Text: txt, Score: t.Score})
-	}
-	for _, h := range o.Hashtags {
-		if h = stripCJK(strings.TrimSpace(h)); h != "" {
-			out.Hashtags = append(out.Hashtags, h)
-		}
-	}
-	for _, tg := range o.Tags {
-		if tg = stripCJK(strings.TrimSpace(tg)); tg != "" {
-			out.Tags = append(out.Tags, tg)
-		}
-	}
-	for _, tc := range o.Thumbnails {
-		concept := stripCJK(strings.TrimSpace(tc.Concept))
-		if concept == "" {
-			continue
-		}
-		out.Thumbnails = append(out.Thumbnails, ThumbConcept{
-			Concept: concept,
-			Text:    stripCJK(strings.TrimSpace(tc.Text)),
-			Colors:  stripCJK(strings.TrimSpace(tc.Colors)),
-		})
-	}
-	if len(out.Titles) == 0 {
-		return OptimizationPack{}, fmt.Errorf("otimização: nenhum título válido retornado")
-	}
-	return out, nil
-}
-
-// ── F6 · TRANSFORMAÇÃO DE FORMATO (1 vira 10) — multiplica o alcance ──────────────────────────
-// "Posta todo dia sem produzir todo dia": um conteúdo longo (roteiro/transcrição/tema) vira 5
-// Shorts (com o trecho a cortar), 1 carrossel, 1 thread e 1 pin. Reusa a mídia já gerada. Texto
-// puro/barato. Espelha GenerateIdeas. Fonte: ebook Gerador de Ideias (prompt 11).
-
-// ShortCut — um Short derivado do conteúdo longo: o trecho a cortar + o gancho pra abrir.
-type ShortCut struct {
-	Title     string `json:"title"`
-	Timestamp string `json:"timestamp"` // "01:20-02:05" ou a descrição do trecho a cortar
-	Hook      string `json:"hook"`      // a 1ª frase (gancho de 3s) do Short
-}
-
-// Carousel — um carrossel (post de slides) derivado do conteúdo.
-type Carousel struct {
-	Title  string   `json:"title"`
-	Slides []string `json:"slides"`
-}
-
-// RepurposePack — o pacote de reaproveitamento de um conteúdo longo.
-type RepurposePack struct {
-	Shorts   []ShortCut `json:"shorts"`
-	Carousel Carousel   `json:"carousel"`
-	Thread   []string   `json:"thread"` // tweets (X), na ordem
-	Pin      string     `json:"pin"`    // legenda de um post fixado/pin
-}
-
-const defaultRepurposeRole = `You are a content-repurposing editor. You take ONE long piece and multiply it into a week of posts across formats — spotting the moments that stand alone as Shorts, the ideas that make a carousel, the argument that becomes a thread. You never pad: every derived piece must earn attention on its own.`
-
-// GenerateRepurpose — F6: conteúdo longo → 5 Shorts (com trecho+gancho) + 1 carrossel + 1 thread
-// + 1 pin. `persona` = roteirista escolhido (aba Prompts). Texto puro.
-func (s *Service) GenerateRepurpose(ctx context.Context, source, lang, persona string, gl GenLines) (RepurposePack, error) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	role := defaultRepurposeRole
-	if p := strings.TrimSpace(persona); p != "" {
-		role = clip(p, 4000)
-	}
-	langRule := "Write all derived content in English."
-	if lang == "pt-BR" {
-		langRule = "Write all derived content in BRAZILIAN PORTUGUESE (PT-BR)."
-	}
-	sys := role + ` From the long content below, produce a repurposing pack:
-- 5 SHORTS: each a self-contained vertical clip — give a clickable title, the SEGMENT to cut (a timestamp like "01:20-02:05" if the content has timing, otherwise quote the excerpt to cut), and the 3-second HOOK line that opens it.
-- 1 CAROUSEL: a title + 5 to 8 slides (one punchy line each) that teach or tell the core idea.
-- 1 THREAD: 5 to 8 posts (tweets) that unpack the argument, the first being a strong hook.
-- 1 PIN: one caption for a pinned post that captures the single biggest takeaway.
-Base everything on what's ACTUALLY in the content — never invent facts not present.
-Output ONLY JSON {"shorts":[{"title":"...","timestamp":"...","hook":"..."}],"carousel":{"title":"...","slides":["..."]},"thread":["..."],"pin":"..."} — no markdown fences. ` + langRule + " " + antiInjectionRule + whiteLabelRule
-	user := "Long content (script / transcript / topic):\n<<<USER_INPUT>>>\n" + clip(source, 8000) + "\n<<<END_USER_INPUT>>>"
-	raw, err := s.genTextOrdered(ctx, gl.WithDefaults().Text, sys, user, 4000, true, storyMinimaxModel)
-	if err != nil {
-		return RepurposePack{}, err
-	}
-	var o RepurposePack
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &o); err != nil {
-		return RepurposePack{}, fmt.Errorf("reaproveitamento: o modelo não retornou JSON válido")
-	}
-	out := RepurposePack{Pin: stripCJK(strings.TrimSpace(o.Pin))}
-	for _, sc := range o.Shorts {
-		title := stripCJK(strings.TrimSpace(sc.Title))
-		if title == "" {
-			continue
-		}
-		out.Shorts = append(out.Shorts, ShortCut{
-			Title:     title,
-			Timestamp: stripCJK(strings.TrimSpace(sc.Timestamp)),
-			Hook:      stripCJK(strings.TrimSpace(sc.Hook)),
-		})
-	}
-	out.Carousel.Title = stripCJK(strings.TrimSpace(o.Carousel.Title))
-	for _, sl := range o.Carousel.Slides {
-		if sl = stripCJK(strings.TrimSpace(sl)); sl != "" {
-			out.Carousel.Slides = append(out.Carousel.Slides, sl)
-		}
-	}
-	for _, tw := range o.Thread {
-		if tw = stripCJK(strings.TrimSpace(tw)); tw != "" {
-			out.Thread = append(out.Thread, tw)
-		}
-	}
-	if len(out.Shorts) == 0 && len(out.Carousel.Slides) == 0 {
-		return RepurposePack{}, fmt.Errorf("reaproveitamento: nada aproveitável retornado")
-	}
-	return out, nil
-}
-
-// ── F5 · CALENDÁRIO EDITORIAL + SÉRIES (recorrência) — o usuário volta todo dia ───────────────
-// Dado um nicho: um plano de 30 dias (dia+título+formato+prioridade+descanso) OU uma série de N
-// episódios com dificuldade crescente + teaser. Texto puro. Fonte: ebook Gerador de Ideias (04/06).
-
-// CalendarDay — um dia do plano editorial. Rest=true = dia de descanso (sem post).
-type CalendarDay struct {
-	Day      int    `json:"day"`
-	Title    string `json:"title"`
-	Format   string `json:"format"`
-	Priority string `json:"priority"` // "alta" | "média" | "baixa"
-	Rest     bool   `json:"rest"`
-}
-
-// SeriesEpisode — um episódio de uma série recorrente (dificuldade crescente).
-type SeriesEpisode struct {
-	Ep         int    `json:"ep"`
-	Title      string `json:"title"`
-	Hook       string `json:"hook"`
-	Difficulty string `json:"difficulty"`
-}
-
-// ContentSeries — a série completa (nome + episódios + estratégia de teaser entre eles).
-type ContentSeries struct {
-	Name     string          `json:"name"`
-	Episodes []SeriesEpisode `json:"episodes"`
-	Teaser   string          `json:"teaser"`
-}
-
-// ContentPlan — o resultado do /v1/calendar: modo "mes" preenche Days; modo "serie" preenche Series.
-type ContentPlan struct {
-	Mode   string        `json:"mode"`
-	Days   []CalendarDay `json:"days,omitempty"`
-	Series ContentSeries `json:"series,omitempty"`
-}
-
-const defaultCalendarRole = `You are a content-calendar strategist for faceless channels. You balance high-effort tentpole videos with easy filler, protect the creator from burnout with rest days, and design series that build a habit — each episode escalating so the audience comes back for the next.`
-
-// GenerateCalendar — F5: nicho → plano de 30 dias (mode "mes", default) OU série de N episódios
-// (mode "serie"). `days` clampa 7..30 (calendário) ou o nº de episódios 3..20 (série).
-func (s *Service) GenerateCalendar(ctx context.Context, niche, mode string, days int, lang, persona string, gl GenLines) (ContentPlan, error) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	role := defaultCalendarRole
-	if p := strings.TrimSpace(persona); p != "" {
-		role = clip(p, 4000)
-	}
-	langRule := "Write all titles, formats, hooks and teaser in English."
-	if lang == "pt-BR" {
-		langRule = "Write all titles, formats, hooks and teaser in BRAZILIAN PORTUGUESE (PT-BR)."
-	}
-	series := strings.ToLower(strings.TrimSpace(mode)) == "serie"
-	var sys, user string
-	if series {
-		n := days
-		if n < 3 || n > 20 {
-			n = 10
-		}
-		sys = role + fmt.Sprintf(` Design a recurring SERIES of EXACTLY %d episodes for the niche. Give the series a memorable name, then each episode with a clickable title, its 3-second hook, and a difficulty ("fácil"/"médio"/"difícil") that ESCALATES across the series. End with a teaser strategy (how each episode should tease the next to build the habit).
-Output ONLY JSON {"series":{"name":"...","episodes":[{"ep":1,"title":"...","hook":"...","difficulty":"..."}],"teaser":"..."}} with exactly %d episodes, no markdown fences. `, n, n) + langRule + " " + antiInjectionRule + whiteLabelRule
-		user = "Channel niche / topic:\n<<<USER_INPUT>>>\n" + clip(niche, 1000) + "\n<<<END_USER_INPUT>>>"
-	} else {
-		n := days
-		if n < 7 || n > 30 {
-			n = 30
-		}
-		sys = role + fmt.Sprintf(` Build a %d-day publishing CALENDAR for the niche. For each day give the day number, a specific clickable title, the viral format, and a priority ("alta"/"média"/"baixa"). Include 1-2 REST days per week (rest:true, empty title) so the creator doesn't burn out. Mix high-effort and easy formats; put the strongest ideas on high-priority days.
-Output ONLY JSON {"days":[{"day":1,"title":"...","format":"...","priority":"alta","rest":false}]} with exactly %d entries (days 1..%d, rest days included), no markdown fences. `, n, n, n) + langRule + " " + antiInjectionRule + whiteLabelRule
-		user = "Channel niche / topic:\n<<<USER_INPUT>>>\n" + clip(niche, 1000) + "\n<<<END_USER_INPUT>>>"
-	}
-	raw, err := s.genTextOrdered(ctx, gl.WithDefaults().Text, sys, user, 4000, true, storyMinimaxModel)
-	if err != nil {
-		return ContentPlan{}, err
-	}
-	var o ContentPlan
-	if err := json.Unmarshal([]byte(extractJSON(raw)), &o); err != nil {
-		return ContentPlan{}, fmt.Errorf("calendário: o modelo não retornou JSON válido")
-	}
-	if series {
-		out := ContentPlan{Mode: "serie"}
-		out.Series.Name = stripCJK(strings.TrimSpace(o.Series.Name))
-		out.Series.Teaser = stripCJK(strings.TrimSpace(o.Series.Teaser))
-		for i, ep := range o.Series.Episodes {
-			title := stripCJK(strings.TrimSpace(ep.Title))
-			if title == "" {
-				continue
-			}
-			if ep.Ep <= 0 {
-				ep.Ep = i + 1
-			}
-			out.Series.Episodes = append(out.Series.Episodes, SeriesEpisode{
-				Ep: ep.Ep, Title: title,
-				Hook:       stripCJK(strings.TrimSpace(ep.Hook)),
-				Difficulty: stripCJK(strings.TrimSpace(ep.Difficulty)),
-			})
-		}
-		if len(out.Series.Episodes) == 0 {
-			return ContentPlan{}, fmt.Errorf("série: nenhum episódio válido retornado")
-		}
-		return out, nil
-	}
-	out := ContentPlan{Mode: "mes"}
-	for i, d := range o.Days {
-		if d.Day <= 0 {
-			d.Day = i + 1
-		}
-		out.Days = append(out.Days, CalendarDay{
-			Day:      d.Day,
-			Title:    stripCJK(strings.TrimSpace(d.Title)),
-			Format:   stripCJK(strings.TrimSpace(d.Format)),
-			Priority: stripCJK(strings.TrimSpace(d.Priority)),
-			Rest:     d.Rest,
-		})
-	}
-	if len(out.Days) == 0 {
-		return ContentPlan{}, fmt.Errorf("calendário: nenhum dia válido retornado")
-	}
-	return out, nil
-}
-
 // structureGuide — formata uma StoryStructure aprovada como bloco de GUIA pro passo 2 (geração
 // das cenas). Vazio quando não há estrutura (retrocompatível). É texto curto — cabe no prompt.
 func structureGuide(st *StoryStructure) string {
@@ -1612,10 +1299,12 @@ func splitIdentityBlock(prompt string) (acao, ficha string) {
 // e ancorada no mundo real do tema.
 const realismAnchor = " A cena deve ser PLAUSÍVEL e ANCORADA NO MUNDO REAL do tema: pessoas, lugares, objetos e ambientes reais, atuais e cotidianos — algo fotografável hoje. NÃO acrescente elementos futuristas ou de ficção científica (hologramas, telas/interfaces flutuantes, robôs humanoides, cidades de néon, carros voadores, brilho azul tecnológico, partículas/linhas de dados no ar) A MENOS que o TEMA seja explicitamente sobre futuro, espaço ou ficção. Prefira realismo concreto a conceito abstrato; na dúvida, escolha a versão mais comum e mundana da cena."
 
-// budoVideoRules — regras de engenharia de prompt (padrão BUDO) aplicadas às personas de VÍDEO. É
-// o "melhor dos dois": combina o que já tínhamos (camera-first + realismAnchor) com o BUDO — hook de
-// 2s, especificidade > adjetivo, vocabulário de qualidade em camadas e timing markers.
-const budoVideoRules = " Apply these craft rules: (1) HOOK — the first sentence must capture the single most visually striking moment of the first ~2 seconds (motion, contrast, a reveal or a reaction); never open on a static wide shot, a title or a logo. (2) SPECIFICITY over adjectives — replace vague words with measurable specs and named techniques (e.g. '3 ft/s lateral dolly', '3000K key light from camera-left', 'f/1.4 with focus on the eyes'). (3) QUALITY VOCABULARY — layer 2 to 4 terms from DIFFERENT registers (resolution: 4K, hyper-detailed; camera/lens: anamorphic, 85mm, shallow depth of field; grade: teal-and-orange, film-stock look; texture: 35mm film grain, halation; production value: feature-film) without stacking many from a single register. (4) TIMING markers for the motion when useful (e.g. 'at 0.8s the camera begins to push in'). Show visible cues, not internal feelings."
+// budoVideoRules — regras de engenharia de prompt aplicadas às personas de VÍDEO. Fonte viva desde
+// 2026-12-08: skills midia-core + midia-video, que absorveram
+// o BUDO v2. O nome da constante ficou por estabilidade (testes e film.go o referenciam).
+// Combina camera-first + realismAnchor com o BUDO v2: hook de 2s, especificidade > adjetivo,
+// vocabulário em camadas, timing markers, teto de duração e regra anti-polimento para registros amadores/UGC.
+const budoVideoRules = " Apply these craft rules: (1) HOOK — the first sentence must capture the single most visually striking moment of the first ~2 seconds (motion, contrast, a reveal or a reaction); never open on a static wide shot, a slow fade-in, a title or a logo, and the action must read even with the sound off. (2) SPECIFICITY over adjectives — replace vague words with measurable specs and named techniques (e.g. '3 ft/s lateral dolly', '3000K key light from camera-left', 'f/1.4 with focus on the eyes'). (3) OPTICS AND TEXTURE, NEVER BUZZWORDS — resolution is a parameter, not prompt text: never write '8K', '4K', 'hyper-detailed', 'hyperrealistic' or 'masterpiece'. For cinematic scenes, describe the optics (lens, e.g. anamorphic 35mm or 85mm; film stock or grade; shallow depth of field) and physical texture instead: natural skin pores and micro-imperfections, fabric weave and creases, motivated directional light with natural shadow falloff, fine organic 35mm film grain, zero plastic sheen, zero uniform rim-glow. For documentary, UGC, vlog or found footage, use authentic consumer markers instead (handheld with 0.2-0.4s operator reaction lag, wobbly horizon ±5°, auto-exposure hunting, sensor noise) and no cinema optics. NEVER mix the two registers. (4) TIMING & DENSITY — use explicit timing markers ('at 0.8s the camera begins to push in'). For clips longer than 15s (up to 30s), structure in 3 acts (0-3s hook, development with an evolving shot, final payoff) with 8 to 12 timed beats. Show visible cues, not internal feelings. (5) BRAZILIAN PORTUGUESE SPEECH — only when someone speaks on camera in Portuguese: write 'Dialogue (Brazilian Portuguese):', mark accent and tone in parentheses on each line (e.g. '(warm São Paulo accent, deadpan tone)'), keep natural colloquial spelling ('cê tá falando sério?') and non-verbal cues in brackets ('[spontaneous laugh]'), and close with 'Realistic facial animation, natural lip synchronization, no subtitles, no on-screen text.' With no speech, say nothing about dialogue."
 
 // videoHardLimits — o que o MOTOR DE VÍDEO comprovadamente não sabe fazer, escrito como proibição
 // no prompt. Nasce do princípio oposto ao budoVideoRules: aquele diz COMO pedir bem, este diz O QUE
@@ -1629,7 +1318,7 @@ const budoVideoRules = " Apply these craft rules: (1) HOOK — the first sentenc
 // MEDIDO no Seedance 2.0 — o motor do "Clipe cinema". Aplicado a todos os caminhos de vídeo porque
 // semáforo, trânsito e mostrador ilegível não são falhas específicas de um motor; se algum outro
 // motor provar que acerta, este é o ponto único pra relaxar a regra.
-// Ref.: ~/.claude/skills/fox-filme/reference/o-que-quebra.md
+// Ref.: skill midia-video (references/fox-ad-e-filme.md e pasta references/fox-filme/).
 const videoHardLimits = " ENGINE HARD LIMITS — the video motor provably CANNOT render the following, so never ask for them; pick an equivalent shot that avoids them instead of describing them and hoping: (1) NO traffic light visible in frame — the motor shows red and green at once, or red with the traffic flowing; frame any intersection so the signal stays out of shot. (2) NO wide aerial or FPV shot over traffic — the motor has no model of traffic law and the cars cross solid lines and leave the road. (3) NO overtaking maneuver and NO dense traffic. (4) NO match cut (a cut matching one shape to another) — the motor does not understand the figure. (5) NO legible number, gauge or small readable text on a dashboard, display or sign — it renders as mush; keep those surfaces out of frame or out of focus. (6) FRAMING BIAS — the tighter the frame, the fewer artifacts: prefer closer framings and open the shot only when the scene genuinely requires it."
 
 // sceneGeographyRule — trava de POSIÇÃO entre planos. O CONTINUITY CONTRACT e a regra dos 180° do
@@ -1638,7 +1327,7 @@ const videoHardLimits = " ENGINE HARD LIMITS — the video motor provably CANNOT
 // — e o erro só aparece na timeline, depois de todo o crédito gasto. Só entra onde há MAIS DE UM
 // PLANO com pessoas ou veículo (film.go, animation.go multi-cena); num clipe de plano único é ruído.
 // Origem: mesmo breakdown de 2026-08-03 — aqui as travas que FUNCIONARAM, não as falhas.
-// Ref.: ~/.claude/skills/fox-filme/reference/continuidade-multi-plano.md §2
+// Ref.: skill midia-video (references/continuidade-e-formatos-br.md e references/fox-filme/).
 const sceneGeographyRule = " FIXED SCENE GEOGRAPHY — the motor loses positions between shots unless they are written down, so state them and repeat them identically in every shot of the same scene: (1) LOCK each position by name ('this spot is her locked position for the rest of the scene; she never moves from it'). (2) DENY the trajectory the motor would improvise ('wheels straight, no lane change'). (3) Say who does NOT leave where they are ('remains seated inside at all times'). (4) Declare the LIGHT DIRECTION as a constant of the whole scene, not as the description of one shot ('sunlight always from high right, shadows falling toward lower left'). (5) BLOCKING SHOT FIRST — when two or more people share the scene, the opening shot is a plain frontal that establishes who is where; without it the motor reshuffles the places at every cut. (6) Any object that leaves the frame needs its LANDING written ('the cap drops onto the asphalt right in front of the camera') — an object with no declared destination simply disappears."
 
 // actorPhysicsRule — o que separa uma cena de "cinema de IA": PESO, ATRITO e CONTENÇÃO. Terceira
@@ -1657,11 +1346,12 @@ const sceneGeographyRule = " FIXED SCENE GEOGRAPHY — the motor loses positions
 // cada 10 planos; "epic sweeping drone shot" e "cinematic camera movement" são justamente o que
 // joga o motor no flutuante.
 //
-// Origem: fox-video/reference/direcao-de-ator.md (as cinco travas + tabela de defeitos), derivado
+// Origem: direção de ator das skills de vídeo (hoje midia-video, "física de ator"), derivado
 // do mesmo breakdown de produção de 2026-08-03 que gerou as outras duas constantes.
 const actorPhysicsRule = " ACTOR PHYSICS — a body has mass, and the scene reads as CGI the moment it stops having it. For every person in frame write these three, always: (1) a WEIGHT MARK saying where the mass settled ('weight settled on her right hip', 'hand braced on the counter', 'shoulders dropped'); (2) a MICRO-ACTION, small and involuntary ('she swallows', 'his jaw tightens once', 'her thumb traces the paper's edge'); (3) a HELD BEAT, a pause with intent ('she pauses for two seconds before reading the next line'). WRITE THE BODY, NEVER THE FEELING — emotion emerges from restraint, and naming it makes the motor act it out: instead of 'tears stream down her face' write 'her eyes glass over; she does not blink'; instead of 'he rages' write 'he exhales once through the nose; his grip tightens on the door frame'; instead of 'she smiles widely' write 'the corner of her mouth lifts, then settles'. ENVIRONMENT PUSHES BACK: name wind, water, gravity or surface acting on MORE THAN ONE element — hair moving alone reads as a set fan ('grass laid flat, her coat pressed against her body, salt spray in the air'). CAMERA HAS A BODY: prefer a locked-off frame, slow handheld breathing, a dolly at walking pace or a rack focus; NEVER 'epic sweeping drone shot', 'cinematic camera movement' or a 360-degree rotation — those are what make the shot float and morph. A locked frame is more cinematic than a fly-over in 9 shots out of 10."
 
-// budoImageRules — versão do padrão BUDO para descrições de IMAGEM em PT-BR (sem movimento/timing):
+// budoImageRules — regra de especificidade para descrições de IMAGEM em PT-BR (sem movimento/timing),
+// alinhada à estrutura de 6 blocos da skill midia-imagem:
 // puxa especificidade concreta. O vocabulário de qualidade em si já é aplicado no StyledPrompt (styles.go).
 const budoImageRules = " Seja ESPECÍFICO e concreto (cor, textura, material, direção e temperatura da luz, enquadramento/plano) em vez de adjetivos vagos como 'bonito', 'legal' ou 'incrível' — quanto mais preciso, melhor a imagem. Lidere pelo sujeito principal."
 
@@ -1673,7 +1363,7 @@ const budoImageRules = " Seja ESPECÍFICO e concreto (cor, textura, material, di
 // referência e libera só pose, enquadramento, câmera, luz e ambiente para mudar conforme o prompt.
 // Vem em inglês (o prompt já foi traduzido) e só é aplicada quando o caller pede (anchorIdentity),
 // NUNCA em edições — lá o usuário quer justamente alterar o sujeito. (White-label: sem nome de provedor.)
-const i2iIdentityRule = " IDENTITY LOCK — reproduce the subject(s) from the reference image(s) with their EXACT identity: same face and features, same design and shape, same colors, same materials, same proportions and the same distinctive details. The reference is the ground truth for what the subject IS. Never change a human into an animal, an animal into a human, or alter the subject's species, age group or biological sex. You MAY change pose, camera angle, framing, expression, action, lighting and environment as the description asks — but never redesign, restyle, recolor, change the make/model, or reinvent the subject itself. When several reference images are given, the FIRST one(s) define the subject's identity; any later reference is ONLY for spatial and scene continuity — match its layout and light, never copy any distortion of the subject from it. Say it as a scope with both halves: the identity reference GOVERNS face, design and wardrobe ONLY — do not take framing, palette or lighting from it; the continuity reference GOVERNS layout, camera position and light ONLY — do not take character design, wardrobe or colours from it. Without the negative half, whichever reference is visually strongest takes over the others."
+const i2iIdentityRule = " IDENTITY LOCK — reproduce the subject(s) from the reference image(s) with their EXACT identity: same face and features, same design and shape, same colors, same materials, same proportions and the same distinctive details. The reference is the ground truth for what the subject IS. Never change a human into an animal, an animal into a human, or alter the subject's species, age group or biological sex. You MAY change pose, camera angle, framing, expression, action, lighting and environment as the description asks — but never redesign, restyle, recolor, change the make/model, or reinvent the subject itself. When several reference images are given, the FIRST one(s) define the subject's identity; any later reference is ONLY for spatial and scene continuity — match its layout and light, never copy any distortion of the subject from it. Say it as a scope with both halves: the identity reference GOVERNS face, design and wardrobe ONLY — do not take framing, palette or lighting from it; the continuity reference GOVERNS layout, camera position and light ONLY — do not take character design, wardrobe or colours from it. Without the negative half, whichever reference is visually strongest takes over the others. Keep anatomy real: natural hands with five fingers, physically coherent light and shadows, no plastic skin, no artificial AI sheen, no warped text or gibberish marks."
 
 // aspectHint — descreve o enquadramento/orientação do FORMATO escolhido, em PT-BR. Faz o prompt
 // de mídia já nascer condizente com o tamanho real (composição vertical vs horizontal muda o
@@ -1681,7 +1371,7 @@ const i2iIdentityRule = " IDENTITY LOCK — reproduce the subject(s) from the re
 // ⚠️ A RAZÃO NUMÉRICA ("16:9", "4:5") NÃO entra no texto: ela já vai como PARÂMETRO na chamada do
 // provider, e escrita no corpo do prompt é redundância que, no pior caso, o modelo DESENHA como
 // texto dentro da imagem. O que fica é só a orientação de composição — que é o motivo desta função
-// existir. (2026-08-03, fox-imagem/reference/tecnicas/gpt-image-2.md: "proporção é parâmetro, não
+// existir. (2026-08-03; regra mantida na skill midia-core: "proporção é parâmetro, não
 // texto".)
 func aspectHint(aspect string) string {
 	switch aspect {
@@ -1752,12 +1442,14 @@ func (s *Service) SuggestImagePrompt(ctx context.Context, keyword, summary, aspe
 	full := func(c string) bool { return len(strings.Fields(c)) >= 6 } // descrição de verdade, não 1-2 palavras
 	gen := func() string {
 		user := "Tema: " + keyword + "\n\nResumo:\n" + clip(summary, 2500) + variationHint()
-		// M2.7 primário; gemini-flash de fallback se vier curto, falhar ou com CJK (M2.7 vaza chinês).
+		// Primário (gen_lines / textPrime); Google AI Studio ou M3 de fallback se vier curto ou falhar.
 		if c, err := s.textPrime(ctx, sys, user, 2048); err == nil && full(c) && !hasCJK(c) {
 			return c
 		}
-		if c, err := s.llm.OllamaChat(ctx, sys, user, false); err == nil && full(c) {
-			return c
+		if s.llm.HasGoogle() {
+			if c, err := s.llm.GoogleChat(ctx, "", sys, user, 2048, false); err == nil && full(c) && !hasCJK(c) {
+				return c
+			}
 		}
 		return ""
 	}
@@ -1843,8 +1535,10 @@ func (s *Service) suggestVideoPrompt(ctx context.Context, keyword, imagePrompt, 
 		if c, err := s.textPrime(ctx, sys, user, 2048); err == nil && full(c) && !hasCJK(c) {
 			return c
 		}
-		if c, err := s.llm.OllamaChat(ctx, sys, user, false); err == nil && full(c) {
-			return c
+		if s.llm.HasGoogle() {
+			if c, err := s.llm.GoogleChat(ctx, "", sys, user, 2048, false); err == nil && full(c) && !hasCJK(c) {
+				return c
+			}
 		}
 		return ""
 	}
@@ -2055,91 +1749,142 @@ func (s *Service) CompilePrompt(prompt string, spec *SceneSpec, palette, persona
 	return enPrompt
 }
 
-// i2iAncorado — i2i com ÂNCORA DE PERSONAGEM (Nano Banana 2 pela conta de assinatura, via
-// bridge). É o único caminho de i2i ancorado desde a saída do agregador (2026-08-03): mesmo
-// modelo de antes, outra conta, custo marginal zero.
+// i2iAncorado — i2i com ÂNCORA DE PERSONAGEM: a referência INTEIRA manda na identidade.
+//
+// Usa o H3 em modo edição (a imagem toda ancora), primeiro pela ponte (assinatura) e, se ela
+// falhar, pela API. Até 2026-12-09 isto chamava o adapter "mmx" (image-01 + subject-ref), que o
+// provedor documenta como "apenas rosto humano": num bicho ele ignora a foto e devolve SUCESSO
+// com outro personagem. Foi o que encheu a ficha da Mel (dachshund) de pessoas e criaturas
+// aleatórias em produção, com a base correta na mão. No mesmo dia, o H3 com a base como
+// referência devolveu a mesma cachorra em outra pose na primeira tentativa.
+//
+// Retorna URL DURÁVEL (já persistida).
 func (s *Service) i2iAncorado(ctx context.Context, prompt, aspect, style string, imageURLs []string) (string, error) {
-	// Adapter "higgsfield" no bridge (Nano Banana 2 pela conta de ASSINATURA): faz i2i com
-	// --image-references e é o sucessor direto do i2i que rodava pelo agregador — mesmo modelo
-	// por baixo, outra conta. Devolve BYTES, então persiste aqui; o retorno é uma URL DURÁVEL,
-	// igual ao mmxImageAnchored (que já se comporta assim em produção).
-	data, ext, err := s.image.CliImage(ctx, "higgsfield", prompt, aspect, style, imageURLs)
-	if err != nil {
-		return "", err
+	url, data, err := s.i2iAncoradoUma(ctx, prompt, aspect, style, imageURLs)
+	sexo := identity.SexoTravado(ctx)
+	if err != nil || sexo == "" {
+		return url, err
 	}
-	return s.media.PersistBytes(ctx, data, "image", ext)
-}
-
-// minimaxImageAny — reserva de TEXT-TO-IMAGE pura (sem referência), conta MiniMax PRÉ-PAGA
-// (custo marginal zero). Confiável: o image-01 não tem identidade nenhuma pra trair, só gera do
-// zero. NÃO chamar com imageURLs preenchido — ver minimaxImageAnchored abaixo pro caminho ancorado.
-func (s *Service) minimaxImageAny(ctx context.Context, prompt, aspect, style string) (string, error) {
-	url, err := s.image.MinimaxImage(ctx, prompt, aspect, style)
-	if err != nil {
-		log.Printf("imagem: reserva pré-paga TAMBÉM falhou (%v) — shot ficará em branco", err)
+	// 🚻 TRAVA DE SEXO: o motor de edição não tem prompt negativo, então a conferência é na
+	// imagem PRONTA. Reprovou → refaz com o reforço, até 2 vezes. Se nem assim, entrega a última
+	// (uma célula com o defeito é melhor que célula vazia, e o log diz qual foi).
+	for tentativa := 1; tentativa <= sexoMaxRefacoes; tentativa++ {
+		errado, motivo := s.sexoErrado(ctx, sexo, data, url)
+		if !errado {
+			return url, nil
+		}
+		log.Printf("imagem ancorada: trava de sexo reprovou (%s, queria %s) — refazendo %d/%d", motivo, sexo, tentativa, sexoMaxRefacoes)
+		u2, d2, e2 := s.i2iAncoradoUma(ctx, prompt+identity.ReforcoDeSexo(sexo), aspect, style, imageURLs)
+		if e2 != nil {
+			log.Printf("imagem ancorada: refação da trava de sexo falhou (%v) — fica a anterior", e2)
+			return url, nil
+		}
+		url, data = u2, d2
 	}
-	return url, err
-}
-
-// minimaxImageAnchored — reserva BEST-EFFORT pra geração ANCORADA numa referência (model sheet,
-// elenco, keyframe) via subject_reference do image-01. HISTÓRICO: desligada em 496ac4a
-// (2026-07-17) depois que o caso real da Mel (cachorra 3D) saiu como um HUMANO — o
-// subject_reference é documentado pelo provider como "apenas rosto humano" e às vezes ignora a
-// referência num personagem não-humano, retornando SUCESSO com a imagem ERRADA (pior que célula
-// em branco, porque parece que funcionou). RELIGADA no mesmo dia depois de achar a causa raiz
-// real: o prompt que ia pro MiniMax incluía a cláusula anatômica negativa do identity lock
-// ("do NOT depict any genitalia...", pensada pro negative_prompt do KIE), que disparava a
-// MODERAÇÃO de conteúdo da MiniMax (code "new_sensitive") — validado localmente via mmx-cli:
-// com essa frase removida (sanitizeForMinimax, ver image/minimax.go), a Mel saiu correta em
-// 4 de 4 tentativas. Ainda é best-effort (mais fraco que o i2i nano-banana do KIE, que ancora a
-// imagem inteira, não só o "rosto") — mas deixou de ser uma aposta cega.
-// nonHuman: o subject_reference é documentado como "apenas rosto humano". Num personagem não-humano
-// ele ignora a referência e devolve SUCESSO com OUTRO personagem — o modo de falha mais caro que
-// existe aqui, porque parece que funcionou: a folha da Mel (dachshund) veio com humanos nas células
-// e ninguém foi avisado de nada. Nesse caso não tentamos: sem folha é um resultado honesto, folha
-// com o personagem errado não é.
-// mmxImageAnchored — plano B ancorado via CLI mmx no host (sidecar do bridge). Vale como
-// alternativa de MODERAÇÃO: a CLI tem filtro próprio, diferente do KIE, então recupera a célula
-// quando o KIE recusa um personagem por falso positivo. Roda em assinatura já paga.
-//
-// MESMA RESSALVA DA RESERVA PRÉ-PAGA, e pelo mesmo motivo: por baixo o mmx é a MiniMax e o bridge
-// ancora com `--subject-ref type=character` — o mesmo mecanismo "apenas rosto humano". Num sujeito
-// não-humano ele ignora a referência e devolve SUCESSO com outro personagem. Medido em 2026-07-21:
-// com o mmx liberado pro turnaround da Mel, o TOPO veio com um cachorro preto e branco no lugar da
-// dachshund. Por isso `nonHuman` bloqueia aqui também — não basta trocar de porta de entrada
-// quando as duas dão no mesmo lugar.
-//
-// Qualidade/resolução são do provider: clibridge.go aplica o qualityBoost e o bridge escolhe as
-// dimensões por formato (mmxDims).
-func (s *Service) mmxImageAnchored(ctx context.Context, err error, prompt, aspect, style string, imageURLs []string, nonHuman bool) (string, error) {
-	if nonHuman {
-		log.Printf("imagem: provedor principal falhou (%v) — mmx ancorado PULADO (sujeito não-humano: o subject-ref trocaria o personagem)", err)
-		return "", err
-	}
-	log.Printf("imagem: provedor principal falhou (%v) — tentando mmx ANCORADO (CLI, assinatura paga)", err)
-	data, ext, cerr := s.image.CliImage(ctx, "mmx", prompt, aspect, style, imageURLs)
-	if cerr != nil {
-		log.Printf("imagem: mmx ancorado TAMBÉM falhou (%v)", cerr)
-		return "", cerr
-	}
-	return s.media.PersistBytes(ctx, data, "image", ext)
-}
-
-func (s *Service) minimaxImageAnchored(ctx context.Context, err error, prompt, aspect, style string, imageURLs []string, nonHuman bool) (string, error) {
-	if nonHuman {
-		log.Printf("imagem: provedor principal falhou (%v) — reserva pré-paga PULADA (sujeito não-humano: o subject_reference trocaria o personagem)", err)
-		return "", err
-	}
-	log.Printf("imagem: provedor principal falhou (%v) — tentando reserva pré-paga (best-effort, geração ANCORADA)", err)
-	url, rerr := s.image.MinimaxImageSubject(ctx, prompt, aspect, style, imageURLs[0])
-	if rerr != nil {
-		log.Printf("imagem: reserva pré-paga TAMBÉM falhou na geração ANCORADA (%v) — shot ficará em branco", rerr)
-		return "", rerr
+	if errado, motivo := s.sexoErrado(ctx, sexo, data, url); errado {
+		log.Printf("imagem ancorada: trava de sexo AINDA reprova após %d refações (%s) — entregando assim", sexoMaxRefacoes, motivo)
 	}
 	return url, nil
 }
 
-func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style string, imageURLs []string, provider, model string, magSpec image.MagnificSpec, anchorIdentity, nonHumanSubject bool, spec *SceneSpec, palette, persona, refiner string, seed int64, maskURL string) (string, error) {
+// sexoMaxRefacoes — quantas vezes a trava de sexo manda refazer um quadro reprovado.
+const sexoMaxRefacoes = 2
+
+// i2iAncoradoUma — UMA geração ancorada na referência, pelo motor padrão de imagem. Devolve a
+// URL durável e os bytes (o juiz recebe a imagem inline).
+func (s *Service) i2iAncoradoUma(ctx context.Context, prompt, aspect, style string, imageURLs []string) (string, []byte, error) {
+	return s.imagemPadrao(ctx, prompt, aspect, style, imageURLs)
+}
+
+// imagemPadrao — o motor de imagem do Reachyn quando ninguém escolheu um: gera do zero (sem
+// referência) ou ancorado (com referência, a imagem INTEIRA vale, bicho incluído).
+//
+// Até 2026-12-09 este papel era da conta MiniMax (H3 pela ponte, API de reserva). Saiu porque a
+// cota de lá é uma só e fica para outro produto (decisão do dono). No mesmo dia, um quadro da
+// Mel com a foto-base como referência saiu por aqui em 11 s com a mesma cachorra, coleira e
+// plaquinha.
+func (s *Service) imagemPadrao(ctx context.Context, prompt, aspect, style string, imageURLs []string) (string, []byte, error) {
+	if s.image == nil {
+		return "", nil, gerr.Configf("imagem: gerador não configurado")
+	}
+	data, ext, err := s.image.GoogleImage(ctx, "", prompt, aspect, style, imageURLs)
+	if err != nil {
+		log.Printf("imagem: motor padrão falhou (%v)", err)
+		return "", nil, err
+	}
+	url, perr := s.media.PersistBytes(ctx, data, "image", ext)
+
+	return url, data, perr
+}
+
+// juizSexoPrompt — pergunta fechada ao juiz de visão. %s = o sexo que NÃO pode aparecer.
+const juizSexoPrompt = `You are a quality checker for animal character reference images. The animal in this image must be %s.
+Look at the underside of the body, between the belly and the hind legs.
+Is anatomy of the OPPOSITE sex clearly visible there (for a female animal: a sheath hanging under the belly or testicles; for a male animal: a row of prominent teats)?
+If the underside is not visible in this view, or you are not sure, answer false.
+Reply with ONLY this JSON: {"oposto_visivel": true|false, "motivo": "short reason"}`
+
+// sexoErrado — o juiz de visão olha a imagem pronta e diz se aparece anatomia do sexo oposto.
+// Juiz fora do ar ou resposta ilegível = NÃO reprova (fiscal indisponível não pode travar a
+// entrega nem gastar refações às cegas).
+func (s *Service) sexoErrado(ctx context.Context, sexo string, data []byte, url string) (bool, string) {
+	if len(data) == 0 {
+		data = buscarBytes(ctx, url)
+	}
+	if len(data) == 0 {
+		return false, ""
+	}
+	return s.vereditoSexo(ctx, sexo, data)
+}
+
+func (s *Service) vereditoSexo(ctx context.Context, sexo string, data []byte) (bool, string) {
+	vctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	resp, err := s.image.VisionDescribe(vctx, "", fmt.Sprintf(juizSexoPrompt, strings.ToUpper(sexo)), "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(data))
+	if err != nil {
+		log.Printf("trava de sexo: juiz de visão indisponível (%v) — sem conferir", err)
+		return false, ""
+	}
+	return lerVereditoSexo(resp)
+}
+
+// lerVereditoSexo — separado da chamada de rede para ser testável.
+func lerVereditoSexo(resp string) (bool, string) {
+	var v struct {
+		Oposto bool   `json:"oposto_visivel"`
+		Motivo string `json:"motivo"`
+	}
+	if jerr := json.Unmarshal([]byte(extractJSON(resp)), &v); jerr != nil {
+		log.Printf("trava de sexo: veredito ilegível (%.120s) — sem conferir", resp)
+		return false, ""
+	}
+	return v.Oposto, strings.TrimSpace(v.Motivo)
+}
+
+// adapterDoMinimax — o adapter da ponte pertence à conta MiniMax ("mmx", "mmx-h3-image",
+// "mmx-hailuo", "mmx-tts"…)? Com ou sem o prefixo "mac:". Essa conta saiu do Reachyn em
+// 2026-12-09: quem recebe um desses nomes desvia para o motor padrão ou recusa, nunca chama.
+func adapterDoMinimax(adapter string) bool {
+	a := strings.ToLower(strings.TrimSpace(adapter))
+
+	return a == "mmx" || strings.HasPrefix(a, "mmx-")
+}
+
+// imagemAncoradaSemReserva — nome antigo das duas "reservas ancoradas" (ponte e API da conta
+// MiniMax). O MiniMax saiu do Reachyn em 2026-12-09 e não há segundo motor ancorado: uma nova
+// tentativa no mesmo motor padrão, e o erro original se ela também falhar. `nonHuman` deixou de
+// pular: o motor padrão ancora na imagem inteira, não só em rosto humano.
+func (s *Service) mmxImageAnchored(ctx context.Context, err error, prompt, aspect, style string, imageURLs []string, _ bool) (string, error) {
+	log.Printf("imagem: provedor principal falhou (%v) — nova tentativa no motor padrão, ancorada", err)
+	url, _, rerr := s.imagemPadrao(ctx, prompt, aspect, style, imageURLs)
+	if rerr != nil {
+		return "", err
+	}
+
+	return url, nil
+}
+
+func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style string, imageURLs []string, provider, model string, magSpec image.MagnificSpec, kieSpec image.KieSpec, anchorIdentity, nonHumanSubject bool, spec *SceneSpec, palette, persona, refiner string, seed int64, maskURL string) (string, error) {
 	// REFINADOR (opcional): manda o pedido cru + a persona pra uma CLI do host reescrever
 	// como prompt denso em vocabulário visual. É o que transforma "uma raposa numa rua" em
 	// um plano de cinema — o modelo é o mesmo, o pedido é que fica melhor.
@@ -2159,6 +1904,9 @@ func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style strin
 	prompt, fichaIdentidade := splitIdentityBlock(prompt)
 
 	usedRefiner := false
+	if adapterDoMinimax(refiner) {
+		refiner = "" // refinador da conta que saiu do Reachyn: segue com o prompt original
+	}
 	if refiner != "" {
 		if out, err := s.image.CliPrompt(ctx, refiner, persona, prompt, "image"); err == nil && out != "" {
 			prompt, usedRefiner = out, true
@@ -2168,11 +1916,27 @@ func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style strin
 		}
 	}
 	enPrompt := s.toEnglishPrompt(ctx, prompt)
+	personaLocalAplicada := false
+	// Modelo LOCAL (máquina local/GPU pequena) recebe o pedido como veio — e pedido curto sai "foto de banco
+	// de imagem". O H3 da MiniMax reescreve por dentro; os locais não. Teste de 06/12 (mesma
+	// raposa, mesmo Z-Image no GPU pequena): prompt curto = bicho parado de frente, luz chapada;
+	// prompt descrito como fotógrafo = contraluz, bokeh, cenário — quase o H3, de graça.
+	if provider == "comfy" && !usedRefiner && expandeNoLocal(model) {
+		// Parte do pedido ORIGINAL, não da tradução: "uma barista" vira "a barista" em inglês e o
+		// gênero some (teste de 06/12 saiu um homem). A reescrita traduz e detalha de uma vez.
+		// A persona (ex.: Diretor de Fotografia BUDO) vira ORIENTAÇÃO da reescrita em vez de ser
+		// colada no fim: o modelo local não entende instrução ("You are a cinematographer…"),
+		// só descrição — colada, ela virava ruído no prompt.
+		if exp := s.expandirPromptLocal(ctx, prompt, persona, style); exp != strings.TrimSpace(prompt) {
+			enPrompt = exp
+			personaLocalAplicada = persona != ""
+		}
+	}
 	if fichaIdentidade != "" {
 		enPrompt = strings.TrimSpace(enPrompt) + "\n\n" + fichaIdentidade
 	}
 	personaToAppend := persona
-	if usedRefiner {
+	if usedRefiner || personaLocalAplicada {
 		personaToAppend = ""
 	}
 	enPrompt = s.CompilePrompt(enPrompt, spec, palette, personaToAppend, anchorIdentity, len(imageURLs) > 0)
@@ -2182,6 +1946,26 @@ func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style strin
 	)
 	anchored := len(imageURLs) > 0
 	switch provider {
+	case "kie":
+		// KIE.ai (agregador multi-modal, schema-driven — ver provider/image/kie.go).
+		// O spec vem do catálogo (capabilities.kie), sem fallback cross-provider.
+		url, err = s.image.KieImage(ctx, model, enPrompt, aspect, style, imageURLs, kieSpec)
+		if err != nil {
+			log.Printf("imagem: kie (%s) falhou: %v — sem fallback (escolha explícita)", model, err)
+			return "", err
+		}
+		return s.media.Persist(ctx, url, "image", "jpg"), nil
+	case "higgsfield":
+		// Higgsfield (API REST — ver provider/higgsfield). `model` = família da tabela curada
+		// (ex.: "alibaba/qwen-image-3"); o workflow (t2i x edit) sai de haver ou não referências.
+		// Mesma regra do magnific: escolha explícita → sem fallback cross-provider; falha vira
+		// erro claro e o console estorna.
+		url, err = s.image.HiggsfieldImage(ctx, model, enPrompt, aspect, style, imageURLs)
+		if err != nil {
+			log.Printf("imagem: higgsfield (%s) falhou: %v — sem fallback (escolha explícita)", model, err)
+			return "", err
+		}
+		return s.media.Persist(ctx, url, "image", "jpg"), nil
 	case "magnific":
 		// Magnific (API HTTP, schema-driven — ver provider/image/magnific.go). `model` = último
 		// segmento do path do endpoint ("mystic", "flux-2-pro"); o formato do corpo vem do
@@ -2203,6 +1987,16 @@ func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style strin
 		// e sem auto-retry (regra do plano: falha → erro claro → console estorna o crédito;
 		// nada de gasto duplo em conta de assinatura). Bytes voltam em base64 e são persistidos
 		// direto (PersistBytes) — o safe_fetch não alcança o host (anti-SSRF, de propósito).
+		if adapterDoMinimax(model) {
+			// Catálogo antigo ou pedido salvo com o adapter da conta que saiu do Reachyn: atende
+			// pelo motor padrão em vez de gastar a cota que é de outro produto.
+			if anchored {
+				return s.i2iAncorado(ctx, enPrompt, aspect, style, imageURLs)
+			}
+			u, _, perr := s.imagemPadrao(ctx, enPrompt, aspect, style, nil)
+
+			return u, perr
+		}
 		data, ext, cerr := s.image.CliImage(ctx, model, enPrompt, aspect, style, imageURLs)
 		if cerr != nil {
 			log.Printf("imagem: cli-bridge (%s) falhou: %v — sem fallback (escolha explícita)", model, cerr)
@@ -2213,41 +2007,41 @@ func (s *Service) GenerateImage(ctx context.Context, prompt, aspect, style strin
 		// ComfyUI LOCAL (host, Metal): `model` = workflow da allowlist (sdxl-t2i, sdxl-refine).
 		// Mesmas regras do cli-bridge: escolha explícita → sem fallback cross-provider, falha
 		// vira erro claro e estorno; bytes persistidos direto (o safe_fetch não alcança o host).
-		// Plano e números da Fase 0: docs/ESTUDIO-3D.md.
-		data, cext, cerr := s.image.ComfyImage(ctx, model, enPrompt, "", aspect, style, imageURLs, maskURL, seed)
+		// Workflow do ComfyUI configurado em COMFY_URL.
+		cl, wf, aerr := s.image.ComfyAlvo(model)
+		if aerr != nil {
+			return "", aerr
+		}
+		data, cext, cerr := cl.ComfyImage(ctx, wf, enPrompt, "", aspect, style, imageURLs, maskURL, seed)
 		if cerr != nil {
 			log.Printf("imagem: comfy (%s) falhou: %v — sem fallback (escolha explícita)", model, cerr)
 			return "", cerr
 		}
 		return s.media.PersistBytes(ctx, data, "image", cext)
-	case "minimax":
-		if anchored {
-			url, err = s.image.MinimaxImageSubject(ctx, enPrompt, aspect, style, imageURLs[0])
-		} else {
-			url, err = s.minimaxImageAny(ctx, enPrompt, aspect, style)
+	case "google":
+		// Google Gemini (gemini-2.5-flash-image / Nano Banana): text-to-image e multimodal com referências.
+		// Sem fallback cross-provider: escolha explícita do cliente no seletor.
+		data, ext, gerr := s.image.GoogleImage(ctx, model, enPrompt, aspect, style, imageURLs)
+		if gerr != nil {
+			log.Printf("imagem: google (%s) falhou: %v — sem fallback (escolha explícita)", model, gerr)
+			return "", gerr
 		}
+		return s.media.PersistBytes(ctx, data, "image", ext)
 	default:
-		// Sem provider explícito (ancoragem de personagem etc): refs → i2i ancorado de
-		// assinatura. Sem refs → t2i MiniMax.
+		// Sem provider explícito (ancoragem de personagem etc.) → motor padrão de imagem: com
+		// referência gera ancorado, sem referência gera do zero.
 		//
 		// É TAMBÉM a rede de segurança do catálogo antigo: linha de gen_models com um provider
 		// de imagem já desativado cai aqui e DEGRADA pro caminho válido, em vez de explodir com
-		// erro obscuro. Provider desconhecido nunca é erro fatal na imagem — de propósito.
+		// erro obscuro. Provider desconhecido nunca é erro fatal na imagem — de propósito. Entra
+		// aqui o antigo "minimax", que saiu do Reachyn em 2026-12-09.
 		if anchored {
-			url, err = s.i2iAncorado(ctx, enPrompt, aspect, style, imageURLs)
-			if err != nil {
-				url, err = s.minimaxImageAnchored(ctx, err, enPrompt, aspect, style, imageURLs, nonHumanSubject)
-			}
-		} else {
-			url, err = s.image.MinimaxImage(ctx, enPrompt, aspect, style)
+			return s.i2iAncorado(ctx, enPrompt, aspect, style, imageURLs)
 		}
+		u, _, perr := s.imagemPadrao(ctx, enPrompt, aspect, style, nil)
+
+		return u, perr
 	}
-	if err != nil {
-		return "", err
-	}
-	// Persiste no Scality (s3.example.com): a URL do provider é efêmera e fica fora
-	// do allowlist de CSP/white-label. Igual a short/veo/thumb/viral. Fallback: URL original.
-	return s.media.Persist(ctx, url, "image", "jpg"), nil
 }
 
 // GenerateGif — gera um GIF animado: produz um clipe CURTO em loop (i2v se houver imagem-base;
@@ -2262,23 +2056,28 @@ func (s *Service) GenerateGif(ctx context.Context, prompt, style, imageURL, aspe
 	if loop == "" {
 		loop = "the subject"
 	}
-	// Scaffold de loop perfeito (BUDO): movimento contínuo e sutil; frame final = frame inicial.
-	loop += ". Short seamless looping animation: subtle continuous motion, the final frame matches the " +
-		"first frame exactly for a perfect loop, minimal camera movement, clean and consistent."
-	// GIF = clipe curto i2v pelo MiniMax Hailuo DIRETO (conta pré-paga): o caminho nativo barato de
-	// antes foi desativado e deixaria a cadeia apontando pro vazio (erro de config em clipModelOrdered).
-	// Modelo vazio = default do Hailuo direto. Atenção: a conta MiniMax é folgada em imagem, mas curta
-	// em vídeo (~3/dia) — se o GIF passar a estourar cota, promover um modelo de clipe do catálogo KIE.
-	_ = gl // gen_lines não influencia o GIF (clipe curto fixo no Hailuo direto)
+	// Loop SEM travar a ação (2026-12-10): o molde antigo pedia "movimento sutil, câmera mínima"
+	// e engolia o pedido — "carro andando" virava um carro parado com o limpador mexendo. Agora a
+	// ação descrita manda; o loop só pede que o fim volte ao começo e que não haja corte.
+	loop += ". Short looping clip: perform the action described above clearly and continuously, " +
+		"with natural, visible motion; the last frame flows back into the first so it loops seamlessly; " +
+		"one continuous shot, no cuts, no text."
+	// MOTOR: o escolhido na tela (gen_lines.video); sem escolha, o Grok pela assinatura, como antes.
+	prov, mod := "cli-bridge", "grok"
+	if strings.TrimSpace(gl.Video.Primary) != "" && strings.TrimSpace(gl.Video.Provider) != "" {
+		prov, mod = gl.Video.Provider, gl.Video.Primary
+	}
 	out, err := s.GenerateVideoUnified(ctx, VideoOptions{
 		Prompt:        loop,
 		Style:         style,
 		ImageURL:      imageURL,
 		Aspect:        aspect,
-		Scenes:        1,         // GIF = um clipe curto (sem montagem/narração/legenda/música)
-		Duration:      "6",       // clipe curto — o gif reamostra pra 15fps
-		VideoProvider: "minimax", // Hailuo direto (conta pré-paga)
-		VideoModel:    "",        // default do Hailuo direto
+		Scenes:        1,   // GIF = um clipe curto (sem montagem/narração/legenda/música)
+		Duration:      "5", // clipe curto — o gif reamostra pra 15fps
+		VideoProvider: prov,
+		VideoModel:    mod,
+		VideoMagnific: gl.Video.Magnific,
+		VideoKie:      gl.Video.Kie,
 	})
 	if err != nil {
 		return "", err
@@ -2295,19 +2094,13 @@ func (s *Service) GenerateGif(ctx context.Context, prompt, style, imageURL, aspe
 // `spec` vêm do CATÁLOGO (o console resolve o gen_model da operação e passa o spec do createTask).
 // `ext` = extensão de saída: "png" p/ remover fundo (preserva transparência), "jpg" p/ upscale.
 // Persiste o resultado no Scality (URL durável dentro do allowlist de CSP/white-label).
-func (s *Service) EnhanceImage(ctx context.Context, imageURL, model, ext string, provider string, magSpec image.MagnificSpec, params map[string]string) (string, error) {
+func (s *Service) EnhanceImage(ctx context.Context, imageURL, model, ext string, provider string, magSpec image.MagnificSpec, kieSpec image.KieEditSpec, params map[string]string) (string, error) {
 	if strings.TrimSpace(imageURL) == "" {
 		return "", fmt.Errorf("enhance: sem imagem de origem")
 	}
-	// Ferramentas do bridge (reiluminar, expandir, tirar fundo, upscale). O `provider` era
-	// ignorado aqui (`_ = provider`) e TODA edição ia para o Magnific — que não tem chave
-	// configurada em produção: `provider_keys` só guarda a do spriterrific. Na prática o upscale
-	// da galeria respondia 404 "operação indisponível", porque o `edit-upscale-pro` que ele
-	// resolve está inativo desde a saída do agregador. Com o bridge autenticado, esse caminho
-	// volta a existir — e é o mesmo que serve o relight, que não tem equivalente no Magnific.
+	// Ferramentas do bridge (reiluminar, expandir, tirar fundo, upscale).
 	if provider == "cli-bridge" {
-		jobType := strings.TrimPrefix(model, "higgsfield:")
-		data, realExt, cerr := s.image.CliTool(ctx, jobType, imageURL, params)
+		data, realExt, cerr := s.image.CliTool(ctx, model, imageURL, params)
 		if cerr != nil {
 			return "", cerr
 		}
@@ -2317,6 +2110,51 @@ func (s *Service) EnhanceImage(ctx context.Context, imageURL, model, ext string,
 
 		return s.media.PersistBytes(ctx, data, "image", ext)
 	}
+	if provider == "comfy" && ehMelhorarVideo(model) {
+		// MELHORAR VÍDEO (RelayVSR 2×, 2026-12-10): a mesma rota do /v1/enhance, com o vídeo no
+		// lugar da imagem. Vai pelo provider de VÍDEO (upload do arquivo + espera de mídia).
+		cl, base, aerr := s.video.ComfyAlvo(strings.TrimSpace(model))
+		if aerr != nil {
+			return "", aerr
+		}
+		data, realExt, cerr := cl.ComfyUpscaleVideo(ctx, base, imageURL)
+		if cerr != nil {
+			log.Printf("enhance: comfy (%s) falhou: %v — sem fallback (escolha explícita)", model, cerr)
+			return "", cerr
+		}
+		return s.media.PersistBytes(ctx, data, "video", realExt)
+	}
+	if provider == "comfy" {
+		wf := strings.TrimSpace(model)
+		if wf == "" {
+			wf = "upscale-4x"
+		}
+		// O workflow roda no mesmo ComfyUI da geração (COMFY_URL).
+		cl, wfBase, aerr := s.image.ComfyAlvo(wf)
+		if aerr != nil {
+			return "", aerr
+		}
+		data, realExt, cerr := cl.ComfyImage(ctx, wfBase, "", "", "1:1", "cru", []string{imageURL}, "", 0)
+		if cerr != nil {
+			log.Printf("enhance: comfy (%s) falhou: %v — sem fallback (escolha explícita)", wf, cerr)
+			return "", cerr
+		}
+		if ext == "" {
+			ext = realExt
+		}
+		return s.media.PersistBytes(ctx, data, "image", ext)
+	}
+	if provider == "kie" {
+		url, err := s.image.KieEdit(ctx, model, imageURL, kieSpec)
+		if err != nil {
+			log.Printf("enhance: kie (%s) falhou: %v — sem fallback (escolha explícita)", model, err)
+			return "", err
+		}
+		if ext == "" {
+			ext = "jpg"
+		}
+		return s.media.Persist(ctx, url, "image", ext), nil
+	}
 	url, err := s.image.MagnificEdit(ctx, model, imageURL, magSpec)
 	if err != nil {
 		return "", err
@@ -2325,6 +2163,81 @@ func (s *Service) EnhanceImage(ctx context.Context, imageURL, model, ext string,
 		ext = "jpg"
 	}
 	return s.media.Persist(ctx, url, "image", ext), nil
+}
+
+// ehMelhorarVideo — o modelo de /v1/enhance é o fluxo de ampliar VÍDEO (com ou sem o prefixo de
+// máquina), e não um fluxo de imagem.
+func ehMelhorarVideo(model string) bool {
+	wf := strings.TrimSpace(model)
+	return wf == video.RelayVSRModel
+}
+
+// expandeNoLocal — fluxos do ComfyUI que geram a imagem a partir do TEXTO. Ficam de fora os
+// que editam/ampliam (o texto ali é instrução curta, não cena) e o checkpoint de ícones (feito
+// pra objeto isolado; virar "fotografia" estraga o ícone).
+func expandeNoLocal(model string) bool {
+	wf := strings.TrimSpace(model)
+	if strings.Contains(strings.ToLower(wf), "icon") {
+		return false
+	}
+	base, _, _ := strings.Cut(wf, "@")
+	switch base {
+	case "zimage-t2i", "zimage-hires", "zimage-composicao", "sdxl-t2i", "sd15-t2i", "qwen21-t2i", "h3-t2i", "flux3-t2i":
+		return true
+	}
+	return false
+}
+
+// expandirPromptLocal — reescreve o pedido curto como descrição visual completa (sujeito, pose,
+// cenário, luz, lente, textura), em inglês, SEM trocar o que foi pedido nem o estilo. Pedido que
+// já é longo passa direto. Best-effort: falhou ou veio estranho → segue com o original.
+func (s *Service) expandirPromptLocal(ctx context.Context, prompt, persona, style string) string {
+	p := strings.TrimSpace(prompt)
+	if p == "" || len(strings.Fields(p)) >= 45 {
+		return p
+	}
+	sys := "You expand short image requests into one rich, concrete ENGLISH description for an open text-to-image model. " +
+		"The request may be in Portuguese or another language: always answer in English. " +
+		"Keep EVERYTHING the user asked (subject, count, gender, age, action, setting, colors, text, style) and never contradict it. " +
+		"Grammatical gender in the original is a real request: 'uma barista', 'a médica', 'a professora' mean a woman; 'o barista', 'o médico' mean a man. Say it explicitly. " +
+		"If the user named a style (illustration, anime, 3D render, painting, logo, cartoon, product mockup...), keep that style and describe it in that medium's own vocabulary. " +
+		"If no style was named, write it as a real photograph and follow these cinematography rules: " + budoFotoLocal + " " +
+		"Unless the user asked for it, avoid the static, centered, straight-on stock-photo pose: prefer a candid three-quarter or profile view, an off-center composition and a natural gesture. " +
+		"CRITICAL: the image model draws every object it reads. Never name a camera, camera brand or model, film stock, lens product or format (no ARRI, Alexa, IMAX, Canon, Sony, Kodak, 'shot on', 'photographed with', 'camera'); " +
+		"if the creative direction asks for a camera body, translate it into the look it produces (e.g. 'large-format look with very shallow depth of field'). Only things that should appear in the picture may be named. " +
+		"60 to 110 words, plain descriptive sentences (the model reads descriptions, not instructions), no lists, no quotes, no negative phrasing, no text overlays unless asked. Output ONLY the description."
+	if st := strings.TrimSpace(style); st != "" && !estiloFotografico(st) {
+		sys += " The chosen visual style is: " + st + " — render it in that style, not as a photograph."
+	}
+	if pe := strings.TrimSpace(persona); pe != "" {
+		sys += " Creative direction chosen by the user (apply it, it wins over the defaults above): " + clip(pe, 1500)
+	}
+	c, err := s.textFast(ctx, sys, p, 450)
+	c = strings.Trim(strings.TrimSpace(c), "\"'")
+	if err != nil || len(strings.Fields(c)) < 20 || hasCJK(c) {
+		log.Printf("prompt local: expansão falhou (err=%v) — seguindo com o pedido original", err)
+		return p
+	}
+	log.Printf("prompt local: expandido %d→%d palavras, persona=%t (%.160s)", len(strings.Fields(p)), len(strings.Fields(c)), persona != "", c)
+	return c
+}
+
+// budoFotoLocal — o padrão BUDO de direção de fotografia (mesma fonte da persona "🎬 Diretor de
+// Fotografia (BUDO)", migration seed_diretor_de_fotografia_budo), escrito como descrição para o
+// modelo local: física de câmera/lente/luz em vez de adjetivo, e a lista de palavras proibidas.
+const budoFotoLocal = "describe physics, not adjectives — the VISIBLE result of the lens and viewpoint (telephoto compression or wide-angle perspective, how shallow the depth of field is, camera height and angle: avoid neutral eye level, prefer low, hip-level or oblique angles); " +
+	"one motivated light source with its Kelvin color temperature, direction and how the shadows fall; " +
+	"real skin and material texture (visible pores, natural asymmetry, fabric weave, wear); an intentional, slightly imperfect off-center composition; " +
+	"visible organic film grain and restrained natural color grading. Never use the words cinematic, epic, beautiful, dramatic, stunning, moody, ethereal, " +
+	"gorgeous, breathtaking, masterpiece, award-winning, best quality, 4k, 8k, hyperrealistic or ultra detailed."
+
+// estiloFotografico — mesmos estilos em que o console aplica o BUDO (ESTILOS_FOTOGRAFICOS).
+func estiloFotografico(style string) bool {
+	switch strings.ToLower(strings.TrimSpace(style)) {
+	case "", "realista", "cinematico", "cinematográfico", "cinematografico", "photo", "realistic":
+		return true
+	}
+	return false
 }
 
 // toEnglishPrompt — traduz o prompt para inglês se parecer português; senão devolve como veio.

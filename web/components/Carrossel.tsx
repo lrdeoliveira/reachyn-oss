@@ -12,9 +12,12 @@
 // aparece na tela ANTES do clique que gasta.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
 import { sfetch } from "@/lib/api";
 import { TextModelSelect } from "@/components/TextModelSelect";
 import { SeletorModeloImagem } from "@/components/SeletorModeloImagem";
+import { Campo, Etapa, GRADE, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
+import { Brush, GalleryHorizontalEnd, Layers, Palette, PenLine, Ratio, Shapes } from "lucide-react";
 
 type Slide = {
   index: number;
@@ -54,7 +57,7 @@ const PAPEIS: Record<string, string> = {
   assinatura: "Assinatura",
 };
 
-const sel = { background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".82rem" } as const;
+const sel = SEL;
 
 export function Carrossel({
   draftId, card, onDraft, onMedia,
@@ -86,6 +89,7 @@ export function Carrossel({
   const [imageModel, setImageModel] = useState("");
   const [busy, setBusy] = useState<"" | "plano" | "render" | "video">("");
   const [msg, setMsg] = useState("");
+  useRedeDeProtecao((m) => { setBusy(""); setMsg("❌ " + m); });
   const [plano, setPlano] = useState<Plano | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -185,67 +189,70 @@ export function Carrossel({
   const custo = lista.length;
 
   return (
-    <div style={{ ...card, borderColor: "rgba(99,102,241,.4)", display: "flex", flexDirection: "column", gap: 12 }}>
-      <strong style={{ fontSize: "1rem", color: "var(--peach)" }}>🎠 Carrossel</strong>
-      <p className="txt" style={{ color: "var(--muted)", margin: "-4px 0 0", fontSize: ".82rem" }}>
+    <div style={{ ...card, borderColor: "rgba(99,102,241,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ ...ICONE_CARD, background: "rgba(99,102,241,.18)", color: "#818cf8" }}><GalleryHorizontalEnd size={18} /></span>
+        <strong style={{ fontSize: "1.02rem" }}>Carrossel</strong>
+      </div>
+      <p className="txt" style={{ color: "var(--muted)", margin: "-8px 0 0", fontSize: ".82rem" }}>
         Um tema vira uma peça editorial: <strong>headline</strong>, arquitetura narrativa de {slides} slides e direção de arte por slide.
         Você <strong>lê e edita o plano antes</strong> — o render só acontece depois, e é ele que gasta imagem.
         O texto sai num <strong>modelo premium</strong> por padrão: é a copy que decide se o post funciona.
       </p>
 
+      <Etapa n={1} icone={PenLine} titulo="Tema" ajuda="Uma frase, ou cole um texto, uma transcrição, um rascunho">
       <textarea
         value={topic} onChange={(e) => setTopic(e.target.value)} rows={3}
         placeholder="Ex.: bicicletas elétricas em São Paulo — ou cole aqui um texto, uma transcrição, um rascunho"
-        style={{ width: "100%", resize: "vertical", padding: 8, borderRadius: 8, border: "1px solid var(--line)", background: "transparent", color: "var(--fg)", fontSize: ".85rem", boxSizing: "border-box" }}
+        style={{ ...INP, resize: "vertical" }}
       />
+      </Etapa>
 
-      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Slides</label>
+      <Etapa n={2} icone={Shapes} titulo="Formato e modelos" ajuda="Quem escreve e quem desenha são modelos separados">
+      <div style={GRADE}>
+        <Campo icone={Layers} rotulo="Slides">
           <select value={slides} onChange={(e) => setSlides(Number(e.target.value))} style={sel} title="9 é o padrão: capa, gancho, mecanismo, prova, virada, prática, direção e assinatura.">
             <option value={5}>5 — curto</option>
             <option value={7}>7 — médio</option>
             <option value={9}>9 — padrão</option>
             <option value={12}>12 — longo</option>
           </select>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Formato</label>
+        </Campo>
+        <Campo icone={Ratio} rotulo="Formato">
           <select value={format} onChange={(e) => setFormat(e.target.value)} style={sel} title="Retrato 4:5 é o formato de feed que mais ocupa a tela no Instagram.">
             <option value="retrato">🖼️ 4:5 retrato</option>
             <option value="feed">🖼️ 1:1 quadrado</option>
             <option value="story">🖼️ 9:16 story</option>
             <option value="paisagem">🖼️ 16:9 paisagem</option>
           </select>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Fundo</label>
+        </Campo>
+        <Campo icone={Palette} rotulo="Fundo">
           <select value={tone} onChange={(e) => setTone(e.target.value)} style={sel} title="O registro tonal do feed. Escuro é escolha, não padrão: escurecer uma marca de feed claro é o erro mais comum do formato.">
             <option value="light">☀️ Claro</option>
             <option value="dark">🌙 Escuro</option>
           </select>
-        </div>
+        </Campo>
         <TextModelSelect value={textModel} onChange={setTextModel} label="Modelo do texto"
           title="Quem ESCREVE o carrossel: headline, narrativa e direção de arte. O plano custa uma geração de texto — é o lugar mais barato pra pagar por qualidade, porque a copy decide se o post funciona." />
         {/* Quem DESENHA os slides. Separado do modelo de texto de propósito: um escreve, o outro
             renderiza, e o custo mora aqui — um clique de render = N imagens. */}
         <SeletorModeloImagem modelos={imageModels} valor={imageModel} onChange={setImageModel} estilo={sel}
           rotulo="Modelo da imagem" />
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>Acabamento</label>
+        <Campo icone={Brush} rotulo="Acabamento">
           <select value={mode} onChange={(e) => setMode(e.target.value)} style={sel} title="Editorial: a IA gera o fundo e o texto é composto por cima — tipografia perfeita e igual em todos os slides. Arte-total: a IA escreve o texto dentro da imagem (mais livre, mais sujeito a erro de ortografia).">
             <option value="editorial">✒️ Editorial (recomendado)</option>
             <option value="arte-total">🎨 Arte-total (avançado)</option>
           </select>
-        </div>
+        </Campo>
       </div>
+      </Etapa>
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={busy !== ""} onClick={gerarPlano}>
+      <div style={RODAPE}>
+        <button className="btn ok auto" disabled={busy !== ""} onClick={gerarPlano}>
           {busy === "plano" ? "✍️ Escrevendo…" : "✍️ Escrever o carrossel"}
         </button>
         {temPlano && (
-          <button className="btn" style={{ flex: "none", padding: "9px 14px" }} disabled={busy !== ""} onClick={() => renderizar()}
+          <button className="btn auto" disabled={busy !== ""} onClick={() => renderizar()}
             title={`Gera ${custo} imagens — uma por slide. A capa sai primeiro e vira a referência visual das outras.`}>
             {busy === "render" ? "🎨 Renderizando…" : `🎨 Renderizar ${custo} slides`}
           </button>
@@ -253,7 +260,7 @@ export function Carrossel({
         {/* Slides prontos viram VÍDEO — mesma lógica do "juntar" do Motion: a peça existe em
             pedaços e alguém precisa montá-la. Só aparece quando há slide renderizado. */}
         {temPlano && lista.some((sl) => sl.image_url) && (
-          <button className="btn edit" style={{ flex: "none", padding: "9px 14px" }} disabled={busy !== ""} onClick={virarVideo}
+          <button className="btn edit auto" disabled={busy !== ""} onClick={virarVideo}
             title="Monta os slides já renderizados num vídeo, na ordem. Não gera imagem nova.">
             {busy === "video" ? "🎬 Montando…" : "🎬 Juntar num vídeo"}
           </button>
@@ -296,7 +303,7 @@ export function Carrossel({
                 ))}
                 {s.slide_url || s.status === "error" ? (
                   // Re-render POR SLIDE: consertar um slide fraco não deve custar o carrossel inteiro.
-                  <button className="btn edit" style={{ padding: "4px 0", fontSize: ".72rem" }} disabled={busy !== ""} onClick={() => renderizar(i)}
+                  <button className="btn edit xs" disabled={busy !== ""} onClick={() => renderizar(i)}
                     title="Gera de novo só este slide, usando a capa já pronta como referência (1 imagem).">
                     🔁 Refazer este slide
                   </button>

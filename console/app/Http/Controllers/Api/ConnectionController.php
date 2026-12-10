@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Connection;
 use App\Models\Profile;
+use App\Models\ZernioKey;
+use App\Services\ZernioOAuth;
+use App\Services\ZernioPool;
 use App\Services\ZernioService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -62,7 +65,33 @@ class ConnectionController extends Controller
         }
     }
 
-    public function index(Request $r, ZernioService $zernio): JsonResponse
+    /** Situação do "Ativar minhas redes grátis" (conta Zernio própria da organização). */
+    private function contaPropria($t, ZernioOAuth $oauth): array
+    {
+        $k = ZernioKey::daOrganizacao($t->organization_id);
+
+        return [
+            'disponivel' => $oauth->disponivel(),
+            'ligada' => (bool) $k,
+            'vagas_gratis' => $k ? (int) $k->free_slots : 2,
+        ];
+    }
+
+    /** DELETE /api/connections/conta-propria — desliga a conta própria (revoga a autorização). */
+    public function desligarContaPropria(Request $r, ZernioOAuth $oauth): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $k = ZernioKey::daOrganizacao($t->organization_id);
+        if (! $k) {
+            return response()->json(['ok' => true]);
+        }
+        $oauth->revogar($k);
+        $k->update(['is_active' => false, 'refresh_token' => null, 'token_expires_at' => null]);
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function index(Request $r, ZernioService $zernio, ZernioOAuth $oauth): JsonResponse
     {
         $t = $this->tenant($r);
         $this->ensureDefaultProfile($t);
@@ -87,6 +116,7 @@ class ConnectionController extends Controller
             'networks' => ZernioService::NETWORKS,
             'profiles' => $profiles,
             'accounts' => $defaultAccounts,
+            'conta_propria' => $this->contaPropria($t, $oauth),
         ]);
     }
 
@@ -95,7 +125,7 @@ class ConnectionController extends Controller
      * Sem `zernio_profile_id` → cria um profile NOVO no Zernio (createProfile). Com `zernio_profile_id`
      * → registra um profile JÁ existente no Zernio (ex.: trazer um profile criado direto no painel).
      */
-    public function addProfile(Request $r, ZernioService $zernio): JsonResponse
+    public function addProfile(Request $r, ZernioService $zernio, ZernioPool $pool): JsonResponse
     {
         $t = $this->tenant($r);
         $name = trim((string) $r->input('name'));
@@ -103,8 +133,26 @@ class ConnectionController extends Controller
             return response()->json(['ok' => false, 'error' => 'informe um nome para o perfil'], 422);
         }
         $existing = trim((string) $r->input('zernio_profile_id', ''));
+        // Ligar um perfil JÁ EXISTENTE no provedor é tarefa do operador: o id é só um texto, e com
+        // ele um cliente adotava o perfil (e as redes conectadas) de outra marca e publicava nelas.
+        if ($existing !== '') {
+            if (! $r->user()?->isOperator()) {
+                return response()->json(['ok' => false, 'error' => 'Só a equipe do Reachyn liga um perfil já existente. Crie um perfil novo.'], 403);
+            }
+            if (! preg_match('/^[A-Za-z0-9_-]{6,64}$/', $existing)) {
+                return response()->json(['ok' => false, 'error' => 'id de perfil inválido'], 422);
+            }
+            if (Profile::withoutGlobalScopes()->where('zernio_profile_id', $existing)->where('tenant_id', '!=', $t->id)->exists()) {
+                return response()->json(['ok' => false, 'error' => 'Este perfil já está ligado a outra marca.'], 409);
+            }
+        }
         try {
-            $zpid = $existing !== '' ? $existing : $zernio->createProfile($name);
+            if ($existing !== '') {
+                $conta = $zernio->contaQueTemProfile($existing);
+                $novo = ['id' => $existing, 'zernio_key_id' => $conta === ZernioService::LEGACY ? null : $conta];
+            } else {
+                $novo = $pool->criarProfile($name, null, $t->organization_id); // conta própria ou a com mais vagas grátis
+            }
         } catch (\Throwable $e) {
             return response()->json(['ok' => false, 'error' => 'não foi possível criar o perfil no provedor'], 502);
         }
@@ -112,7 +160,8 @@ class ConnectionController extends Controller
         $p = Profile::create([
             'tenant_id' => $t->id,
             'name' => $name,
-            'zernio_profile_id' => $zpid,
+            'zernio_profile_id' => $novo['id'],
+            'zernio_key_id' => $novo['zernio_key_id'],
             'is_default' => ! $t->profiles()->exists(), // 1º perfil do tenant vira o padrão
         ]);
 
@@ -128,7 +177,7 @@ class ConnectionController extends Controller
         $t = $this->tenant($r);
         $accountId = (string) $r->input('accountId');
 
-        // AUD-003: o token Zernio é global (1 p/ todos os profiles). Sem validar ownership,
+        // AUD-003: um token Zernio serve vários profiles (de tenants diferentes). Sem validar ownership,
         // qualquer tenant desconectaria a conta de outro. Restringe às contas de QUALQUER perfil
         // deste tenant (multi-perfil).
         $owned = $t->profiles->flatMap(fn (Profile $p) => $p->zernio_profile_id

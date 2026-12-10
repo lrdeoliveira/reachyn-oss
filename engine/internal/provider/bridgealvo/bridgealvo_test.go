@@ -3,7 +3,7 @@ package bridgealvo
 import "testing"
 
 var (
-	vps = Alvo{URL: "http://host.docker.internal:3921", Token: "tok-vps"}
+	vps = Alvo{URL: "http://bridge-a.test:3921", Token: "tok-vps"}
 	mac = Alvo{URL: "https://mac.exemplo", Token: "tok-mac"}
 )
 
@@ -11,7 +11,7 @@ var (
 // inverter, toda geração do produto migra pra uma máquina PESSOAL — que dorme, desliga e
 // troca de rede — e o sintoma seria "às vezes falha", o mais caro de diagnosticar.
 func TestSemPrefixoVaiProSidecarDaVPS(t *testing.T) {
-	for _, ad := range []string{"mmx", "codex", "higgsfield", "higgsfield:gpt_image_2", ""} {
+	for _, ad := range []string{"mmx", "codex", "cursor", "agy", ""} {
 		alvo, limpo := Resolve(ad, vps, mac)
 		if alvo.URL != vps.URL || alvo.Token != vps.Token {
 			t.Errorf("Resolve(%q) foi pro Mac — devia ir pra VPS", ad)
@@ -24,10 +24,10 @@ func TestSemPrefixoVaiProSidecarDaVPS(t *testing.T) {
 
 func TestPrefixoMacVaiProMacESomeDoAdapter(t *testing.T) {
 	casos := map[string]string{
-		"mac:claude":                 "claude",
-		"mac:cursor":                 "cursor",
-		"mac:higgsfield:gpt_image_2": "higgsfield:gpt_image_2", // só o PRIMEIRO prefixo é o alvo
-		"mac: mmx ":                  "mmx",                    // espaço não muda o destino
+		"mac:claude": "claude",
+		"mac:cursor": "cursor",
+		"mac:agy":    "agy",
+		"mac: mmx ":  "mmx", // espaço não muda o destino
 	}
 	for entrada, esperado := range casos {
 		alvo, limpo := Resolve(entrada, vps, mac)

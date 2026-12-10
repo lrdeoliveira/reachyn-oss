@@ -13,9 +13,11 @@ import { InpaintModal } from "@/components/InpaintModal";
 // ✨/🎞️ Mesma história do inpaint: endpoints prontos e gated desde a fusão FoxAssets, sem tela
 // nenhuma até a auditoria de 2026-08-07. Refino = imagem; quadro-para-base = vídeo.
 import { RefinarModal } from "@/components/galeria/RefinarModal";
+import { EditarComTextoModal } from "@/components/galeria/EditarComTextoModal";
 import { QuadroParaBaseModal } from "@/components/galeria/QuadroParaBaseModal";
-import { Download, Trash2, Maximize2, X, Box, Wand2, Sparkles, UserSquare2 } from "lucide-react";
+import { Download, Trash2, Maximize2, X, Box, Wand2, Sparkles, UserSquare2, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
+import { confirmar } from "@/components/ui/Dialogo";
 
 // Item da galeria: o backend (GET /api/media/list) já devolve a URL completa da mídia
 // e a origem (keyword/draft). Multi-tenant: o endpoint filtra por tenant_id no banco
@@ -29,9 +31,14 @@ type Item = {
   // Ficha técnica — só existe em mídia gerada a partir de 2026-07-20. Item antigo vem null e o
   // card simplesmente não mostra a linha (não inventamos dimensão nem motor).
   model?: string | null;
+  // Filme montado: `model` é o motor dos clipes e `image_model` o dos quadros das cenas.
+  image_model?: string | null;
+  origin?: string | null; // "upload" = arquivo enviado pronto, sem motor nosso
   w?: number | null;
   h?: number | null;
   bytes?: number | null;
+  dur?: number | null;
+  fps?: number | null;
   draft_id: number;
   keyword: string | null;
   date: string;
@@ -45,6 +52,33 @@ function proporcao(w?: number | null, h?: number | null): string {
   const r = w / h;
   const [nome, val] = alvos.reduce((a, b) => (Math.abs(b[1] - r) < Math.abs(a[1] - r) ? b : a));
   return Math.abs(val - r) / r < 0.04 ? nome : `${r.toFixed(2)}:1`;
+}
+
+const etiqueta: React.CSSProperties = {
+  display: "inline-block", fontSize: ".7rem", padding: "3px 8px", borderRadius: 999,
+  background: "var(--bg2)", color: "var(--muted)", border: "1px solid var(--line)",
+  whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%",
+};
+
+/** "05/12 17:06" a partir do updated_at do rascunho; vazio se não der pra ler. */
+function dataCurta(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso.replace(" ", "T"));
+  if (isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** Ícone de onde o modelo rodou, pelo nome que o catálogo grava ("… (máquina local)", "… (GPU pequena)") ou que o comfy-galeria envia ("… (servidor remoto)"). */
+function maquinaDoModelo(_nome: string): string {
+  return "⚙️";
+}
+
+/** Duração legível: "46 s" ou "1:32". */
+function duracao(s?: number | null): string {
+  if (!s || s <= 0) return "";
+  const t = Math.round(s);
+  return t < 60 ? `${t} s` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 }
 
 function peso(b?: number | null): string {
@@ -123,6 +157,8 @@ export default function GaleriaPage() {
   const toast = useToast();
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
   // ids (draft_id-item.id) cuja mídia não carregou → mostramos o placeholder.
   const [broken, setBroken] = useState<Set<string>>(new Set());
   // ids em processo de exclusão (desabilita o botão).
@@ -157,6 +193,8 @@ export default function GaleriaPage() {
   const [consertando, setConsertando] = useState<Item | null>(null);
   // ✨ Item aberto no refino local (imagem) e 🎞️ no quadro-para-base (vídeo).
   const [refinando, setRefinando] = useState<Item | null>(null);
+  // ✏️ Editar com texto (i2i) — veio da aba Imagem em 2026-12-05: editar é coisa da Galeria.
+  const [editando, setEditando] = useState<Item | null>(null);
   const [congelando, setCongelando] = useState<Item | null>(null);
 
   /** Recarrega o acervo. Inpaint e refino entram na fila e devolvem mídia NOVA — sem isto o
@@ -170,11 +208,12 @@ export default function GaleriaPage() {
 
   useEffect(() => {
     sfetch("/api/media/list")
-      .then((r) => r.json())
-      .then((d) => setItems(d.items ?? []))
-      .catch(() => setItems([]))
+      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then((d) => { setItems(d.items ?? []); setErroCarga(false); })
+      // Falha de carga NÃO é galeria vazia: antes a rede caída mostrava "Nenhuma mídia ainda".
+      .catch(() => setErroCarga(true))
       .finally(() => setLoading(false));
-  }, []);
+  }, [tentativa]);
 
   // Custos das operações de pós-processamento (upscale / remover fundo). Mapeia slug do catálogo → op.
   useEffect(() => {
@@ -193,7 +232,10 @@ export default function GaleriaPage() {
           if (op) map[op] = m.cost_credits;
         }
         for (const m of pos.data ?? []) {
-          if (m.slug === "hf-nano-banana-2-relight") map.relight = m.cost_credits;
+          // ✨ Melhorar no GPU pequena (SeedVR2, grátis) toma o lugar do upscale de nuvem quando ativo.
+          if (m.slug === "edit-local-seedvr2") map.upscale = m.cost_credits;
+          if (m.slug === "edit-local-rosto-mao") map.rosto_mao = m.cost_credits;
+          if (m.slug === "relight" || m.capabilities?.task_types?.includes("Relight")) map.relight = m.cost_credits;
         }
         setEditCosts(map);
       })
@@ -233,22 +275,28 @@ export default function GaleriaPage() {
   // trava as demais). Confirmação única com a contagem.
   async function removeSelected() {
     if (selected.size === 0 || cleaning) return;
-    if (!confirm(`Excluir ${selected.size} mídia(s) selecionada(s)? Elas saem da galeria e do storage.`)) return;
+    if (!(await confirmar(`Excluir ${selected.size} mídia(s) selecionada(s)? Elas saem da galeria e do storage.`, { perigo: true, confirmar: "Excluir" }))) return;
     setCleaning(true);
     try {
       const alvo = items.filter((x) => selected.has(key(x)));
+      // Só sai da tela o que o servidor confirmou que apagou; o que falhou continua selecionado.
+      const apagadas = new Set<string>();
       for (const it of alvo) {
-        await sfetch("/api/media/item", { method: "DELETE", body: JSON.stringify({ draft_id: it.draft_id, id: it.id }) }).catch(() => {});
+        const r = await sfetch("/api/media/item", { method: "DELETE", body: JSON.stringify({ draft_id: it.draft_id, id: it.id }) }).catch(() => null);
+        if (r?.ok) apagadas.add(key(it));
       }
-      setItems((prev) => prev.filter((x) => !selected.has(key(x))));
-      setSelected(new Set());
+      setItems((prev) => prev.filter((x) => !apagadas.has(key(x))));
+      setSelected((prev) => new Set([...prev].filter((k) => !apagadas.has(k))));
+      const falhas = alvo.length - apagadas.size;
+      if (falhas > 0) toast.err(`${falhas} mídia(s) não foram excluídas e continuam selecionadas. Tente de novo.`);
+      else toast.ok(`${apagadas.size} mídia(s) excluída(s).`);
     } finally {
       setCleaning(false);
     }
   }
 
   async function remove(it: Item) {
-    if (!confirm("Excluir esta mídia?")) return;
+    if (!(await confirmar("Excluir esta mídia?", { perigo: true, confirmar: "Excluir" }))) return;
     const k = key(it);
     setDeleting((prev) => new Set(prev).add(k));
     try {
@@ -311,16 +359,20 @@ export default function GaleriaPage() {
     try {
       const r = await sfetch("/api/studio/reformat", {
         method: "POST",
-        body: JSON.stringify({ imageUrl: it.url, formats: [format] }),
+        body: JSON.stringify({ imageUrl: it.url, formats: [format], draftId: it.draft_id }),
       });
       const d = await r.json().catch(() => ({}));
       const v = Array.isArray(d?.variants) ? d.variants[0] : null;
       if (!r.ok || !d.ok || !v?.url) throw new Error(d.error || "Não foi possível adaptar o formato.");
+      // Mantém quem criou e o tamanho da variante (o servidor também grava no rascunho).
       const nit: Item = {
-        id: `fmt-${format}-${v.url}`,
+        id: v.item?.id ? String(v.item.id) : `fmt-${format}-${v.url}`,
         kind: "image",
         url: v.url,
         style: it.style ?? null,
+        model: it.model,
+        w: v.w,
+        h: v.h,
         scene: null,
         draft_id: it.draft_id,
         keyword: it.keyword,
@@ -338,7 +390,7 @@ export default function GaleriaPage() {
   // enhance — PÓS-PROCESSA a imagem aberta no viewer (upscale / remover fundo) via /api/studio/enhance.
   // Síncrono (o processamento leva alguns segundos); ao terminar, o resultado entra na galeria e o
   // viewer passa a mostrá-lo. Cobra créditos no backend (estorna se falhar).
-  async function enhance(it: Item, op: "upscale" | "upscale_pro" | "remove_bg" | "relight") {
+  async function enhance(it: Item, op: "upscale" | "upscale_pro" | "remove_bg" | "relight" | "rosto_mao") {
     if (enhancing) return;
     setEnhancing(op);
     setEnhanceMsg("");
@@ -359,6 +411,9 @@ export default function GaleriaPage() {
         kind: d.item.kind,
         url: d.item.url,
         style: d.item.style ?? null,
+        model: d.item.model ?? it.model,
+        w: d.item.w,
+        h: d.item.h,
         scene: null,
         draft_id: d.draftId ?? it.draft_id,
         keyword: it.keyword,
@@ -391,7 +446,7 @@ export default function GaleriaPage() {
 
   async function cleanBroken() {
     if (brokenCount === 0 || cleaning) return;
-    if (!confirm(`Remover ${brokenCount} mídias indisponíveis?`)) return;
+    if (!(await confirmar(`Remover ${brokenCount} mídias indisponíveis?`, { perigo: true, confirmar: "Remover" }))) return;
     setCleaning(true);
     try {
       const r = await sfetch("/api/media/clean-broken", { method: "POST" });
@@ -458,13 +513,7 @@ export default function GaleriaPage() {
             const n = k === "" ? items.length : items.filter((it) => catOf(it) === k).length;
             const on = kindFilter === k;
             return (
-              <button key={k || "all"} type="button" onClick={() => setKindFilter(k)} style={{
-                padding: "9px 18px", borderRadius: 999, fontSize: ".85rem", fontWeight: 700, cursor: "pointer",
-                transition: "background .15s, color .15s, border-color .15s, box-shadow .15s",
-                border: "1px solid " + (on ? "var(--red)" : "var(--line)"),
-                background: on ? "var(--red)" : "var(--bg2)",
-                color: on ? "#fff" : "var(--text)",
-                boxShadow: on ? "0 2px 12px var(--red)55" : "none" }}>
+              <button key={k || "all"} type="button" onClick={() => setKindFilter(k)} className={on ? "chip on" : "chip"}>
                 {lbl} ({n})
               </button>
             );
@@ -474,8 +523,13 @@ export default function GaleriaPage() {
 
       {loading ? (
         <SkeletonCards n={8} mediaH={150} />
+      ) : erroCarga ? (
+        <div className="err" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span>Não consegui carregar a galeria agora. Suas mídias continuam guardadas.</span>
+          <button type="button" className="btn edit sm" onClick={() => { setLoading(true); setTentativa((n) => n + 1); }}>Tentar de novo</button>
+        </div>
       ) : items.length === 0 ? (
-        <div className="empty">Nenhuma mídia ainda. Gere imagens ou vídeos na aba Mídia.</div>
+        <div className="empty">Nenhuma mídia ainda. Gere uma imagem ou um vídeo no menu Criar.</div>
       ) : (
         <div
           style={{
@@ -575,45 +629,35 @@ export default function GaleriaPage() {
                     <span style={{ color: "var(--muted)", fontSize: ".8rem" }}>sem preview</span>
                   )}
                 </div>
-                <div style={{ padding: "14px 14px 14px", display: "flex", flexDirection: "column", gap: 10, borderTop: "1px solid var(--line)" }}>
-                  <span style={{ fontWeight: 600, fontSize: ".9rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {it.keyword || "(sem tema)"}
-                  </span>
-                  {/* Ficha técnica: motor · dimensão · proporção · peso. Só aparece quando o item
-                      tem os dados (gerados a partir de 2026-07-20) — item antigo fica sem a linha
-                      em vez de mostrar campo vazio. É o que permite comparar motores de relance. */}
-                  {(it.model || it.w) && (
-                    <span
-                      className="txt"
-                      style={{ color: "var(--muted)", fontSize: ".72rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                      title={[it.model && `motor: ${it.model}`, it.w && it.h && `${it.w}×${it.h} (${proporcao(it.w, it.h)})`, peso(it.bytes)].filter(Boolean).join(" · ")}
-                    >
-                      {[it.model && `⚙️ ${it.model}`, it.w && it.h && `${it.w}×${it.h}`, proporcao(it.w, it.h), peso(it.bytes)].filter(Boolean).join(" · ")}
+                <div style={{ padding: "12px 14px 14px", display: "flex", flexDirection: "column", gap: 10, borderTop: "1px solid var(--line)" }}>
+                  {/* 1) título + data */}
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                    <span style={{ fontWeight: 600, fontSize: ".9rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1, minWidth: 0 }} title={it.keyword || ""}>
+                      {it.keyword || "(sem tema)"}
                     </span>
-                  )}
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <span
-                      style={{
-                        display: "inline-block",
-                        background: "var(--red)1f",
-                        color: "var(--peach)",
-                        border: "1px solid var(--red)55",
-                        fontSize: ".72rem",
-                        fontWeight: 700,
-                        letterSpacing: ".04em",
-                        textTransform: "uppercase",
-                        padding: "4px 11px",
-                        borderRadius: 999,
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        maxWidth: "62%",
-                      }}
-                      title={it.style || it.kind || "mídia"}
-                    >
+                    {dataCurta(it.date) && <span className="txt" style={{ color: "var(--muted)", fontSize: ".7rem", flex: "none" }}>{dataCurta(it.date)}</span>}
+                  </div>
+                  {/* 2) detalhes em etiquetas: tipo/estilo · modelo · tamanho · proporção · peso. Só o
+                      que o item tem (mídia antiga não tem ficha técnica — não inventa valor). */}
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                    <span style={{ ...etiqueta, background: "var(--red)1f", color: "var(--peach)", border: "1px solid var(--red)55", textTransform: "uppercase", letterSpacing: ".04em", fontWeight: 700 }} title={it.style || it.kind || "mídia"}>
                       {it.style || it.kind || "mídia"}
                     </span>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
+                    {/* Filme montado tem DOIS motores (quadros + clipes): cada um com o seu rótulo.
+                        Nos demais itens o motor é um só e segue como sempre foi. */}
+                    {it.image_model && <span style={etiqueta} title={`Modelo de imagem (quadros das cenas): ${it.image_model}`}>🖼️ {it.image_model}</span>}
+                    {it.model && (it.image_model
+                      ? <span style={etiqueta} title={`Modelo de vídeo (clipes das cenas): ${it.model}`}>🎬 {it.model}</span>
+                      : <span style={etiqueta} title={`Modelo: ${it.model}`}>{maquinaDoModelo(it.model)} {it.model}</span>)}
+                    {!it.model && !it.image_model && it.origin === "upload" && <span style={etiqueta} title="Arquivo enviado por você (não foi gerado aqui)">📤 enviado</span>}
+                    {duracao(it.dur) && <span style={etiqueta} title="Duração">{duracao(it.dur)}</span>}
+                    {it.w && it.h && <span style={etiqueta} title="Largura × altura em pixels">{it.w}×{it.h}</span>}
+                    {proporcao(it.w, it.h) && <span style={etiqueta} title="Proporção">{proporcao(it.w, it.h)}</span>}
+                    {peso(it.bytes) && <span style={etiqueta} title="Tamanho do arquivo">{peso(it.bytes)}</span>}
+                  </div>
+                  {/* 3) ações numa linha própria; excluir separado, à direita */}
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, paddingTop: 8, borderTop: "1px dashed var(--line)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, flexWrap: "wrap" }}>
                       {/* 🩹 Consertar: só IMAGEM nossa e viva — o inpaint pinta sobre o arquivo,
                           então vídeo, áudio, malha e link morto ficam de fora. */}
                       {!isBroken && !unavailable && it.kind === "image" && (
@@ -622,10 +666,21 @@ export default function GaleriaPage() {
                           onClick={() => setConsertando(it)}
                           title="Consertar um trecho da imagem"
                           aria-label="Consertar um trecho da imagem"
-                          className="btn"
-                          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px" }}
+                          className="btn sm"
                         >
                           <Wand2 size={15} strokeWidth={1.8} />
+                        </button>
+                      )}
+                      {/* ✏️ Editar com texto: a ordem de mudança vira uma versão nova (i2i). */}
+                      {!isBroken && !unavailable && it.kind === "image" && (
+                        <button
+                          type="button"
+                          onClick={() => setEditando(it)}
+                          title="Editar com texto (ex.: tire o poste, troque o fundo)"
+                          aria-label="Editar com texto"
+                          className="btn sm"
+                        >
+                          <Pencil size={15} strokeWidth={1.8} />
                         </button>
                       )}
                       {/* ✨ Refinar: acabamento na imagem inteira, no motor local (sem crédito). */}
@@ -635,8 +690,7 @@ export default function GaleriaPage() {
                           onClick={() => setRefinando(it)}
                           title="Refinar a imagem no estúdio local"
                           aria-label="Refinar a imagem no estúdio local"
-                          className="btn"
-                          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px" }}
+                          className="btn sm"
                         >
                           <Sparkles size={15} strokeWidth={1.8} />
                         </button>
@@ -649,8 +703,7 @@ export default function GaleriaPage() {
                           onClick={() => setCongelando(it)}
                           title="Usar um quadro como base de personagem ou cenário"
                           aria-label="Usar um quadro como base de personagem ou cenário"
-                          className="btn"
-                          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px" }}
+                          className="btn sm"
                         >
                           <UserSquare2 size={15} strokeWidth={1.8} />
                         </button>
@@ -661,24 +714,22 @@ export default function GaleriaPage() {
                           onClick={() => download(it)}
                           title="Baixar mídia"
                           aria-label="Baixar mídia"
-                          className="btn"
-                          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px" }}
+                          className="btn sm"
                         >
                           <Download size={15} strokeWidth={1.8} />
                         </button>
                       )}
+                    </div>
                       <button
                         type="button"
                         onClick={() => remove(it)}
                         disabled={deleting.has(k)}
                         title="Excluir mídia"
                         aria-label="Excluir mídia"
-                        className="btn no"
-                        style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px" }}
+                        className="btn no sm"
                       >
                         <Trash2 size={15} strokeWidth={1.8} />
                       </button>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -693,21 +744,26 @@ export default function GaleriaPage() {
             {enhanceMsg && <span style={{ color: "#ff9b8a", fontSize: ".8rem", flex: "0 0 auto" }}>{enhanceMsg}</span>}
             {canEnhance(viewer) && (
               <>
-                <button type="button" className="btn" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale")} title="Aumenta a nitidez e a resolução da imagem" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
-                  {enhancing === "upscale" ? "Processando…" : `✨ Melhorar${editCosts.upscale != null ? ` (${editCosts.upscale} créd)` : ""}`}
+                <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale")} title="Dobra a resolução recriando poros, fios e texturas (SeedVR2 no GPU pequena, ~4 min)">
+                  {enhancing === "upscale" ? "Ampliando… (~4 min)" : `✨ Melhorar${editCosts.upscale === 0 ? " 2× (grátis)" : editCosts.upscale != null ? ` (${editCosts.upscale} créd)` : ""}`}
                 </button>
-                <button type="button" className="btn" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale_pro")} title="Upscale premium — resultado mais nítido" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
+                {"rosto_mao" in editCosts && (
+                  <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "rosto_mao")} title="Acha o rosto e as mãos e refaz só essas partes; o resto da imagem fica idêntico (GPU pequena, ~3 min)">
+                    {enhancing === "rosto_mao" ? "Corrigindo… (~3 min)" : `🖐️ Rosto e mãos${editCosts.rosto_mao === 0 ? " (grátis)" : editCosts.rosto_mao != null ? ` (${editCosts.rosto_mao} créd)` : ""}`}
+                  </button>
+                )}
+                <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale_pro")} title="Upscale premium — resultado mais nítido">
                   {enhancing === "upscale_pro" ? "Processando…" : `🔍 Pro${editCosts.upscale_pro != null ? ` (${editCosts.upscale_pro} créd)` : ""}`}
                 </button>
-                <button type="button" className="btn" disabled={!!enhancing} onClick={() => enhance(viewer, "remove_bg")} title="Remove o fundo (PNG transparente)" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
+                <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "remove_bg")} title="Remove o fundo (PNG transparente)">
                   {enhancing === "remove_bg" ? "Processando…" : `✂️ Remover fundo${editCosts.remove_bg != null ? ` (${editCosts.remove_bg} créd)` : ""}`}
                 </button>
-                {/* REILUMINAR: abre o painel em vez de disparar direto. A luz é uma DECISÃO
-                    (de onde vem, dura ou suave, quente ou fria) — um clique único devolveria
-                    sempre o mesmo resultado e desperdiçaria o que o modelo tem de melhor. */}
-                <button type="button" className="btn" disabled={!!enhancing} onClick={() => setLuzAberta((v) => !v)} title="Refaz a iluminação da foto mantendo a pessoa/objeto" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
-                  {enhancing === "relight" ? "Reiluminando…" : `💡 Reiluminar${editCosts.relight != null ? ` (${editCosts.relight} créd)` : ""}`}
-                </button>
+                {/* REILUMINAR: só exibe se houver modelo ativo de reiluminação */}
+                {"relight" in editCosts && (
+                  <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => setLuzAberta((v) => !v)} title="Refaz a iluminação da foto mantendo a pessoa/objeto">
+                    {enhancing === "relight" ? "Reiluminando…" : `💡 Reiluminar${editCosts.relight != null ? ` (${editCosts.relight} créd)` : ""}`}
+                  </button>
+                )}
                 {/* Adaptar formato: mesma arte, outra proporção. Sem crédito — é reenquadramento,
                     não geração; e por isso as versões ficam idênticas entre si. */}
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "3px 8px", borderRadius: 999, border: "1px solid rgba(255,255,255,.22)" }}>
@@ -716,11 +772,10 @@ export default function GaleriaPage() {
                     <button
                       key={key}
                       type="button"
-                      className="btn"
+                      className="btn xs"
                       disabled={!!enhancing}
                       onClick={() => reformat(viewer, key)}
                       title={`${ajuda} — sem crédito`}
-                      style={{ padding: "3px 8px", fontSize: ".72rem" }}
                     >{enhancing === `fmt-${key}` ? "…" : rotulo}</button>
                   ))}
                 </span>
@@ -730,7 +785,7 @@ export default function GaleriaPage() {
                 assunto: a coluna escolhe o lado, a linha escolhe a altura, e as três abas de
                 profundidade dizem se a luz vem da frente, do lado ou de trás. É o mesmo
                 vocabulário de um set de fotografia — mais direto que expor os códigos "fdl".  */}
-            {luzAberta && viewer.kind === "image" && (
+            {luzAberta && "relight" in editCosts && viewer.kind === "image" && (
               <div style={{ flexBasis: "100%", marginTop: 10, padding: 12, borderRadius: 10, border: "1px solid rgba(255,255,255,.18)", background: "rgba(255,255,255,.04)", display: "flex", flexWrap: "wrap", gap: 18, alignItems: "flex-start" }}>
                 <div>
                   <div style={{ fontSize: ".72rem", color: "rgba(255,255,255,.6)", marginBottom: 6 }}>De onde vem a luz</div>
@@ -739,9 +794,9 @@ export default function GaleriaPage() {
                       <button
                         key={p}
                         type="button"
-                        className="btn"
+                        className="btn xs"
                         onClick={() => setLuz((l) => ({ ...l, light_source: p + l.light_source.slice(1) }))}
-                        style={{ padding: "3px 8px", fontSize: ".72rem", opacity: luz.light_source[0] === p ? 1 : 0.5 }}
+                        style={{ opacity: luz.light_source[0] === p ? 1 : 0.5 }}
                       >{rotulo}</button>
                     ))}
                   </div>
@@ -774,9 +829,9 @@ export default function GaleriaPage() {
                     <button
                       key={q}
                       type="button"
-                      className="btn"
+                      className="btn xs"
                       onClick={() => setLuz((l) => ({ ...l, light_quality: q }))}
-                      style={{ padding: "3px 8px", fontSize: ".72rem", marginRight: 4, opacity: luz.light_quality === q ? 1 : 0.5 }}
+                      style={{ marginRight: 4, opacity: luz.light_quality === q ? 1 : 0.5 }}
                     >{rotulo}</button>
                   ))}
                   <div style={{ fontSize: ".72rem", color: "rgba(255,255,255,.6)", margin: "10px 0 6px" }}>Temperatura</div>
@@ -784,9 +839,9 @@ export default function GaleriaPage() {
                     <button
                       key={c}
                       type="button"
-                      className="btn"
+                      className="btn xs"
                       onClick={() => setLuz((l) => ({ ...l, color: c }))}
-                      style={{ padding: "3px 8px", fontSize: ".72rem", marginRight: 4, opacity: luz.color === c ? 1 : 0.5 }}
+                      style={{ marginRight: 4, opacity: luz.color === c ? 1 : 0.5 }}
                     >{rotulo}</button>
                   ))}
                 </div>
@@ -799,10 +854,10 @@ export default function GaleriaPage() {
                   />
                   <button
                     type="button"
-                    className="btn ok"
+                    className="btn ok sm"
                     disabled={!!enhancing}
                     onClick={() => enhance(viewer, "relight")}
-                    style={{ marginTop: 10, padding: "7px 12px" }}
+                    style={{ marginTop: 10 }}
                   >{enhancing === "relight" ? "Reiluminando…" : "💡 Aplicar"}</button>
                 </div>
               </div>
@@ -810,13 +865,13 @@ export default function GaleriaPage() {
             {/* PUBLICAR a partir da galeria: ativa o rascunho DESTA mídia e abre a aba Aprovar
                 (o fluxo de publicação opera por rascunho). Peças intermediárias de cena ficam fora. */}
             {viewer.scene == null && (
-              <button type="button" className="btn ok" onClick={() => { localStorage.setItem("reachyn_draft", String(viewer.draft_id)); window.location.href = "/aprovar"; }} title="Carrega o rascunho desta mídia na aba Aprovar para escolher redes, texto e publicar" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}>
+              <button type="button" className="btn ok sm" onClick={() => { localStorage.setItem("reachyn_draft", String(viewer.draft_id)); window.location.href = "/aprovar"; }} title="Carrega o rascunho desta mídia na aba Aprovar para escolher redes, texto e publicar">
                 📣 Publicar
               </button>
             )}
-            <button type="button" className="btn" onClick={() => download(viewer)} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}><Download size={15} strokeWidth={1.8} /> Baixar</button>
-            <a className="btn" href={viewer.url} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px", textDecoration: "none" }}>↗ Abrir</a>
-            <button type="button" className="btn no" onClick={() => setViewer(null)} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 12px" }}><X size={15} strokeWidth={1.8} /> Fechar</button>
+            <button type="button" className="btn sm" onClick={() => download(viewer)}><Download size={15} strokeWidth={1.8} /> Baixar</button>
+            <a className="btn sm" href={viewer.url} target="_blank" rel="noreferrer">↗ Abrir</a>
+            <button type="button" className="btn no sm" onClick={() => setViewer(null)}><X size={15} strokeWidth={1.8} /> Fechar</button>
           </div>
           <div onClick={() => setViewer(null)} style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 16px 16px", overflow: "auto" }}>
             {isVideoLike(viewer) ? (
@@ -850,6 +905,19 @@ export default function GaleriaPage() {
           onClose={() => setRefinando(null)}
           onQueued={() => {
             toast.ok("Refino na fila — a versão polida aparece aqui em ~2 minutos.");
+            recarregar();
+          }}
+        />
+      )}
+
+      {/* ✏️ Editar com texto: síncrono (i2i), a versão nova entra no mesmo rascunho da original. */}
+      {editando && (
+        <EditarComTextoModal
+          url={editando.url}
+          draftId={editando.draft_id}
+          onClose={() => setEditando(null)}
+          onDone={() => {
+            toast.ok("Imagem editada — a versão nova está na galeria.");
             recarregar();
           }}
         />

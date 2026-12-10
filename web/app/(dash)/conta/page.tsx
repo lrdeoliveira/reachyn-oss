@@ -7,6 +7,7 @@
 import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { useEffect, useState } from "react";
+import { INP } from "@/components/ui/Etapas";
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
 
@@ -84,4 +85,4 @@ export default function ContaPage() {
   );
 }
 
-const inp: React.CSSProperties = { width: "100%", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 11px", fontSize: ".9rem" };
+const inp: React.CSSProperties = INP;

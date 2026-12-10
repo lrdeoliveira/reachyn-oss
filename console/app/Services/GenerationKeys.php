@@ -15,20 +15,12 @@ class GenerationKeys
 {
     /** Provedores geridos, agrupados por função (white-label: nomes só no admin). */
     public const PROVIDERS = [
-        ['key' => 'minimax', 'label' => 'MiniMax', 'group' => 'Texto & Imagem', 'desc' => 'LLM (texto dos posts, briefs, prompts) + imagem (image-01, primário).', 'testable' => true, 'configurable' => ['base_url', 'model']],
-        ['key' => 'ollama', 'label' => 'Ollama', 'group' => 'Texto & Imagem', 'desc' => 'LLM de fallback (texto).', 'testable' => true, 'configurable' => ['base_url', 'model']],
-        ['key' => 'google', 'label' => 'Google (Veo)', 'group' => 'Vídeo', 'desc' => 'Vídeo premium com áudio nativo (Veo 3.1).', 'testable' => true],
+        ['key' => 'google', 'label' => 'Google AI Studio', 'group' => 'Texto, Imagem & Vídeo', 'desc' => 'LLM (Gemini 3.8 Flash), Imagem (Nano Banana / gemini-2.5-flash-image) e Vídeo premium (Veo 3.1).', 'testable' => true, 'configurable' => ['base_url', 'model']],
+        ['key' => 'minimax', 'label' => 'MiniMax', 'group' => 'Texto & Imagem', 'desc' => 'LLM (M3 reasoning, M2.7) + Imagem (image-01) + Vídeo (Hailuo).', 'testable' => true, 'configurable' => ['base_url', 'model']],
         ['key' => 'elevenlabs', 'label' => 'ElevenLabs', 'group' => 'Voz', 'desc' => 'Narração (voz BR), transcrição, clonagem e dublagem.', 'testable' => true],
-        // ⚠️ O slot do agregador (key 'kie') saiu em 2026-08-04. Ele continuava na tela de Chaves
-        // de geração quase um ano depois de o motor sair do ar (2026-08-03): pedia ao operador a
-        // chave de um provedor que nenhum caminho chama mais, e ainda estampava o nome dele na
-        // interface (guideline #6, white-label). Campo de chave para motor morto não é resíduo
-        // inofensivo — é um convite a cadastrar credencial viva num lugar que ninguém audita.
-        // 🐛 FALTAVA (2026-08-02): o engine já lia `genkeys.Set.Spriterrific` e, sem chave,
-        // respondia "Chave do motor de sprites não configurada — salve em Chaves de geração".
-        // Só que esta lista — que É a tela de Chaves de geração — não tinha o campo. A mensagem
-        // mandava o operador a um lugar que não existia, e a aba Sprites ficava morta sem
-        // qualquer caminho de conserto. O motor LOCAL de sprites não depende desta chave.
+        ['key' => 'heygen', 'label' => 'HeyGen', 'group' => 'Vídeo & Avatar', 'desc' => 'Geração de vídeo HeyGen Video 1 (cenas, t2v/i2v) e Avatares com lip sync (fala sincronizada).', 'testable' => true],
+        ['key' => 'higgsfield', 'label' => 'Higgsfield', 'group' => 'Imagem & Vídeo', 'desc' => 'API pré-paga do Higgsfield (saldo em US$, separada da assinatura do app): imagem (Soul 2, Qwen Image 3) e vídeo (Seedance 2.5, Kling 3.0, Hailuo 2.3). Cole a chave copiada de open.higgsfield.ai/api-keys exatamente como veio.', 'testable' => true],
+        ['key' => 'kie', 'label' => 'KIE.ai', 'group' => 'Vídeo, Imagem & Lip Sync', 'desc' => 'Agregador multi-modal: Kling 2.6/3, Seedance 1.5/2, Wan 2.1/2.7, Hailuo, Ideogram, Flux e OmniHuman.', 'testable' => true],
         ['key' => 'spriterrific', 'label' => 'Spriterrific', 'group' => 'Sprites', 'desc' => 'Motor hospedado de sprites de jogo (aba Sprites): personagem → âncora direcional + spritesheets de walk/idle/attack. Créditos debitados no provedor. O motor LOCAL da mesma aba não usa esta chave.', 'testable' => true],
     ];
 
@@ -42,25 +34,20 @@ class GenerationKeys
      * @var array<string,array<int,string>>
      */
     public const GEN_PROVIDERS = [
-        'text' => ['minimax', 'ollama'],
-        'image' => ['minimax'],
-        // ⚠️ 2026-08-04: eram 'hailuo-fast', 'hailuo', 'seedance' e 'kling' — os quatro rodavam
-        // pelo agregador e saíram do ar com ele. A escolha de motor de vídeo mudou de lugar: hoje
-        // é POR MODELO no catálogo (gen_models → gen_lines montadas em GenPayload), não neste
-        // ajuste global. Sobra o Hailuo direto, que tem chave própria e o engine roteia
-        // ('minimax' em clipModelOrdered).
-        'video' => ['minimax'],
-        'voice' => ['elevenlabs'],
+        // 'minimax' saiu das opções em 2026-12-09: a conta é de outro produto e o engine não a chama mais.
+        'text' => ['google', 'cli-bridge'],
+        'image' => ['google', 'cli-bridge', 'higgsfield', 'kie'],
+        'video' => ['google', 'cli-bridge', 'heygen', 'higgsfield', 'kie'],
+        'voice' => ['cli-bridge', 'elevenlabs'],
     ];
 
     /** Defaults recomendados de principal/fallback por função de GERAÇÃO. */
     public const GEN_LINES_DEFAULT = [
-        'text' => ['primary' => 'minimax',  'fallback' => 'ollama'],
-        'image' => ['primary' => 'minimax',  'fallback' => ''],
-        // 'hailuo' + 'seedance' eram do agregador (ver GEN_PROVIDERS): recomendar um default que
-        // a própria allowlist recusa deixaria a tela salvando 422 no botão "usar recomendado".
-        'video' => ['primary' => 'minimax', 'fallback' => ''],
-        'voice' => ['primary' => 'elevenlabs', 'fallback' => ''],
+        // 2026-12-09: a reserva deixou de ser o MiniMax (conta de outro produto) e passou ao Google.
+        'text' => ['primary' => 'cli-bridge', 'fallback' => 'google'],
+        'image' => ['primary' => 'cli-bridge', 'fallback' => 'google'],
+        'video' => ['primary' => 'cli-bridge', 'fallback' => 'google'],
+        'voice' => ['primary' => 'cli-bridge', 'fallback' => 'elevenlabs'],
     ];
 
     /**

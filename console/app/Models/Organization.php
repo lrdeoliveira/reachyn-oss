@@ -22,7 +22,20 @@ class Organization extends Model
         return [
             'trial_ends_at' => 'datetime',
             'credit_balance' => 'integer',
+            'allowed_models' => 'array',
         ];
+    }
+
+    /** Tipos de modelo que a lista `allowed_models` restringe. Texto, áudio e edição ficam livres:
+     *  roteiro e legenda são a base do app, e a restrição existe para controlar gasto de mídia. */
+    public const KINDS_RESTRITOS = ['image', 'video'];
+
+    /** Slugs liberados de imagem/vídeo, ou null quando a organização não tem restrição. */
+    public function modelosLiberados(): ?array
+    {
+        $l = array_values(array_filter((array) ($this->allowed_models ?? []), 'is_string'));
+
+        return $l === [] ? null : $l;
     }
 
     /** Org interna (dogfooding) — não é debitada por créditos. */
@@ -31,10 +44,17 @@ class Organization extends Model
         return ($this->billing_status ?? null) === 'exempt';
     }
 
-    /** Tem geração: isenta ou tem um plano configurado localmente (BYOK / cota). */
+    /** Conta CORTESIA: gera sem plano, mas o saldo concedido é o teto de gasto — zerou, a geração
+     *  devolve 402 de saldo. Feita para conta de teste de convidado. */
+    public function isCortesia(): bool
+    {
+        return ($this->billing_status ?? null) === 'cortesia';
+    }
+
+    /** Tem geração: isenta, cortesia ou tem um plano configurado localmente (BYOK / cota). */
     public function hasGenerationPlan(): bool
     {
-        if ($this->isExempt()) {
+        if ($this->isExempt() || $this->isCortesia()) {
             return true;
         }
 

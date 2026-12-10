@@ -184,6 +184,7 @@
     <div class="grp">Começe aqui</div>
     <a href="#fluxo">Como o Reachyn funciona</a>
     <div class="grp">Conteúdo</div>
+    <a href="#esteira">Esteira</a>
     <a href="#pesquisar">Pesquisar</a>
     <a href="#resumo">Resumo</a>
     <a href="#conteudo">Conteúdo / Legendas</a>
@@ -191,7 +192,9 @@
     <a href="#rapido">Rápido</a>
     <a href="#ideias">Ideias</a>
     <a href="#calendario">Calendário</a>
-    <a href="#midia">Mídia</a>
+    <a href="#midia-post">Mídia do post</a>
+    <a href="#criar">Criar</a>
+    <a href="#midia">Controles de imagem e vídeo</a>
     <a href="#video">Vídeo</a>
     <a href="#historias">Histórias</a>
     <a href="#quadrinhos">Quadrinhos</a>
@@ -199,6 +202,7 @@
     <a href="#aventuras">Aventuras</a>
     <a href="#animacao">Animação</a>
     <a href="#personagens">Personagens</a>
+    <a href="#acabamento">Acabamento</a>
     <div class="grp">Publicar</div>
     <a href="#otimizar">Otimizar</a>
     <a href="#reaproveitar">Reaproveitar</a>
@@ -209,6 +213,7 @@
     <a href="#conexoes">Conexões</a>
     <div class="grp">Biblioteca</div>
     <a href="#galeria">Galeria</a>
+    <a href="#animacao-3d">Animação 3D (Motiva)</a>
     <a href="#prompts">Prompts</a>
     <a href="#catalogo">Catálogo criativo</a>
     <div class="grp">Conta</div>
@@ -224,30 +229,64 @@
       <p class="what">O Reachyn tem <b>dois caminhos</b> que terminam no mesmo lugar (a publicação), e uma
         <b>biblioteca</b> que abastece os dois. O menu à esquerda do app está agrupado exatamente assim.</p>
 
-      <h3>1. O fluxo do post (rápido)</h3>
+      <h3>O menu</h3>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Conteúdo</span><span class="d">O post: Esteira, Ideias, Calendário, Pesquisar, Resumo, Texto e legendas, <b>Mídia do post</b>, Otimizar e Reaproveitar.</span></div>
+        <div class="ctrl"><span class="k">Criar</span><span class="d">Três telas, uma por tipo de peça: <b>Imagem</b>, <b>Vídeo</b> e <b>Áudio</b>. Cada uma tem abas no topo. Tudo o que você cria vai para a Galeria.</span></div>
+        <div class="ctrl"><span class="k">Acabamento</span><span class="d">Ajustar um vídeo pronto antes de publicar: outro formato, juntar clipes, legenda e texto animado. Roda no seu computador, sem crédito.</span></div>
+        <div class="ctrl"><span class="k">Filme</span><span class="d">Deixou de ser um grupo do menu (2026-12-07): o roteiro, o storyboard e a montagem estão na aba <b>Vídeo → Filme</b>, e Personagens, Cenários e Elementos viraram a <b>Biblioteca</b> do Vídeo. Os endereços antigos redirecionam.</span></div>
+        <div class="ctrl"><span class="k">Jogos e 3D</span><span class="d">Sprites, 3D e <b>Animação</b>.</span></div>
+        <div class="ctrl"><span class="k">Galeria</span><span class="d">Tudo o que foi criado, e o lugar de editar. (O grupo se chamava Acervo.) O <b>Acabamento</b> fica no grupo Criar.</span></div>
+        <div class="ctrl"><span class="k">Publicar · Conta</span><span class="d">Aprovar, Publicar, Histórico, Conexões · Marca e prompts, Paleta, Plano, Conta e este Manual.</span></div>
+      </div>
+
+      <h3>O fluxo do post</h3>
       <div class="flow">
         <span class="st">Pesquisar</span><span class="ar">→</span>
-        <span class="st">Conteúdo / Legendas</span><span class="ar">→</span>
-        <span class="st">Mídia</span><span class="ar">→</span>
+        <span class="st">Texto e legendas</span><span class="ar">→</span>
+        <span class="st">Mídia do post</span><span class="ar">→</span>
         <span class="st">Aprovar</span><span class="ar">→</span>
         <span class="st">Publicar</span>
       </div>
-      <p>Pesquisa um tema, a IA escreve o texto por rede, você gera as imagens/vídeos, revisa e publica.</p>
+      <p>Pesquisa um tema, a IA escreve o texto por rede, você junta a mídia ao post, revisa e publica. A mídia
+        nasce nas abas do grupo <b>Criar</b>: com um post aberto, o que você cria já entra nele; sem post, vai só
+        para a Galeria e depois é escolhido na <b>Mídia do post</b>.</p>
 
-      <h3>2. Os módulos criativos (peças maiores)</h3>
-      <div class="flow">
-        <span class="st">🎬 Histórias</span><span class="ar">·</span>
-        <span class="st">🎞️ Movies</span><span class="ar">·</span>
-        <span class="st">👤 Personagens</span>
-      </div>
-      <p><b>Histórias</b> monta um vídeo em cenas (roteiro + imagem + narração + montagem). <b>Movies</b> cria um
-        filme/comercial completo num fluxo guiado de 6 etapas. <b>Personagens</b> cria um personagem-base
-        consistente pra reusar em tudo. O resultado de qualquer um deles cai na <b>Mídia</b> e segue pro
-        Aprovar → Publicar.</p>
+      <h3 id="onde-rodar">Onde rodar: GPU pequena ou máquina local</h3>
+      <p>No topo das abas que criam aparece a chave <b>Onde rodar: 🏠 GPU pequena | 💻 máquina local</b>. Em casa use o GPU pequena; fora
+        de casa, o máquina local. Cada lado tem uma bolinha de status (verde = pronto). A lista de modelos mostra só os da
+        máquina escolhida, e os modelos de nuvem aparecem sempre. O operador vê também o botão <b>Ligar/Desligar</b>
+        da máquina escolhida (GPU pequena ou máquina local): ligue só a que for usar. Os dois funcionam também fora de casa, desde
+        que estejam ligados e com internet.</p>
+      <p>Nos modelos de casa, o seu pedido curto é reescrito sozinho como uma descrição completa (pose, cenário, luz,
+        lente e textura) antes de gerar, como a imagem de nuvem já faz por dentro. O que você pediu, inclusive o
+        estilo, é mantido. Pedido longo passa como está. O modelo de ícones e as edições não são reescritos. Para
+        fotos, o 🏠 GPU pequena é bem mais rápido que o 💻 máquina local.</p>
+      <p><b>Estilo Automático:</b> na criação de imagem, se você não escolher estilo e o pedido for foto, entra o
+        <b>🎬 Diretor de Fotografia</b>: câmera e lente de verdade, uma fonte de luz com direção, textura real
+        e grão de filme, sem palavras vazias como “épico” ou “8k”. Em anime, 3D, pintura e produto ele não entra.
+        Escolha <b>Nenhum</b> para mandar o pedido exatamente como escreveu. Qualquer estilo escolhido na lista
+        (ou seu, da aba Prompts) tem prioridade.</p>
+      <p><b>Um seletor só, “Estilo”:</b> no Estúdio, a imagem e o vídeo têm um único seletor de <b>Estilo</b>
+        (antes eram dois, “Técnica” e “Estilo”, que se atropelavam). Cada estilo já traz a <b>técnica</b> (foto, 3D,
+        anime, aquarela…) e a <b>direção</b> de lente, luz e textura, então os dois nunca discordam. A lista é a mesma
+        para todas as marcas e vem em grupos: <i>Foto e cinema, Produto e comida, 3D, Ilustração, Pintura, Gráfico,
+        Retrô e futuro</i>. No vídeo há ainda o grupo <i>Formato</i> (Gancho viral, Produto 360°, Videoclipe, Brand
+        Story, Motion Design). Os seus estilos da aba Prompts aparecem junto, em <i>Meus estilos</i>, e o grupo
+        <i>Só a técnica</i>, no fim, usa a técnica pura, sem direção extra. <b>✏️ Escrever o meu…</b> vale só para
+        aquela geração. A <b>Cor</b> continua em um seletor separado, ao lado.</p>
+
+      <h3 id="modelo">Modelo: sempre à vista</h3>
+      <p>Todo botão que cria com IA tem ao lado o seletor <b>Modelo</b>. Ele mostra o nome do modelo, onde ele roda
+        (☁️ nuvem · 🏠 GPU pequena · 💻 máquina local) e o custo em créditos. Quando só existe um modelo para aquela tarefa, o seletor
+        fica travado, mas mostra qual vai rodar. A escolha fica <b>lembrada por tipo</b> (texto, imagem, vídeo, voz):
+        o modelo de texto escolhido em Ideias vale também no Calendário, na Escaleta e nas legendas. ⚠️ na frente do
+        nome = modelo instável agora (a dica explica o motivo).</p>
 
       <div class="note tip"><span class="ic">💡</span><div><span class="lbl">Dica</span>
         Todo trabalho gira em torno de um <b>rascunho</b> (um tema). O título do rascunho aparece no topo de
-        cada tela — é o mesmo assunto seguindo do Pesquisar até o Publicar. <b>“+ Novo”</b> começa outro.</div></div>
+        cada tela — é o mesmo assunto seguindo do Pesquisar até o Publicar. <b>“+ Novo”</b> começa outro.
+        Para voltar a um rascunho antigo ou ver em que etapa cada um está, abra a <a href="#esteira">Esteira</a>.</div></div>
 
       <h3>🦊 Primeiros passos</h3>
       <p>Na primeira vez, a home mostra um <b>checklist de 4 passos</b> (conectar rede → gerar mídia →
@@ -266,6 +305,24 @@
 
     <!-- ============ CONTEÚDO GROUP ============ -->
     <div class="grpttl">Conteúdo</div>
+
+    <section class="feat" id="esteira">
+      <span class="kicker">Conteúdo</span>
+      <h2><span class="em">🧭</span>Esteira</h2>
+      <p class="what">Todas as peças da marca numa lista, cada uma na <b>etapa em que está</b> — da ideia ao ar — com o
+        botão do <b>próximo passo</b>. É onde você retoma um rascunho antigo e vê o que está parado em quê.</p>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Etapas</span><span class="d"><span class="opt">Ideia</span> <span class="opt">Pesquisado</span> <span class="opt">Em produção</span> <span class="opt">Pronto para publicar</span> <span class="opt">Agendado</span> <span class="opt">Publicando</span> <span class="opt">Publicado em parte</span> <span class="opt">Não publicou</span> <span class="opt">Publicado</span>. Clique numa etapa para filtrar; o número é quantas peças estão nela.</span></div>
+        <div class="ctrl"><span class="k">pesquisa · texto · mídia</span><span class="d">O que a peça já tem. “Em produção” é quem tem texto <b>ou</b> mídia; “Pronto para publicar” tem os dois.</span></div>
+        <div class="ctrl"><span class="k">Rascunhos só com o tema</span><span class="d">Rascunho sem pesquisa, texto, mídia nem trabalho de estúdio fica <b>oculto</b> — é sobra de “+ Novo”. O rodapé da lista diz quantos são e tem o <b>Mostrar</b>. Nada é apagado.</span></div>
+        <div class="ctrl"><span class="k">“em andamento no estúdio”</span><span class="d">Peça que nasceu no Vídeo ou no carrossel e ainda não tem a mídia final. Conta como <b>Em produção</b>, e o próximo passo leva de volta ao estúdio.</span></div>
+        <div class="ctrl"><span class="k">🧹 Limpar esteira</span><span class="d">Tira da lista todas as peças, <b>menos as agendadas e as que estão publicando</b>. O <b>✕</b> de cada linha tira só aquela peça. Nada é apagado: a mídia continua na <b>Galeria</b>, e o rodapé tem o <b>Ver arquivadas</b>, de onde você traz de volta uma peça ou todas.</span></div>
+        <div class="ctrl"><span class="k">Botão do próximo passo</span><span class="d">Abre a peça e leva direto pra aba certa: pesquisar, escrever, gerar a mídia, publicar ou tentar de novo as redes que falharam.</span></div>
+      </div>
+      <div class="note"><span class="ic">🧭</span><div><span class="lbl">A etapa não é marcada à mão</span>
+        Ela é calculada pelo que a peça tem e pelo resultado real da publicação. Por isso uma peça em que todas as
+        redes falharam aparece como <b>Não publicou</b>, e não como publicada.</div></div>
+    </section>
 
     <section class="feat" id="pesquisar">
       <span class="kicker">Conteúdo</span>
@@ -413,18 +470,42 @@
         pronto pra aplicar de novo.</div></div>
     </section>
 
-    <!-- ============ MÍDIA (deep) ============ -->
+    <!-- ============ MÍDIA DO POST + CRIAR ============ -->
+    <section class="feat" id="midia-post">
+      <span class="kicker">Conteúdo</span>
+      <h2><span class="em">📎</span>Mídia do post</h2>
+      <p class="what">Aqui não se gera nada: você junta ao post o que já existe. <b>🗂️ Escolher da Galeria</b> anexa
+        uma imagem ou vídeo pronto; <b>+ Arquivar</b> sobe um arquivo do computador; os atalhos levam às abas do grupo
+        Criar. Também mostra os textos de cada rede e para quais redes vai cada mídia.</p>
+    </section>
+
+    <section class="feat" id="criar">
+      <span class="kicker">Criar</span>
+      <h2><span class="em">✨</span>Criar: Imagem, Vídeo e Áudio</h2>
+      <p class="what">Três telas, cada uma com abas no topo. A aba fica lembrada, e toda aba tem o seletor
+        <a href="#modelo">Modelo</a> ao lado do botão de gerar.</p>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Imagem</span><span class="d"><span class="opt">Simples</span> descreva e gere. <span class="opt">Avançado</span> persona, cor, personagem, referências, logo, GIF e qualidade (os controles abaixo). <span class="opt">Carrossel</span> plano dos slides, revisão e depois as imagens.</span></div>
+        <div class="ctrl"><span class="k">Vídeo</span><span class="d"><span class="opt">Filme</span> estilo e direção → roteiro → storyboard → montar vídeo → filme. <span class="opt">Biblioteca</span> personagens, cenários e elementos. <span class="opt">Clipe rápido</span> texto ou imagem → clipe, com narração, legenda e música. <span class="opt">Animar foto</span> uma tela estática, aprovada, vira vídeo animado (o antigo Motion). <span class="opt">Cortes</span> vídeo longo → vários vídeos curtos 9:16 legendados.</span></div>
+        <div class="ctrl"><span class="k">Áudio</span><span class="d"><span class="opt">Narração</span> texto → voz, com a voz e o modelo à escolha; o áudio vai para a Galeria. <span class="opt">Música</span> trilha a partir do estilo e do clima, com ou sem voz.</span></div>
+      </div>
+      <p>Os endereços antigos (<code>/carrossel</code>, <code>/motion</code>, <code>/cortes</code>, <code>/musica</code>) continuam funcionando e abrem a aba certa.</p>
+      <p>Com um post aberto, a faixa 📌 no topo diz em qual post a peça vai entrar; <b>Criar avulso</b> solta o post e
+        manda a peça só para a Galeria.</p>
+    </section>
+
     <section class="feat" id="midia">
-      <span class="kicker">Estúdio</span>
-      <h2><span class="em">🖼️</span>Mídia</h2>
-      <p class="what">A oficina visual: gera <b>imagem</b>, <b>GIF</b>, <b>logo</b> e <b>vídeo</b> pro post — por IA
-        ou a partir de uma imagem sua. Tudo que sai aqui entra na galeria do rascunho.</p>
+      <span class="kicker">Criar · Imagem completo e Clipe rápido</span>
+      <h2><span class="em">🖼️</span>Controles de imagem e vídeo</h2>
+      <p class="what">Os controles abaixo ficam em <b>Imagem → Completo</b> e em <b>Vídeo → Clipe rápido</b>. Tudo
+        que sai entra na Galeria (e no post, se houver um aberto).</p>
 
       <h3>Bloco “Imagem”</h3>
       <div class="ctrls">
         <div class="ctrl"><span class="k">Para quais redes</span><span class="d">Destina a próxima mídia a redes específicas. Sem marcar nenhuma, ela serve <b>todas</b>.</span></div>
         <div class="ctrl"><span class="k">Formato</span><span class="d">Proporção da imagem: <span class="opt">1:1</span> <span class="opt">9:16</span> <span class="opt">16:9</span> <span class="opt">4:5</span>.</span></div>
-        <div class="ctrl"><span class="k">Estilo</span><span class="d">Look visual: realista/foto, 3D, cartoon, aquarela, etc.</span></div>
+        <div class="ctrl"><span class="k">Estilo</span><span class="d">Seletor único (técnica + direção): foto e cinema, produto e comida, 3D, ilustração, pintura, gráfico, retrô e futuro, ou só a técnica. <span class="opt">Automático</span>, <span class="opt">Nenhum</span> e <span class="opt">✏️ Escrever o meu…</span> seguem disponíveis.</span></div>
+        <div class="ctrl"><span class="k">Cor</span><span class="d">Filtro de cor exato ou direção de cor interpretada na geração, no seletor ao lado do Estilo.</span></div>
         <div class="ctrl"><span class="k">Modelo · Qualidade</span><span class="d">O motor de geração e a resolução — o <span class="cost">custo em créditos</span> muda conforme a escolha.</span></div>
         <div class="ctrl"><span class="k">Preset do logo</span><span class="d">Estilo do logotipo quando você usa <b>Gerar logo</b> (minimalista, etc.).</span></div>
         <div class="ctrl"><span class="k">Prompt (opcional)</span><span class="d">Descrição livre da imagem. Vazio = a IA usa o tema/resumo do rascunho.</span></div>
@@ -440,7 +521,7 @@
         <div class="ctrl"><span class="k">Prompt do vídeo</span><span class="d">Descrição do movimento/cena. Opcional.</span></div>
         <div class="ctrl"><span class="k">Formato · Cenas</span><span class="d">Proporção e nº de cenas do vídeo sincronizado (<span class="opt">1–60</span>).</span></div>
         <div class="ctrl"><span class="k">Duração de cada clipe</span><span class="d"><span class="opt">5s</span> ou <span class="opt">10s</span> por cena.</span></div>
-        <div class="ctrl"><span class="k">Estilo · Grade · Grain</span><span class="d">Estilo de movimento, o tratamento de cor (grade) e granulado de filme (grain).</span></div>
+        <div class="ctrl"><span class="k">Estilo · Cor · Grain</span><span class="d">Estilo único do vídeo (técnica + direção de câmera e ritmo, com o grupo <b>Formato</b>: gancho viral, produto 360°, videoclipe, brand story, motion design), o tratamento de cor (grade) e granulado de filme (grain).</span></div>
         <div class="ctrl"><span class="k">Modelo · Qualidade</span><span class="d">Motor e resolução do vídeo — mudam o <span class="cost">custo</span>.</span></div>
         <div class="ctrl"><span class="k">Opções</span><span class="d"><b>Narração</b> (voz), <b>Legenda</b> (na tela), <b>Música</b> e <b>Qualidade</b> extra.</span></div>
       </div>
@@ -461,13 +542,23 @@
       <span class="kicker">Estúdio · aba única de vídeo</span>
       <h2><span class="em">🎬</span>Vídeo</h2>
       <p class="what">A aba <b>única</b> de vídeo do estúdio: você escreve o conteúdo, a IA monta um
-        <b>storyboard</b> cena a cena pra você revisar de graça, e só então a peça é gerada — inteira ou uma
-        cena por vez. A antiga aba <b>Vox</b> foi absorvida aqui em <b>2026-08-06</b>: o <b>layout dela</b>
-        (storyboard em cartões) virou o layout da aba, e o Vox virou uma <b>opção do campo Estilo</b>, com toda
+        <b>storyboard</b> cena a cena pra você revisar de graça, e só então a peça é gerada — <b>cena a cena</b>: quadro aprovado, animação e montagem (ou tudo de uma vez, no 🚀 Gerar tudo). A antiga aba <b>Vox</b> foi absorvida aqui em <b>2026-08-06</b>: o <b>layout dela</b>
+        (storyboard em cartões) virou o layout da aba, e o Vox virou um <b>item do catálogo de estilos</b> (categoria Formato), com toda
         a doutrina do formato intacta. O endereço antigo <span class="opt">/vox</span> continua funcionando —
         ele redireciona pra cá.</p>
 
-      <h3>Estilo — o campo que decide a peça</h3>
+      <h3>As etapas da aba</h3>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">🎨 Estilo e direção (barra do topo)</span><span class="d">Fica antes de qualquer botão de gerar, porque decide o resto. <b>Técnica</b> (como é filmado), <b>Categoria</b> e <b>Estilo</b> vêm do mesmo catálogo do Clipe rápido e da Imagem; o <b>📰 Vox</b> é um item do catálogo (categoria <i>Formato</i>) e <b>não é mais o padrão ao abrir</b>. Também ficam aqui motor, duração da cena, formato, idioma, narrador, personagem, imagem base, narração, legenda e trilha.</span></div>
+        <div class="ctrl"><span class="k">1 · Roteiro</span><span class="d">O tema (ou o seu texto colado), a quantidade de capítulos, as regras extras e as <b>fichas</b> do filme — quem aparece, onde, com o quê (a antiga tela Roteiro/Escaleta). Escrever o roteiro custa uma chamada de texto, sem mídia.</span></div>
+        <div class="ctrl"><span class="k">2 · Storyboard</span><span class="d">Um cartão por cena: edite a frase, gere o <b>quadro</b>, aprove e anime. É aqui que está o <b>🚀 Gerar tudo</b>.</span></div>
+        <div class="ctrl"><span class="k">3 · Montar vídeo</span><span class="d">Junta as cenas animadas num filme. Tem também o <b>canvas de cenas</b> (modo avançado: arrastar cenas em fluxo de nós, com refs de personagem e cenário, câmera programada e montagem) — o botão <b>🧩 Abrir no canvas</b> leva o storyboard com quadros e clipes para lá Clipes feitos fora (MP4) se montam na aba própria <b>Vídeo → Montar clipes</b>. A antiga aba Montagem (<span class="opt">/roteiro</span>) redireciona para esta etapa.</span></div>
+        <div class="ctrl"><span class="k">4 · Filme</span><span class="d">O resultado vai para a Galeria; daqui você gera o texto de publicação de cada rede e segue para Publicar.</span></div>
+        <div class="ctrl"><span class="k">📚 Biblioteca</span><span class="d">Outra aba do Vídeo: Personagens, Cenários e Elementos. O que você cadastra entra nas cenas como imagem de referência e trava de identidade. (<span class="opt">/personagens</span>, <span class="opt">/cenarios</span> e <span class="opt">/elementos</span> redirecionam.)</span></div>
+        <div class="ctrl"><span class="k">🧠 Regras de ofício</span><span class="d">Cada etapa segue regras da casa: gancho nos 3 primeiros segundos, fecho que conclui, fala que cabe na cena, ficha antes do filme, quadro aprovado antes de animar, câmera conforme o estilo e um motor por filme. Algumas entram no texto enviado à IA; outras são checagens que avisam ou bloqueiam antes de gastar.</span></div>
+      </div>
+
+      <h3>Estilo — o que decide a peça</h3>
       <div class="ctrls">
         <div class="ctrl"><span class="k">📰 Vox — colagem de papel</span><span class="d">O formato de <b>jornalismo explicativo</b>: uma voz conduz o raciocínio do começo ao fim e cada frase ganha a <b>sua própria ilustração</b>, em colagem de papel recortado, no instante em que é dita. Tem <b>motor próprio</b>, segmentação própria e a tipografia animada da assinatura — por isso não mostra seletor de motor nem de duração (a cena é de 6s, por doutrina).</span></div>
         <div class="ctrl"><span class="k">Os demais estilos</span><span class="d">Cinematográfico, Dinâmico, Documental, Câmera lenta, Aéreo, Timelapse, Noir, Vintage, Cyberpunk, Anime, 3D animado, Vlog — ou <b>Sem estilo</b>. Aqui o caminho é o de vídeo comum: aparecem <b>Motor</b> (com o custo por cena), <b>Resolução</b>, <b>Duração da cena</b> (5 ou 10s), <b>Direção</b> (as personas que você escreveu na aba Prompts), <b>Cor</b> (paleta cinematográfica), <b>Personagem</b> (com identity lock) e <b>Imagem base</b> opcional.</span></div>
@@ -492,10 +583,12 @@
         <div class="ctrl"><span class="k">Formato · Idioma</span><span class="d">9:16 vertical (Reels, Shorts, TikTok) ou 16:9 horizontal (YouTube); roteiro e narração em português ou inglês.</span></div>
         <div class="ctrl"><span class="k">Narração · Legenda · Música</span><span class="d">Os três nascem ligados — são a doutrina do formato. Dá pra desligar cada um; sem legenda a peça perde a <b>tipografia Vox</b> (a palavra carimbando na tela), que é parte da assinatura.</span></div>
         <div class="ctrl"><span class="k">📝 Roteiro · 🎨 Estilo · 🎥 Direção</span><span class="d">Seções <b>opcionais</b> com presets e texto livre: regras extras de estrutura (ex.: <span class="opt">Comercial 15s</span>), direção de arte extra (ex.: <span class="opt">Paper diorama sépia</span>) e movimento extra (ex.: <span class="opt">Documentário observacional</span>). O extra entra <b>por cima</b> do padrão, nunca no lugar dele — vazio = o padrão do estilo. A seção <b>🎥 Direção</b> só aparece no estilo Vox: é o campo de movimento do formato e não existe fora dele.</span></div>
-        <div class="ctrl"><span class="k">📝 Gerar Storyboard</span><span class="d">Escreve só o roteiro e mostra os capítulos pra você revisar e <b>editar</b> (frase falada, título e as duas ilustrações de cada capítulo). <b>Não gera imagem nem vídeo</b> e não consome cota de mídia. Pode pedir outro quantas vezes quiser.</span></div>
-        <div class="ctrl"><span class="k">🎬 Gerar Filme Completo</span><span class="d">Gera a peça sobre <b>exatamente</b> os capítulos que você aprovou. Sem passar pela revisão, o roteiro é escrito na hora.</span></div>
-        <div class="ctrl"><span class="k">🎬 Gerar cena / ↻ Regerar cena</span><span class="d">Cada capítulo do storyboard tem o seu botão: gera (ou refaz) <b>só aquela cena</b> — uma imagem + um clipe — e mostra o resultado num player ali mesmo. Cena torta deixou de custar a peça inteira. Editar a frase ou a ilustração invalida o clipe daquele capítulo (ele foi gerado do texto antigo).</span></div>
-        <div class="ctrl"><span class="k">🎬 Montar filme (N/N cenas prontas)</span><span class="d">Concatena as cenas prontas, na ordem do storyboard, num filme só — com trilha opcional (toggle 🎵). Este caminho não tem narração nem tipografia Vox: pra peça completa com voz e legenda, use “Gerar Filme Completo”.</span></div>
+        <div class="ctrl"><span class="k">📝 Gerar roteiro e storyboard</span><span class="d">Escreve só o roteiro e mostra os capítulos pra você revisar e <b>editar</b> (frase falada, título e as duas ilustrações de cada capítulo). <b>Não gera imagem nem vídeo</b> e não consome cota de mídia. Pode pedir outro quantas vezes quiser.</span></div>
+        <div class="ctrl"><span class="k">🚀 Gerar tudo</span><span class="d">Substitui o antigo “Gerar Filme Completo”. <b>Não é outro caminho</b>: enfileira as <b>mesmas etapas</b> de cada cena (quadro → aprovação do lote → animação) para tudo o que está pendente. Antes de gastar, o sistema confere se o saldo cobre o <b>lote inteiro</b> e recusa se não cobrir. Quadros que você já gerou e ainda não aprovou ficam de fora — a decisão sobre eles é sua.</span></div>
+        <div class="ctrl"><span class="k">🖼️ Quadro → ✅ Aprovar → 🎬 Animar</span><span class="d">Os três passos de cada cena. O <b>quadro</b> (a imagem) sai com as referências de imagem base e personagem, a trava de identidade e a direção do estilo; custa pouco. A <b>animação só liga com o quadro aprovado</b> — é o ponto de conferência obrigatório antes do clipe, que é o item caro. Refazer o quadro derruba a aprovação e o clipe daquela cena; mudar só a frase mantém o quadro.</span></div>
+        <div class="ctrl"><span class="k">🎞️ Quadro inicial → quadro final</span><span class="d">Nos estilos que não são o Vox, cada cena tem <b>dois quadros</b>: <b>Início</b> (como a cena começa) e <b>Fim</b> (como ela termina depois da ação, no mesmo cenário e com o mesmo personagem). O roteiro já vem com os dois descritos, e você pode editar. O clipe gera o <b>movimento entre eles</b>. Gerar e refazer o quadro cobram as imagens geradas (uma ou duas); <b>aprovar</b> aprova o par. Só os motores que sabem terminar o clipe no quadro final usam o par; nos outros o cartão avisa <i>“este motor não usa o quadro final”</i> e o clipe parte só do início — escolha um motor que use. O formato Vox não muda.</span></div>
+        <div class="ctrl"><span class="k">🔗 Continuidade entre cenas</span><span class="d">Opção na barra de estilo (ligada por padrão, só fora do Vox). Ligada, o quadro inicial da cena seguinte <b>é</b> o quadro final da anterior (plano-sequência, sem imagem extra) e o 🚀 Gerar tudo gera as cenas <b>em ordem</b>. Refazer o quadro de uma cena atualiza o início da seguinte e pede nova aprovação dela. Desligada, cada cena tem o seu próprio par.</span></div>
+        <div class="ctrl"><span class="k">🎬 Montar vídeo (N/N)</span><span class="d">Concatena as cenas animadas, na ordem do storyboard, num filme só — a <b>montagem é uma só</b> para todos os estilos: voz ancorada em cada cena, legenda e trilha (toggles na barra de estilo e direção). No estilo Vox a montagem tem o <b>mesmo acabamento</b> do formato: cada cena entra com o clipe na 1ª metade da frase e a <b>2ª arte</b> na 2ª, som de papel, corte com rastro e a <b>tipografia animada</b>. O botão fica sempre ao lado das etapas, com o contador de cenas prontas.</span></div>
         <div class="ctrl"><span class="k">🕒 Roteiro com timestamps</span><span class="d">Cada capítulo mostra o seu intervalo no filme (<span class="opt">00:06–00:12</span> — 6s por cena no Vox, 5 ou 10s nos demais estilos), e o bloco copiável entrega o roteiro completo em dois formatos: <span class="opt">[início–fim] frase</span> (pra sincronizar edição externa) e <b>Capítulos (YouTube)</b> (<span class="opt">00:00 Título</span> — cole na descrição do vídeo).</span></div>
         <div class="ctrl"><span class="k">✍️ Texto de publicação</span><span class="d">No fim da aba: escolha as redes conectadas e gere a <b>legenda de cada uma</b> a partir do tema + roteiro (mesmo redator da aba Conteúdo). Editável e regenerável por rede (↻); os textos ficam no rascunho e a publicação segue pela aba <a href="#publicar">Publicar</a>.</span></div>
       </div>
@@ -565,7 +658,7 @@
 
       <h3>Imagem das cenas</h3>
       <div class="ctrls">
-        <div class="ctrl"><span class="k">Estilo</span><span class="d">Look das imagens (3D/Pixar, realista, cartoon, anime, aquarela…). Vale pra todas as cenas.</span></div>
+        <div class="ctrl"><span class="k">Estilo</span><span class="d">Look das imagens (3D animado, realista, cartoon, anime, aquarela…). Vale pra todas as cenas.</span></div>
         <div class="ctrl"><span class="k">Plano de câmera</span><span class="d">Enquadramento aplicado às cenas (close, panorâmico, contra-plongée…). Ver <a href="#prompts">o guia de câmera</a>. <span class="opt">Nenhum</span> = livre.</span></div>
         <div class="ctrl"><span class="k">🔗 Encadear cenas</span><span class="d"><b>Continuidade visual.</b> Cada cena usa a imagem da anterior como referência — mantém cenário, luz e paleta contínuos. <b>Ligado por padrão.</b> Desligue pra permitir um corte de cenário livre.</span></div>
         <div class="ctrl"><span class="k">Modelo · Qualidade</span><span class="d">Motor e resolução das imagens (1K/2K/4K) — mudam o <span class="cost">custo por cena</span>.</span></div>
@@ -857,6 +950,38 @@
         sob medida pra cada uma (o YouTube pede título+tags; o TikTok/Reels pedem gancho curto).</div></div>
     </section>
 
+    <section class="feat" id="acabamento">
+      <span class="kicker">Acabamento</span>
+      <h2><span class="em">✂️</span>Acabamento</h2>
+      <p class="what">Aqui não se gera nada: você <b>ajusta um vídeo que já existe</b> antes de publicar. O vídeo é
+        gravado <b>no seu computador</b>, pelo próprio navegador, por isso não usa crédito e o arquivo original não
+        sai da sua máquina. Escolha o vídeo do computador, ajuste e clique em gravar.</p>
+
+      <h3>As quatro abas</h3>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Redimensionar</span><span class="d">O mesmo vídeo em outro formato: vertical 9:16, quadrado 1:1, retrato 4:5 ou horizontal 16:9. <b>Preencher a tela</b> corta as sobras; <b>Mostrar inteiro</b> mantém tudo e preenche o resto com o próprio vídeo desfocado ou com preto.</span></div>
+        <div class="ctrl"><span class="k">Juntar clipes</span><span class="d">Vários vídeos na ordem da lista, num vídeo só. A <b>cartela de texto</b> é uma tela de texto entre dois clipes (1 a 5 segundos). As setas mudam a ordem.</span></div>
+        <div class="ctrl"><span class="k">Legendar</span><span class="d">Legenda gravada no vídeo, palavra por palavra. <b>Transcrever a fala</b> descobre o texto e o tempo de cada palavra; ou digite o texto e ele é espalhado pela duração. Dá para corrigir o texto por trecho, escolher modelo, posição, tamanho e cores, e adiantar ou atrasar a legenda.</span></div>
+        <div class="ctrl"><span class="k">Texto animado</span><span class="d">Títulos e chamadas que entram no segundo marcado e ficam pelo tempo escolhido. Quatro entradas: sobe, aparece, salta e digita.</span></div>
+      </div>
+
+      <h3>Depois de gravar</h3>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Baixar</span><span class="d">Salva o MP4 no computador.</span></div>
+        <div class="ctrl"><span class="k">Salvar na galeria</span><span class="d">Guarda o vídeo na Galeria da marca (até 100 MB).</span></div>
+        <div class="ctrl"><span class="k">Publicar este vídeo</span><span class="d">Guarda na galeria e abre o <b>Novo post</b> com o vídeo já escolhido.</span></div>
+      </div>
+
+      <div class="note"><span class="ic">ℹ️</span><div><span class="lbl">O que custa e o que não custa</span>
+        Redimensionar, juntar, legendar com texto digitado e texto animado são <b>gratuitos</b>. Só o botão
+        <b>Transcrever a fala</b> usa crédito de texto, e ele guarda uma cópia do vídeo na galeria para poder ouvir a
+        fala. Se a transcrição falhar ou o vídeo não tiver fala, nada é cobrado.</div></div>
+      <div class="note tip"><span class="ic">💡</span><div><span class="lbl">Limites</span>
+        Funciona no <b>Edge ou Chrome atualizados, no computador</b>; se o navegador não der conta, a tela avisa no
+        topo. O vídeo final pode ter até 10 minutos. Vídeos da Galeria ainda não entram direto: baixe e escolha do
+        computador.</div></div>
+    </section>
+
     <section class="feat" id="reaproveitar">
       <span class="kicker">Publicar</span>
       <h2><span class="em">♻️</span>Reaproveitar</h2>
@@ -929,7 +1054,10 @@
         <div class="ctrl"><span class="k">Resumo (Tema / Plataformas / Mídia)</span><span class="d">Confirma o que vai sair: tema, redes e quantas imagens/vídeos. (Até 4 imagens por rede; a 1ª vira capa no blog.)</span></div>
         <div class="ctrl"><span class="k">Publicar em — selecione as redes</span><span class="d">Marca só as redes que têm texto. <b>Gerenciar</b> escolhe os perfis-alvo (multi-perfil).</span></div>
         <div class="ctrl"><span class="k">Alvo do Reddit</span><span class="d">Onde postar: <span class="opt">r/comunidade</span> ou <span class="opt">u/seu-perfil</span>. É <b>obrigatório</b> — publicar no lugar errado não tem desfazer. O formato do post (imagem ou texto) e o título permanente seguem as mesmas regras do <a href="#subir">Novo post</a>.</span></div>
-        <div class="ctrl"><span class="k">🚀 Publicar agora</span><span class="d">Envia pra todas as redes selecionadas. O status por rede aparece em seguida (e em Publicações).</span></div>
+        <div class="ctrl"><span class="k">Selo “já publicado”</span><span class="d">Aparece na rede que <b>já recebeu esta peça</b>. Ela fica de fora do próximo envio — é o que deixa você publicar de novo para recuperar só as redes que falharam, sem duplicar o post nas que deram certo. Quer repetir de propósito? Marque <b>Publicar de novo</b>, logo acima do botão.</span></div>
+        <div class="ctrl"><span class="k">▶️ Título do vídeo no YouTube</span><span class="d">Aparece quando o YouTube está selecionado. Em branco, vai o tema da peça. A <b>nota do título</b> (0 a 100) é uma régua fixa — palavra-chave no começo, 40 a 60 caracteres, número, curiosidade, sem caixa alta — e mostra o que falta. É guia de embalagem, não previsão de resultado.</span></div>
+        <div class="ctrl"><span class="k">🚀 Publicar agora</span><span class="d">Envia pras redes selecionadas que ainda não receberam a peça (o número no botão). O resultado diz a verdade: <b>Publicado</b> só quando todas foram; <b>Publicado em parte</b> ou <b>Não publicou</b> vêm com o motivo de cada rede.</span></div>
+        <div class="ctrl"><span class="k">🗓️ Agendar</span><span class="d">Escolha a data e a hora ao lado do botão e clique em <b>Agendar</b>. A peça vai ao ar sozinha no horário, com as mesmas redes e perfis marcados. <b>Cancelar agendamento</b> desfaz enquanto ainda não disparou.</span></div>
       </div>
     </section>
 
@@ -964,15 +1092,48 @@
     <!-- ============ BIBLIOTECA GROUP ============ -->
     <div class="grpttl">Biblioteca</div>
 
+    <section class="feat" id="aba-3d">
+      <h2>🧊 3D</h2>
+      <p class="what">Transforma a imagem de um personagem ou objeto em modelo 3D (GLB), visto e girado na própria tela. Não gasta crédito: roda nas suas máquinas.</p>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Gerar malha (Estúdio)</span><span class="d">Forma 3D rápida, sem pintura. Roda no GPU pequena ou no máquina local, conforme “Onde rodar”; leva alguns minutos.</span></div>
+        <div class="ctrl"><span class="k">Com textura (máquina local, ~20 min)</span><span class="d">Aparece com “Onde rodar” em 💻 máquina local. Sai o objeto já pintado, fiel à imagem e pronto para usar (cerca de 200 mil faces). Pode navegar enquanto gera; a tela reencontra o resultado.</span></div>
+      </div>
+    </section>
+
     <section class="feat" id="galeria">
       <span class="kicker">Biblioteca</span>
       <h2><span class="em">🗂️</span>Galeria</h2>
-      <p class="what">Toda a mídia gerada no workspace, num lugar só.</p>
+      <p class="what">Toda a mídia criada no workspace, num lugar só, e o lugar de <b>editar</b>. Cada edição gera uma
+        versão nova; a original fica guardada.</p>
       <div class="ctrls">
         <div class="ctrl"><span class="k">Filtros</span><span class="d"><span class="opt">Tudo</span> <span class="opt">Imagens</span> <span class="opt">GIFs</span> <span class="opt">Logos</span> <span class="opt">Histórias</span> <span class="opt">Filmes</span> <span class="opt">Vídeos</span> <span class="opt">Áudios</span>.</span></div>
         <div class="ctrl"><span class="k">Ampliar / Baixar / Excluir</span><span class="d">Abre em tela cheia, baixa o arquivo ou apaga. Seleção múltipla pra ações em lote.</span></div>
         <div class="ctrl"><span class="k">Melhorar / Remover fundo</span><span class="d">Pós-processamento das imagens (upscale e PNG transparente).</span></div>
+        <div class="ctrl"><span class="k">✨ Melhorar 2× (grátis)</span><span class="d">Dobra a resolução e recria a textura (pele, tecido) sem mudar a imagem. Roda em casa, no GPU pequena; leva ~4 min.</span></div>
+        <div class="ctrl"><span class="k">🖐️ Rosto e mãos</span><span class="d">Acha o rosto e as mãos e refaz só essas partes; o resto da imagem fica idêntico. Grátis, no GPU pequena, ~3 min.</span></div>
+        <div class="ctrl"><span class="k">✏️ Editar com texto</span><span class="d">Diga o que mudar (“tire o poste”, “troque o fundo por uma praia”) e escolha o motor.</span></div>
+        <div class="ctrl"><span class="k">🪄 Consertar</span><span class="d">Pinte só o trecho a corrigir e descreva a correção.</span></div>
+        <div class="ctrl"><span class="k">✨ Refinar</span><span class="d">Acabamento na imagem inteira no estúdio local, sem trocar a identidade.</span></div>
       </div>
+    </section>
+
+    <section class="feat" id="animacao-3d">
+      <span class="kicker">Jogos e 3D</span>
+      <h2><span class="em">🕺</span>Animação</h2>
+      <p class="what">Dá movimento a um personagem 3D no <b>Motiva Studio</b> (abre em outra aba, roda no seu navegador) em 3 passos.</p>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Atalhos</span><span class="d">Na aba <b>3D</b>, o botão <b>🕺 Animar</b> de cada malha abre esta tela já com o item escolhido. No topo daqui, <b>🕺 Abrir o Motiva ↗</b> abre o Motiva direto.</span></div>
+        <div class="ctrl"><span class="k">1. Baixar</span><span class="d">Escolha o personagem (precisa ter modelo 3D, feito na aba 3D) e baixe o .glb.</span></div>
+        <div class="ctrl"><span class="k">2. Animar</span><span class="d"><b>Abrir o Motiva</b> → Enviar personagem → escolha as animações → Baixar em GLB. O endereço do Motiva pode ser trocado em “Endereço do Motiva”.</span></div>
+        <div class="ctrl"><span class="k">3. Enviar</span><span class="d">Suba o .glb animado. Ele vira o modelo do personagem (aba 3D) e entra na Galeria; o anterior continua na Galeria.</span></div>
+      </div>
+    </section>
+
+    <section class="feat" id="modelos">
+      <span class="kicker">Conta</span>
+      <h2><span class="em">📊</span>Modelos</h2>
+      <p class="what">Tabela de comparação de todos os modelos disponíveis para o seu plano, por tipo (imagem, vídeo, áudio e texto): onde roda (☁️ nuvem, 🏠 GPU pequena, 💻 máquina local), custo em créditos, para que serve, se aceita imagem de referência e o tempo medido. É o mesmo catálogo do seletor de Modelo.</p>
     </section>
 
     <section class="feat" id="prompts">

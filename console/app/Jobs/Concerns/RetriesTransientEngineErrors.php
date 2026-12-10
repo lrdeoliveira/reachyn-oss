@@ -78,7 +78,9 @@ trait RetriesTransientEngineErrors
      */
     private static function jaQueimouCredito(Response $res): bool
     {
-        return str_contains(mb_strtolower((string) $res->body()), 'poucos clipes ok');
+        // `ja_cobrado`: o provedor aceitou o pedido pago e a falha veio depois — repetir o job
+        // seria enviar e pagar de novo (engine gerr.Accepted, 2026-12-08).
+        return str_contains(mb_strtolower((string) $res->body()), 'poucos clipes ok') || $res->json('ja_cobrado') === true;
     }
 
     /**

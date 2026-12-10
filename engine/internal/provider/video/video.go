@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/redfoxcode/reachyn/engine/internal/provider/bridgealvo"
+	"github.com/redfoxcode/reachyn/engine/internal/provider/higgsfield"
 	"time"
 )
 
@@ -18,16 +19,26 @@ type Client struct {
 	googleKey    string              // chave do provedor de vídeo premium (Veo) — ver google.go
 	magnificKey  string              // chave do Magnific (API HTTP: clipe + fala sincronizada — ver magnific.go)
 	magnificHTTP *http.Client        // client do Magnific: timeout maior que o do pacote (ver WithMagnific)
+	heygenKey    string              // chave do HeyGen (API HTTP v3: heygen-video-1 e avatar/lip-sync — ver heygen.go)
+	heygenHTTP   *http.Client        // client do HeyGen: timeout maior que o do pacote (ver WithHeygen)
+	higgsfield   *higgsfield.Client  // Higgsfield (API REST: t2v/i2v) — ver higgsfield.go
+	kieKey       string              // chave do KIE.ai (agregador multi-modal de vídeo) — ver kie.go
 	mmx          *MinimaxVideoClient // MiniMax Hailuo DIRETO (conta pré-paga) — habilitado via WithMinimax
 	comfyURL     string              // ComfyUI do operador: prévia de movimento LOCAL (ver comfy.go)
 	bridgeURL    string              // reachyn-cli-bridge — vídeo via sidecar de CLIs (ver clibridge.go)
 	bridgeToken  string
-	bridgeMac    bridgealvo.Alvo // 2º sidecar (Mac): CLIs que só existem lá — ver o pacote
+	bridgeMac    bridgealvo.Alvo // 2º sidecar (máquina local): CLIs que só existem lá — ver o pacote
 	http         *http.Client
 }
 
 func New(googleKey string) *Client {
 	return &Client{googleKey: googleKey, http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// WithKie configura a chave da API do KIE.ai para geração de vídeo e lip sync. Fluent.
+func (c *Client) WithKie(kieKey string) *Client {
+	c.kieKey = kieKey
+	return c
 }
 
 // WithMinimax habilita o clipe via MiniMax Hailuo DIRETO (api.minimax.io) como provider "minimax"
@@ -36,6 +47,19 @@ func (c *Client) WithMinimax(key, baseURL string) *Client {
 	c.mmx = NewMinimaxVideo(key, baseURL)
 
 	return c
+}
+
+// H3Direct — clipe MiniMax-H3 (vídeo H3 pela API v2, conta paga), provider "minimax" com
+// model "MiniMax-H3*". t2v se imageURL=="" (exige proporção concreta); i2v (first_frame) se preenchido
+// (a proporção segue a imagem). duration em segundos (4 a 15). Ver minimax_h3.go.
+// lastURL != "" (com imageURL) = o clipe termina nesse quadro (role last_frame). Os demais provedores
+// (Hailuo direto, cli-bridge, ComfyUI, Google, HeyGen, Higgsfield) NÃO usam quadro final: ignoram.
+func (c *Client) H3Direct(ctx context.Context, model, prompt, duration, aspect, imageURL, lastURL string) (string, error) {
+	if c.mmx == nil {
+		return "", fmt.Errorf("vídeo: MiniMax direto indisponível")
+	}
+
+	return c.mmx.H3Video(ctx, model, prompt, duration, aspect, "768P", imageURL, lastURL)
 }
 
 // HailuoDirect — clipe via MiniMax Hailuo DIRETO (conta pré-paga), provider "minimax". t2v se

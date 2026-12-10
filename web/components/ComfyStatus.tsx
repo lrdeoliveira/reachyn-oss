@@ -13,10 +13,10 @@ export type ComfyInfo = {
   checkpoint: string;    // COMFY_CKPT ativo (o arquivo em models/checkpoints)
   checkpoints?: string[]; // instalados — trocar = editar COMFY_CKPT no .env + restart do engine
   // O modelo que vamos pedir existe lá? Servidor de pé com a pasta de modelos vazia é o estado
-  // normal de um ComfyUI recém-aberto no Colab (os modelos vêm do Drive e ainda não montaram).
+  // normal de um ComfyUI recém-aberto no servidor remoto (os modelos vêm do Drive e ainda não montaram).
   // Antes disto a bolinha acendia verde nesse caso e a geração só falhava depois.
   checkpoint_instalado?: boolean;
-  remoto?: boolean;      // ComfyUI fora desta máquina (Colab por túnel, servidor de GPU)
+  remoto?: boolean;      // ComfyUI fora desta máquina (servidor remoto por proxy, servidor de GPU)
 };
 
 /** Pronto de verdade = servidor de pé E com o checkpoint que os workflows pedem.
@@ -55,18 +55,18 @@ export function EstudioLocalCard() {
         <span style={{ width: 9, height: 9, borderRadius: 999,
           background: comfyPronto(info) ? "#3fbf5a" : info.ok ? "#e0a300" : "var(--line2)",
           boxShadow: comfyPronto(info) ? "0 0 6px rgba(63,191,90,.7)" : info.ok ? "0 0 6px rgba(224,163,0,.7)" : "none" }} />
-        ComfyUI {info.remoto ? "(remoto)" : "(neste Mac)"}
+        ComfyUI {info.remoto ? "(remoto)" : "(neste máquina local)"}
       </strong>
       {info.ok && !comfyPronto(info) && (
-        // O caso do Colab novo: servidor de pé, models/ vazia. Dizer isto aqui evita o clique
+        // O caso do servidor remoto novo: servidor de pé, models/ vazia. Dizer isto aqui evita o clique
         // que gera erro lá na frente.
         <span style={{ fontSize: ".84rem", color: "#e0a300" }}>
           O servidor respondeu, mas <b>{nomeCkpt(info.checkpoint)}</b> não está instalado nele
           {(info.checkpoints?.length ?? 0) === 0
             ? " — a pasta de modelos está vazia."
             : ` — lá existe: ${info.checkpoints!.map(nomeCkpt).join(" · ")}.`}
-          {" "}Instale o modelo (no Colab, monte o Drive e rode{" "}
-          <code>scripts/comfy/colab_setup_foxassets.py</code>) ou aponte <code>COMFY_CKPT</code>{" "}
+          {" "}Instale o modelo (no servidor remoto, monte o Drive e rode{" "}
+          <code>o script de preparo do servidor</code>) ou aponte <code>COMFY_CKPT</code>{" "}
           para um dos que existem.
         </span>
       )}
@@ -75,7 +75,7 @@ export function EstudioLocalCard() {
           <span style={{ fontSize: ".84rem" }}>
             Motor de imagem pronto — os modelos “🎛️ ComfyUI” do seletor geram com{" "}
             <b>{nomeCkpt(info.checkpoint)}</b>, sem crédito
-            {info.remoto ? ", numa GPU fora deste Mac." : " e sem internet."}
+            {info.remoto ? ", numa GPU fora deste máquina local." : " e sem internet."}
           </span>
           {(info.checkpoints?.length ?? 0) > 1 && (
             <span style={{ fontSize: ".8rem", color: "var(--muted)" }}>
@@ -87,7 +87,7 @@ export function EstudioLocalCard() {
       ) : info.ok ? null : (
         <span style={{ fontSize: ".84rem", color: "var(--muted)" }}>
           {info.remoto
-            ? <>Não respondeu. O ComfyUI remoto caiu ou o túnel mudou de endereço — atualize{" "}
+            ? <>Não respondeu. O ComfyUI remoto caiu ou o proxy mudou de endereço — atualize{" "}
                <code>COMFY_URL</code> no <code>.env</code> e recrie o engine.</>
             : <>Desligado. Rode <code>comfyui start</code> no terminal — o serviço sobe sozinho no
                próximo login.</>}
@@ -100,17 +100,17 @@ export function EstudioLocalCard() {
 
 /** Chip compacto: bolinha + "🎛️ ComfyUI (onde) · <checkpoint>" (ou dica de como ligar).
  *
- *  O rótulo perdeu o "Local" de propósito (2026-07-30): o ComfyUI quase sempre está num Colab, e
+ *  O rótulo perdeu o "Local" de propósito (2026-07-30): o ComfyUI quase sempre está num servidor remoto, e
  *  chamar aquilo de "local" fazia o operador procurar na máquina errada quando caía. O chip diz
- *  ONDE ele está — "neste Mac" ou "remoto" — que é o que muda onde ir consertar.
+ *  ONDE ele está — "neste máquina local" ou "remoto" — que é o que muda onde ir consertar.
  *
  *  E passou a se chamar ComfyUI pelo nome (2026-08-01): o seletor de modelo agora mostra a ORIGEM
- *  de cada motor (☁️ nuvem · ✨ assinatura · 🎛️ ComfyUI · 💻 Mac), e a luz tem de usar a MESMA
+ *  de cada motor (☁️ nuvem · ✨ assinatura · 🎛️ ComfyUI · 💻 máquina local), e a luz tem de usar a MESMA
  *  palavra do seletor — "Estúdio" aqui e "ComfyUI" lá são a mesma coisa, e duas palavras pra
  *  mesma coisa é o que fazia procurar no lugar errado. */
 export function ComfyStatus({ info }: { info: ComfyInfo | null }) {
   if (!info) return null; // ainda carregando — não pisca "desligado" à toa
-  const onde = info.remoto ? "remoto" : "neste Mac";
+  const onde = info.remoto ? "remoto" : "neste máquina local";
   return (
     <span
       title={comfyPronto(info)
@@ -118,7 +118,7 @@ export function ComfyStatus({ info }: { info: ComfyInfo | null }) {
         : info.ok
           ? `ComfyUI ${onde} de pé, mas sem o modelo ${info.checkpoint} instalado — a geração vai falhar`
           : info.remoto
-            ? "ComfyUI remoto não respondeu — servidor fora do ar ou túnel expirado (confira o COMFY_URL)"
+            ? "ComfyUI remoto não respondeu — servidor fora do ar ou proxy expirado (confira o COMFY_URL)"
             : "ComfyUI desligado — rode `comfyui start` no terminal pra ligar"}
       style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".78rem", color: "var(--muted)" }}
     >

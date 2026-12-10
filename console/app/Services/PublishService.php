@@ -2,9 +2,12 @@
 
 namespace App\Services;
 
+use App\Support\SinalDeUso;
 use App\Http\Controllers\Api\StudioController;
 use App\Models\Approval;
 use App\Models\Draft;
+use App\Support\TituloScore;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -219,10 +222,10 @@ class PublishService
     /**
      * ALVO do Reddit → o `subreddit` que a API espera.
      *
-     * O cliente escolhe entre publicar numa COMUNIDADE (`r/redfoxcode`) ou no PRÓPRIO PERFIL
-     * (`u/redfoxcode`). No protocolo do Reddit os dois são o mesmo campo: o perfil é um
-     * "subreddit" chamado `u_<usuário>`. Quem digita "u/redfoxcode" quer o perfil; quem digita
-     * "redfoxcode" ou "r/redfoxcode" quer a comunidade.
+     * O cliente escolhe entre publicar numa COMUNIDADE (`r/exemplo`) ou no PRÓPRIO PERFIL
+     * (`u/exemplo`). No protocolo do Reddit os dois são o mesmo campo: o perfil é um
+     * "subreddit" chamado `u_<usuário>`. Quem digita "u/exemplo" quer o perfil; quem digita
+     * "exemplo" ou "r/exemplo" quer a comunidade.
      *
      * Sem prefixo = comunidade, porque é o caso comum e o que a tela sempre significou.
      */
@@ -406,6 +409,51 @@ class PublishService
     /**
      * @return array<int,array{ok:bool,id?:string,detail?:string}> resultados por conta
      */
+    /**
+     * 🤖 AVISO DE CONTEÚDO GERADO POR IA (plano Physia/Antares U6, 2026-12-10). Até aqui o Reachyn
+     * publicava mídia gerada por IA sem declarar — risco de punição da rede para o cliente.
+     * Campos conferidos na documentação do Zernio (docs.zernio.com, llms-full.txt, 2026-12-10),
+     * todos dentro de platformSpecificData:
+     *   youtube   containsSyntheticMedia  (só vídeo)
+     *   instagram isAiGenerated           (imagem e vídeo; só na criação)
+     *   facebook  isAiGenerated           (só vídeo; foto publica sem o selo e gera warning)
+     *   pinterest isAiGenerated           (selo AI_MODIFIED)
+     *   twitter   madeWithAi              (mídia, não texto)
+     *   tiktok    video_made_with_ai      (só vídeo; foto-post recusa `true`)
+     * Threads, LinkedIn e Reddit não têm campo: nada é enviado.
+     *
+     * @return array<string,bool>
+     */
+    public static function avisoIa(string $platform, bool $video): array
+    {
+        return match ($platform) {
+            'youtube' => $video ? ['containsSyntheticMedia' => true] : [],
+            'instagram', 'pinterest' => ['isAiGenerated' => true],
+            'facebook' => $video ? ['isAiGenerated' => true] : [],
+            'twitter' => ['madeWithAi' => true],
+            'tiktok' => $video ? ['video_made_with_ai' => true] : [],
+            default => [],
+        };
+    }
+
+    /**
+     * A mídia saiu de IA? Peça gerada no Reachyn tem `model` ou não tem `origin=upload`. Upload do
+     * próprio cliente, sem modelo, é dele (foto, gravação) e não leva o selo. Na dúvida declara:
+     * selo a mais custa pouco; selo a menos é a infração.
+     *
+     * @param  array<int,array<string,mixed>>  $itens
+     */
+    public static function midiaDeIa(array $itens): bool
+    {
+        foreach ($itens as $m) {
+            if (trim((string) ($m['model'] ?? '')) !== '' || ($m['origin'] ?? '') !== 'upload') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function publishApproval(Approval $a): array
     {
         $accounts = $this->zernio->listAccounts($a->tenant?->zernio_profile_id);
@@ -440,6 +488,11 @@ class PublishService
             }
             $accMedia = self::mediaForPlatform($platform, self::normalizeMediaForPublish($media));
             $platformData = [];
+            // 🤖 Aqui a mídia foi ENVIADA pelo cliente (Subir e publicar): só ele sabe se é de IA,
+            // então o selo vai só quando marcado no envio (meta.ai_label).
+            if (($a->meta['ai_label'] ?? false) && $accMedia !== []) {
+                $platformData += self::avisoIa($platform, ($accMedia[0]['type'] ?? '') === 'video');
+            }
             $content = (string) $a->preview_text;
             if ($platform === 'reddit') {
                 $platformData = self::redditPlatformData($subreddit, $content, $accMedia !== [], $redditFormato, $redditTitulo);
@@ -469,13 +522,106 @@ class PublishService
     }
 
     /**
+     * ♻️ REGISTRO DO QUE JÁ FOI AO AR — `publish.done`, chave "perfil|rede".
+     *
+     * POR QUE EXISTE: publicar de novo um rascunho repetia o post em TODAS as redes, inclusive
+     * nas que já tinham dado certo. O caso comum é o desfecho parcial: Instagram ok, LinkedIn
+     * falhou, o cliente clica em publicar de novo pra recuperar o LinkedIn — e o Instagram
+     * ganhava um post duplicado, que não dá pra despublicar da cabeça de quem viu.
+     *
+     * Rascunho publicado ANTES deste registro existir não tem `done`; aí ele é reconstruído dos
+     * resultados da última rodada (rede ok com id de post), que é a única memória disponível.
+     *
+     * @return array<string,array{id?:string|null,url?:string|null,at?:string|null}>
+     */
+    public static function feitos(Draft $d): array
+    {
+        $publish = is_array($d->publish) ? $d->publish : [];
+        if (is_array($publish['done'] ?? null)) {
+            return $publish['done'];
+        }
+        $feitos = [];
+        foreach ((is_array($publish['results'] ?? null) ? $publish['results'] : []) as $r) {
+            if (empty($r['ok']) || empty($r['id']) || empty($r['platform'])) {
+                continue;
+            }
+            $feitos[self::chaveFeito((string) ($r['profile'] ?? 'perfil'), (string) $r['platform'])] = [
+                'id' => (string) $r['id'],
+                'url' => $r['url'] ?? null,
+                'at' => $publish['finished_at'] ?? null,
+            ];
+        }
+
+        return $feitos;
+    }
+
+    /** Chave do registro: o mesmo post em dois perfis são duas publicações diferentes. */
+    public static function chaveFeito(string $perfil, string $rede): string
+    {
+        return $perfil.'|'.$rede;
+    }
+
+    /**
+     * Redes que já receberam esta peça (em qualquer perfil) — o que a tela mostra como "já publicado".
+     *
+     * @return array<int,string>
+     */
+    public static function redesFeitas(Draft $d): array
+    {
+        $redes = [];
+        foreach (array_keys(self::feitos($d)) as $chave) {
+            $redes[] = (string) substr((string) $chave, (int) strrpos((string) $chave, '|') + 1);
+        }
+
+        return array_values(array_unique($redes));
+    }
+
+    /**
+     * Grava a rede publicada NA HORA, uma a uma — e não só no fim do job.
+     *
+     * Se o worker morrer no meio do lote (timeout, deploy, OOM), o que já foi ao ar continua
+     * registrado; sem isto a retomada republicaria as redes anteriores ao ponto da queda.
+     * Lê-modifica-grava sob lock porque `publish` é um JSON só. Best-effort: o post já está no
+     * ar, e falhar em anotar não pode derrubar as redes que ainda faltam.
+     *
+     * @param  array<string,mixed>  $res
+     */
+    private function marcaFeito(Draft $d, string $chave, array $res): void
+    {
+        if (! $d->exists) {
+            return;
+        }
+        try {
+            DB::transaction(function () use ($d, $chave, $res) {
+                $locked = Draft::withoutGlobalScopes()->lockForUpdate()->find($d->id);
+                if (! $locked) {
+                    return;
+                }
+                $publish = is_array($locked->publish) ? $locked->publish : [];
+                $feitos = is_array($publish['done'] ?? null) ? $publish['done'] : [];
+                $feitos[$chave] = [
+                    'id' => isset($res['id']) ? (string) $res['id'] : null,
+                    'url' => $res['url'] ?? null,
+                    'at' => now()->toIso8601String(),
+                ];
+                $publish['done'] = $feitos;
+                $locked->update(['publish' => $publish]);
+            });
+        } catch (\Throwable $e) {
+            Log::warning('PublishService: não registrou a rede publicada', ['draft' => $d->id, 'chave' => $chave, 'erro' => $e->getMessage()]);
+        }
+    }
+
+    /**
      * Publica um rascunho nos PERFIS selecionados (publish.profile_ids) — 1..N profiles do Zernio.
      * Vazio = perfil padrão do tenant (retrocompat). Faz fan-out: cada perfil posta nas suas contas;
      * o resultado de cada rede vem anotado com o perfil (`profile`) p/ a UI distinguir.
      *
      * `comment_id`/`comment_error` aparecem só no Reddit em formato imagem (ver redditPrimeiroComentario).
      *
-     * @return array<int,array{platform:string,ok:bool,profile?:string,id?:string,detail?:string,comment_id?:string|null,comment_error?:string}>
+     * `skipped` marca a rede que já tinha recebido a peça e não foi enviada de novo (ver feitos).
+     *
+     * @return array<int,array{platform:string,ok:bool,profile?:string,id?:string|null,url?:string|null,detail?:string,skipped?:bool,comment_id?:string|null,comment_error?:string}>
      */
     public function publishDraft(Draft $d): array
     {
@@ -492,7 +638,46 @@ class PublishService
             $results = array_merge($results, $this->publishToProfile($d, $profile->zernio_profile_id ?? null, (string) ($profile->name ?? 'perfil')));
         }
 
-        return $results;
+        return self::semFalsaFalhaDeConexao($results);
+    }
+
+    /**
+     * 🔌 Com vários perfis, cada rede vai para o perfil ONDE ELA ESTÁ CONECTADA.
+     *
+     * O fan-out tenta toda rede em todo perfil. Com Instagram num perfil e LinkedIn em outro, o
+     * resultado trazia duas entregas e duas "falhas" ("conta não conectada") que não eram falha
+     * nenhuma: a peça foi ao ar nas duas redes, e a tela dizia "Publicado em parte" (caso real do
+     * o dono, 2026-12-07). Rede sem conta num perfil só é falha quando NENHUM perfil escolhido a
+     * tem — aí sobra um aviso só, não um por perfil.
+     *
+     * @param  array<int,array<string,mixed>>  $results
+     * @return array<int,array<string,mixed>>
+     */
+    public static function semFalsaFalhaDeConexao(array $results): array
+    {
+        $atendidas = [];
+        foreach ($results as $r) {
+            if (empty($r['unconnected'])) {
+                $atendidas[(string) ($r['platform'] ?? '')] = true;
+            }
+        }
+
+        $out = [];
+        $avisadas = [];
+        foreach ($results as $r) {
+            $rede = (string) ($r['platform'] ?? '');
+            $semConta = ! empty($r['unconnected']);
+            unset($r['unconnected']);
+            if ($semConta) {
+                if (isset($atendidas[$rede]) || isset($avisadas[$rede])) {
+                    continue; // outro perfil escolhido tem a rede, ou ela já foi avisada uma vez
+                }
+                $avisadas[$rede] = true;
+            }
+            $out[] = $r;
+        }
+
+        return $out;
     }
 
     /**
@@ -500,7 +685,7 @@ class PublishService
      * Vídeo manda 1 (o Short final, sem `scene`); senão até 4 imagens. Cada resultado é anotado
      * com `profile` (nome do perfil).
      *
-     * @return array<int,array{platform:string,ok:bool,profile:string,id?:string,detail?:string}>
+     * @return array<int,array{platform:string,ok:bool,profile:string,id?:string|null,url?:string|null,detail?:string,skipped?:bool}>
      */
     private function publishToProfile(Draft $d, ?string $zernioProfileId, string $profileName): array
     {
@@ -519,6 +704,9 @@ class PublishService
         // 'texto' — o default do serviço.
         $redditFormato = self::redditFormato($d->publish['reddit_formato'] ?? null);
         $redditTitulo = trim((string) ($d->publish['reddit_title'] ?? ''));
+        // ♻️ Redes que já receberam esta peça (ver feitos) e o consentimento pra repetir.
+        $feitos = self::feitos($d);
+        $republicar = (bool) ($d->publish['republish'] ?? false);
 
         $results = [];
         foreach (($d->texts ?? []) as $platform => $content) {
@@ -538,6 +726,12 @@ class PublishService
             // (são intermediários) e ficam de fora — publica o Short montado (sem `scene`).
             $videos = array_values(array_filter($forPlat, fn ($m) => ($m['kind'] ?? '') === 'video' && empty($m['scene'])));
             $images = array_values(array_filter($forPlat, fn ($m) => ($m['kind'] ?? '') === 'image'));
+            // 🤖 Selo de IA: escolha do cliente no envio (publish.ai_label) ou, sem escolha, pela
+            // origem da mídia que vai para esta rede (ver midiaDeIa).
+            $fontesDaRede = $videos !== [] ? [end($videos)] : array_slice($images, -4);
+            $selarIa = $fontesDaRede !== [] && (isset($d->publish['ai_label'])
+                ? (bool) $d->publish['ai_label']
+                : self::midiaDeIa($fontesDaRede));
             if ($videos !== []) {
                 $last = end($videos);
                 $media = [['type' => 'video', 'url' => $last['url']]];
@@ -555,13 +749,32 @@ class PublishService
             if ($platform === 'blog') {
                 continue; // blog descontinuado como rede — ignora rascunhos legados sem publicar/poluir o resultado
             }
-            $accountId = $accMap[$platform] ?? null;
-            if (! $accountId) {
-                $results[] = array_merge(['platform' => $platform, 'ok' => false, 'detail' => 'conta não conectada'], $snap);
+            // ♻️ JÁ PUBLICADO neste perfil+rede e ninguém pediu pra repetir: não envia de novo.
+            // Sai como ok (a peça ESTÁ no ar nessa rede) e marcado `skipped`, pra tela dizer
+            // "já publicado" em vez de fingir um envio novo.
+            $chave = self::chaveFeito($profileName, (string) $platform);
+            if (! $republicar && isset($feitos[$chave])) {
+                $results[] = array_merge([
+                    'platform' => $platform, 'ok' => true, 'skipped' => true,
+                    'id' => $feitos[$chave]['id'] ?? null,
+                    'url' => $feitos[$chave]['url'] ?? null,
+                    'detail' => 'já publicado — não repetido',
+                ], $snap);
 
                 continue;
             }
-            $title = $platform === 'youtube' ? mb_substr($d->keyword ?: 'Vídeo', 0, 95) : null;
+            $accountId = $accMap[$platform] ?? null;
+            if (! $accountId) {
+                // `unconnected` é marca interna: publishDraft decide se isto é falha de verdade
+                // (nenhum perfil tem a rede) ou só "não é neste perfil" (ver semFalsaFalhaDeConexao).
+                $results[] = array_merge(['platform' => $platform, 'ok' => false, 'detail' => 'conta não conectada', 'unconnected' => true], $snap);
+
+                continue;
+            }
+            // 🎯 Título do YouTube: o escolhido no envio; vazio = a palavra-chave, como sempre foi.
+            $title = $platform === 'youtube'
+                ? TituloScore::paraYoutube((string) ($d->publish['youtube_title'] ?? ''), (string) $d->keyword)
+                : null;
             // 👽 REDDIT: alvo (comunidade r/ ou perfil u/), título e formato do post. Ver
             // redditPlatformData — é lá que mora o porquê de `forceSelf`. O snapshot guarda o
             // alvo COMO O CLIENTE ESCREVEU, pro repost reusar a mesma escolha.
@@ -581,6 +794,11 @@ class PublishService
                     $snap['media'] = [['kind' => 'image', 'url' => $netMedia[0]['url'] ?? $gif]]; // arquivo mostra a ARTE, não o invólucro
                 }
             }
+            if ($selarIa && $media !== []) {
+                $aviso = self::avisoIa((string) $platform, ($media[0]['type'] ?? '') === 'video' && empty($platformData['videogif']));
+                $platformData += $aviso;
+                $snap['ai_label'] = $aviso !== [];
+            }
             // TikTok FOTO-POST: a rede usa o texto como TÍTULO do slideshow (teto 90 chars) — o
             // texto cheio da rede estouraria (erro 400). Publica a 1ª linha/corte seguro ≤90.
             $postContent = match (true) {
@@ -597,6 +815,17 @@ class PublishService
                 $res = array_merge($res, $this->redditPrimeiroComentario(
                     (string) $res['id'], $accountId, (string) $content, $platformData, $media
                 ));
+            }
+            if ($res['ok'] ?? false) {
+                $this->marcaFeito($d, $chave, $res); // na hora, não no fim do lote
+                $meta = $d->texts_meta[$platform] ?? [];
+                SinalDeUso::registrar((int) $d->tenant_id, (int) $d->id, 'publicado', [
+                    'rede' => $platform,
+                    'midia' => $media[0]['type'] ?? 'nenhuma',
+                    'selo_ia' => (bool) ($snap['ai_label'] ?? false),
+                    'texto_editado' => isset($meta['gerado']) ? $meta['gerado'] !== md5(trim((string) $content)) : null,
+                    'aviso_fatos' => SinalDeUso::temAvisoDeFatos((array) ($meta['flags'] ?? [])),
+                ]);
             }
             $results[] = array_merge(['platform' => $platform], $res, $snap);
         }

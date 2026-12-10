@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Lightbulb, CalendarDays, Rocket, Recycle, ListOrdered, Waypoints, Users, Map, Package, Gamepad2, Box, Palette, ChevronDown } from "lucide-react";
+import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Gamepad2, Box, Palette, ChevronDown, Workflow, Sparkles, Music, PersonStanding, Table, Scissors } from "lucide-react";
 import { sfetch } from "@/lib/api";
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
@@ -10,89 +11,85 @@ const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
 type NavItem = { href: string; label: string; icon: typeof Search; badge?: string; section?: string };
 type Group = { title: string; items: NavItem[] };
 
-// Sidebar por FLUXO: CONTEÚDO (pipeline de texto: pesquisa -> resumo -> texto) → ESTÚDIO
-// (criação visual) → PUBLICAR → BIBLIOTECA (acervo) → CONTA.
+// Sidebar por FLUXO: CONTEÚDO (o post) → CRIAR (uma aba por tipo de peça) → ACERVO (galeria)
+// → PUBLICAR → CONTA. Reorganizada em 2026-12-05: cada aba faz uma coisa, tudo o que se cria
+// vai pra Galeria.
 //
-// A barra lista o FLUXO — o que se percorre de ponta a ponta. Ferramenta pontual, que se usa
-// de vez em quando e não é etapa de nada, vive no catálogo /ferramentas (que já as listava,
-// duplicando a barra). Saíram daqui por isso: Ideias e Calendário (planejamento, não criação
-// visual — estavam no Estúdio por acidente) e Otimizar/Reaproveitar (pós-produção pontual).
-// As ROTAS seguem existindo e funcionando; só deixaram de ocupar linha no menu. Ferramentas
-// virou o 1º item do Estúdio, que é a porta de entrada delas.
-//
-// `badge: "novo"` só no que é REALMENTE recente. Estava em 8 dos 24 itens — quando um terço da
-// barra é "novo", o selo deixa de significar qualquer coisa.
+// `badge: "novo"` só no que é REALMENTE recente — quando um terço da barra é "novo", o selo
+// deixa de significar qualquer coisa.
 const GROUPS: Group[] = [
   {
-    // O ciclo do conteúdo num grupo só: planejar → pesquisar → escrever → gerar a mídia do
-    // post → pós-produzir. A criação pesada (estúdio/animação/personagens/movies) foi pro
-    // FoxAssets; aqui fica a Mídia do post (imagem/vídeo/gif/áudio pra publicação).
+    // CONTEÚDO = o post, na ordem em que se trabalha: pesquisar → resumir → escrever → juntar a
+    // mídia → aprovar → publicar. Ideias, Calendário, Otimizar e Reaproveitar foram REMOVIDAS em
+    // 2026-12-07 (pedido do dono: "o que não usamos vamos remover").
+    // A "Mídia do post" é onde a peça ganha imagem/vídeo; CRIAR peça é nas abas do grupo Criar.
     title: "Conteúdo",
     items: [
-      { href: "/ideias", label: "Ideias", icon: Lightbulb },
-      { href: "/calendario", label: "Calendário", icon: CalendarDays },
+      { href: "/esteira", label: "Esteira", icon: Workflow },
       { href: "/", label: "Pesquisar", icon: Search },
       { href: "/resumo", label: "Resumo", icon: ScrollText },
       { href: "/editar", label: "Texto e legendas", icon: FileText },
-      { href: "/midia", label: "Mídia", icon: ImageIcon },
-      { href: "/otimizar", label: "Otimizar", icon: Rocket },
-      { href: "/reaproveitar", label: "Reaproveitar", icon: Recycle },
-    ],
-  },
-  {
-    // ESTÚDIO — todo o pipeline de criação visual pesada num grupo só (era 3: Criar/Filme/
-    // Games — 3 headers pra 9 itens inflavam a barra sem necessidade). Vem do fork FoxAssets,
-    // fundido de volta em 2026-08-01. Ordem = o fluxo: peça avulsa primeiro (imagem/vídeo sem
-    // passar por personagem/cena), depois o FILME (prompt → Roteiro cria as fichas que faltam
-    // → Personagens/Cenários/Elementos dão rosto → Montagem produz), depois Games.
-    title: "Estúdio",
-    items: [
-      // Motor de imagem local (mmx no host) e a aba ÚNICA de vídeo — o caminho curto pra quando
-      // você quer UMA peça, não um filme com elenco.
-      { href: "/imagem", label: "Imagem", icon: ImageIcon },
-      // 🎬 Vídeo — absorveu a aba /vox em 2026-08-06: storyboard revisável cena a cena, e o Vox
-      // (jornalismo explicativo em colagem de papel) virou um ESTILO do seletor. A rota /vox
-      // continua viva como redirect, mas item de menu tem de ser UM só.
-      { href: "/video", label: "Vídeo", icon: Video },
-      // A ORDEM DO FILME (pedido do Luciano, 2026-08-30): roteiro → personagens → cenários →
-      // elementos → montagem. Cenários e Elementos estavam na sub-seção "Assets", DEPOIS da
-      // Montagem — a barra ensinava a montar antes de ter onde e com o quê, e eles são etapa do
-      // filme, não acervo avulso. Sprites e 3D continuam em Assets: esses são acervo mesmo.
-      // 1. O QUE: prompt do filme → cenas + fichas de quem/onde/o quê derivadas da história.
-      { href: "/escaleta", label: "Roteiro", icon: ListOrdered },
-      // 2, 3, 4. QUEM / ONDE / COM O QUÊ: dar rosto às fichas que o Roteiro criou — o botão único
-      // do Roteiro gera as três de uma vez; estas abas são pra conferir e refinar uma a uma.
-      { href: "/personagens", label: "Personagens", icon: Users },
-      { href: "/cenarios", label: "Cenários", icon: Map },
-      { href: "/elementos", label: "Elementos", icon: Package },
-      // 5. PRODUZIR: cada cena vira quadro, narração e clipe — e no fim o filme montado.
-      { href: "/roteiro", label: "Montagem", icon: Waypoints },
-      // Sub-seção ASSETS: acervo de peças reutilizáveis fora do fluxo de uma história —
-      // sprite 2D animado por spritesheet e malha 3D (.glb).
-      { href: "/sprite", label: "Sprites", icon: Gamepad2, section: "Assets" },
-      { href: "/3d", label: "3D", icon: Box, section: "Assets" },
-    ],
-  },
-  {
-    title: "Publicar",
-    items: [
-      // A aba "Subir arquivo" (/postar) morreu em 2026-08-05: mídia que o cliente sobe já está
-      // aprovada por definição — o upload manual vive no "➕ Novo post" da aba Publicar.
+      { href: "/midia", label: "Mídia do post", icon: ImageIcon },
       { href: "/aprovar", label: "Aprovar", icon: CheckCircle2 },
       { href: "/publicar", label: "Publicar", icon: Send },
+    ],
+  },
+  {
+    // CRIAR (2026-12-05, pedido do dono): UMA aba por tipo de peça — imagem é imagem, vídeo é
+    // vídeo — e tudo o que se cria cai na GALERIA.
+    // Layout simples: lista curta, sem subseções.
+    title: "Criar",
+    items: [
+      // BIBLIOTECA (2026-12-10): personagens, cenários e elementos valem para imagem E vídeo.
+      { href: "/biblioteca", label: "Biblioteca", icon: BookOpen },
+      { href: "/imagem", label: "Imagem", icon: ImageIcon },
+      // Vídeo = ateliê completo (2026-12-07): Estilo e direção → Roteiro → Storyboard → Montar vídeo →
+      // Filme, mais a Biblioteca (personagens, cenários, elementos), Clipe rápido, Animar foto e
+      // Cortes. O antigo grupo "Filme" (Roteiro/Personagens/Cenários/Elementos/Montagem) foi
+      // absorvido aqui — as rotas antigas redirecionam.
+      { href: "/video", label: "Vídeo", icon: Video },
+      { href: "/audio", label: "Áudio", icon: Music },
+      // ACABAMENTO: finalizar um vídeo que JÁ existe — outro formato, juntar, legendar, texto
+      // animado. Entrou no grupo Criar em 2026-12-08 (pedido do dono); antes era grupo próprio.
+      { href: "/acabamento", label: "Acabamento", icon: Scissors },
+    ],
+  },
+  {
+    // JOGOS E 3D: sprite 2D animado e malha 3D (.glb).
+    title: "Jogos e 3D",
+    items: [
+      { href: "/sprite", label: "Sprites", icon: Gamepad2 },
+      { href: "/3d", label: "3D", icon: Box },
+      { href: "/animacao", label: "Animação", icon: PersonStanding },
+    ],
+  },
+  {
+    // GALERIA: tudo o que foi criado, de qualquer aba. É daqui que a Mídia do post e o Publicar
+    // pegam. O grupo se chamava "Acervo" até 2026-12-08.
+    title: "Galeria",
+    items: [
+      { href: "/galeria", label: "Galeria", icon: GalleryHorizontalEnd },
+    ],
+  },
+  {
+    // Aprovar e Publicar subiram para "Conteúdo" (2026-12-07): são as duas últimas etapas do
+    // fluxo e ficavam separadas dele, no fim da barra.
+    title: "Redes",
+    items: [
       { href: "/publicacoes", label: "Histórico", icon: Newspaper },
       { href: "/conexoes", label: "Conexões", icon: Plug },
-      { href: "/galeria", label: "Galeria", icon: GalleryHorizontalEnd },
     ],
   },
   {
     title: "Conta",
     items: [
+      // Marca e prompts: kit de marca, voz da marca e a biblioteca de prompts/personas — a rota
+      // existia mas não estava no menu (só se chegava pelo seletor de prompts).
+      { href: "/prompts", label: "Marca e prompts", icon: Sparkles },
+      { href: "/paleta-de-cores", label: "Paleta de Cores", icon: Palette },
       { href: "/plano", label: "Plano e uso", icon: CreditCard },
       { href: "/conta", label: "Minha conta", icon: UserRound },
-      // Guia de referência rápida (psicologia das cores) pra dar identidade visual consistente
-      // a personagem/cenário/marca — veio junto na fusão do Estúdio (2026-08-01).
-      { href: "/paleta-de-cores", label: "Paleta de Cores", icon: Palette },
+      { href: "/modelos", label: "Modelos", icon: Table },
       { href: "/ajuda", label: "Manual", icon: BookOpen },
     ],
   },
@@ -126,13 +123,16 @@ export function SideNav() {
     return n;
   });
 
+  // <Link> e não <a href>: com <a> cada clique no menu recarregava a página inteira (perdia o que
+  // estava digitado, o token de acesso em memória e reiniciava a central de tarefas). Sem
+  // pré-carga: são ~27 itens e a maioria não é visitada.
   const link = ({ href, label, icon: Icon, badge }: NavItem) => (
-    <a key={href} href={href} className={path === href ? "active" : ""}>
+    <Link key={href} href={href} prefetch={false} className={path === href ? "active" : ""} aria-current={path === href ? "page" : undefined}>
       <Icon size={17} /> {label}
       {badge && (
         <span style={{ marginLeft: "auto", fontSize: ".58rem", fontWeight: 700, letterSpacing: ".03em", textTransform: "uppercase", color: "#e8a48f", background: "rgba(226,74,49,.16)", border: "1px solid rgba(226,74,49,.32)", padding: "1px 6px", borderRadius: 999 }}>{badge}</span>
       )}
-    </a>
+    </Link>
   );
 
   return (

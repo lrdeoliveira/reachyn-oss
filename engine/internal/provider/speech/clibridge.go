@@ -2,13 +2,13 @@
 // VPS que já serve imagem e vídeo (ver provider/image/clibridge.go e provider/video/clibridge.go).
 // Roda numa conta de ASSINATURA já paga: cada narração aqui não consome crédito pré-pago de API.
 //
-// Contrato do bridge (tools/cli-bridge/media.go, POST /v1/generate-audio):
+// Contrato do bridge (sidecar, POST /v1/generate-audio):
 //
 //	req  {provider, prompt, voice_id, voice_type, variant, timeout_sec}
 //	resp {ok, b64, ext, mime, provider, elapsed_ms} | {error}
 //
-// `provider` = adapter do bridge (job_type FIXO por trás, allowlist por construção): hoje só
-// "higgsfield-tts". `prompt` é o TEXTO falado — não há aspect nem ref aqui.
+// `provider` = adapter do bridge (job_type FIXO por trás, allowlist por construção):
+// "mmx-tts". `prompt` é o TEXTO falado — não há aspect nem ref aqui.
 //
 // Devolve os BYTES, não uma URL: o áudio nasce no host (IP privado) e o safe_fetch do
 // ffmpeg-service bloqueia IP privado de propósito (anti-SSRF), então quem chama precisa
@@ -37,7 +37,7 @@ func (c *Client) WithCliBridge(baseURL, token string) *Client {
 	return c
 }
 
-// WithCliBridgeMac — 2º sidecar, no Mac (adapter prefixado "mac:"). Ver bridgealvo.
+// WithCliBridgeMac — 2º sidecar, no máquina local (adapter prefixado "mac:"). Ver bridgealvo.
 func (c *Client) WithCliBridgeMac(baseURL, token string) *Client {
 	c.bridgeMac = bridgealvo.Alvo{URL: baseURL, Token: token}
 	return c

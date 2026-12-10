@@ -32,6 +32,7 @@ class GenModelController extends Controller
             ->when($request->filled('kind'), fn ($q) => $q->kind($request->string('kind')))
             ->uso((string) $request->string('uso', 'geracao'))
             ->forPlan($plan)
+            ->visivelPara($request->user()) // GPU pequena e máquina local: só o operador (ver GenModel::scopeVisivelPara)
             ->orderBy('kind')
             ->orderBy('sort_order')
             ->get();

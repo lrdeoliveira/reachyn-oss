@@ -2,76 +2,247 @@
 
 namespace App\Services;
 
+use App\Models\Profile;
 use App\Models\ProviderKey;
+use App\Models\ZernioKey;
 use App\Support\Networks;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
  * Cliente da API Zernio (publish social white-label).
- * UM token (conta RedFoxCode) → N profiles (1 por tenant). Porta de lib/zernio.ts.
+ * Porta de lib/zernio.ts.
+ *
+ * VÁRIAS CONTAS (2026-12-01): o operador pode ter várias contas Zernio (tabela zernio_keys), cada
+ * uma com suas redes grátis. Cada profile do Zernio vive em UMA conta, então toda chamada usa a
+ * chave da conta certa — resolvida aqui dentro, para os chamadores continuarem iguais:
+ *   - por PROFILE (connectUrl, listAccounts($pid), deleteProfile): profiles.zernio_key_id;
+ *   - por CONTA DE REDE (createPost, commentOnPost, disconnectAccount): a conta que a listou;
+ *   - por POST (postUrl): a conta que publicou, ou tenta cada uma.
+ * "Conta 0" = a chave original (provider_keys → ZERNIO_API_KEY), usada por profile sem zernio_key_id.
  */
 class ZernioService
 {
     private const BASE = 'https://api.zernio.com/v1';
 
+    /** Conta da chave original (sem linha em zernio_keys). */
+    public const LEGACY = 0;
+
     /** Redes que o cliente pode conectar (chave Zernio → rótulo + ícone).
      *  Alias mantido por retrocompatibilidade — a lista vive em App\Support\Networks. */
     public const NETWORKS = Networks::ALL;
 
-    private function key(): string
+    /** @var array<string,int> id da conta de rede → conta Zernio que a listou */
+    private array $contaDaRede = [];
+
+    /** @var array<string,string> id da conta do Pinterest → pasta (board) padrão dela */
+    private array $pastaDoPinterest = [];
+
+    /** @var array<string,int> id do post → conta Zernio que publicou */
+    private array $contaDoPost = [];
+
+    /** Chave original: provider_keys (página Chaves API, cifrada) → .env. '' = não configurada. */
+    private function legacyKey(): string
     {
-        // Fonte da verdade: provider_keys (gerida na página Chaves API, cifrada); fallback .env.
         $pk = ProviderKey::where('provider', 'zernio')->first();
-        $k = ($pk?->api_key ?: null) ?: config('services.zernio.key');
-        if (! $k) {
-            throw new RuntimeException('ZERNIO_API_KEY não configurada.');
+
+        return (string) (($pk?->api_key ?: null) ?: config('services.zernio.key'));
+    }
+
+    private function key(int $conta = self::LEGACY): string
+    {
+        if ($conta === self::LEGACY) {
+            $k = $this->legacyKey();
+        } else {
+            $zk = ZernioKey::find($conta);
+            // Conta própria do cliente (OAuth): o token vale 1 h e é renovado aqui quando preciso.
+            $k = $zk?->isOAuth() ? app(ZernioOAuth::class)->accessToken($zk) : (string) $zk?->api_key;
+        }
+        if ($k === '') {
+            throw new RuntimeException($conta === self::LEGACY
+                ? 'ZERNIO_API_KEY não configurada.'
+                : "Conta Zernio #{$conta} sem chave.");
         }
 
         return $k;
     }
 
-    private function client(int $timeout = 15)
+    private function client(int $timeout = 15, int $conta = self::LEGACY)
     {
-        return Http::withToken($this->key())->acceptJson()->timeout($timeout)->baseUrl(self::BASE);
+        return Http::withToken($this->key($conta))->acceptJson()->timeout($timeout)->baseUrl(self::BASE);
+    }
+
+    /**
+     * Todas as contas Zernio que servem perfis: a original (se tiver chave) + as cadastradas,
+     * INCLUSIVE as do operador inativas (inativa só não recebe perfil novo) e as contas próprias de
+     * clientes que estão ligadas.
+     *
+     * @return list<int>
+     */
+    public function contas(): array
+    {
+        // Conta própria de cliente que foi desligada não responde mais (token revogado): fica de fora.
+        $ids = ZernioKey::where(fn ($q) => $q->whereNull('organization_id')->orWhere('is_active', true))
+            ->orderBy('id')->pluck('id')->map(fn ($i) => (int) $i)->all();
+
+        return $this->legacyKey() !== '' ? [self::LEGACY, ...$ids] : $ids;
+    }
+
+    /** Conta Zernio onde vive um profile (pelo id do profile no Zernio). */
+    public function contaDoProfile(?string $profileId): int
+    {
+        if (! $profileId) {
+            return self::LEGACY;
+        }
+
+        return (int) (Profile::withoutGlobalScopes()->where('zernio_profile_id', $profileId)->value('zernio_key_id') ?? self::LEGACY);
+    }
+
+    /** Conta Zernio de uma conta de rede. Se ninguém a listou nesta instância, procura em todas. */
+    private function contaDaRede(string $accountId): int
+    {
+        if (! isset($this->contaDaRede[$accountId])) {
+            $contas = $this->contas();
+            if (count($contas) <= 1) {
+                return $contas[0] ?? self::LEGACY; // uma conta só: é ela, sem ir à rede perguntar
+            }
+            foreach ($contas as $conta) {
+                try {
+                    $this->contasDeRede($conta);
+                } catch (\Throwable) {
+                    continue; // conta pausada/fora do ar não impede achar a rede nas outras
+                }
+                if (isset($this->contaDaRede[$accountId])) {
+                    break;
+                }
+            }
+        }
+
+        return $this->contaDaRede[$accountId] ?? self::LEGACY;
+    }
+
+    /**
+     * Todas as redes conectadas numa conta Zernio (GET /accounts com a chave dela).
+     * Lança exceção se a conta não responder (ex.: 402 = conta pausada por falta de pagamento).
+     */
+    public function contasDeRede(int $conta): array
+    {
+        $all = $this->client(15, $conta)->get('/accounts')->throw()->json('accounts') ?? [];
+        // Só redes PUBLICÁVEIS. O provedor devolve também contas auxiliares (ex.: `pinterestads`,
+        // a conta de anúncios que nasce junto com o Pinterest): elas não recebem post, não ocupam
+        // vaga grátis e, se passassem, apareciam em Conexões como uma rede a mais.
+        $validas = Networks::keys();
+        $all = array_values(array_filter($all, fn ($a) => in_array($a['platform'] ?? '', $validas, true)));
+        foreach ($all as $a) {
+            if (isset($a['_id'])) {
+                $this->contaDaRede[(string) $a['_id']] = $conta;
+                if (($a['platform'] ?? '') === 'pinterest' && ! empty($a['metadata']['defaultBoardId'])) {
+                    $this->pastaDoPinterest[(string) $a['_id']] = (string) $a['metadata']['defaultBoardId'];
+                }
+            }
+        }
+
+        return $all;
+    }
+
+    /**
+     * Pasta (board) padrão de uma conta do Pinterest — a que o cliente escolheu ao conectar.
+     *
+     * O provedor pede `boardId` em TODO pin; sem ele o pin cai "na primeira pasta que o Pinterest
+     * devolver", que não é necessariamente a padrão (caso real 2026-12-08: a primeira era uma
+     * pasta pessoal antiga, não a da marca). null = conta sem pasta padrão ou provedor fora do ar;
+     * aí o post segue sem `boardId` e vale a regra do provedor.
+     */
+    public function pastaDoPinterest(string $accountId): ?string
+    {
+        if (! isset($this->pastaDoPinterest[$accountId])) {
+            try {
+                $this->contasDeRede($this->contaDaRede($accountId));
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return $this->pastaDoPinterest[$accountId] ?? null;
+    }
+
+    /** Conta Zernio que tem um profile (para registrar um profile criado direto no painel). */
+    public function contaQueTemProfile(string $profileId): int
+    {
+        foreach ($this->contas() as $conta) {
+            try {
+                $ids = array_column($this->client(15, $conta)->get('/profiles')->throw()->json('profiles') ?? [], '_id');
+            } catch (\Throwable) {
+                continue;
+            }
+            if (in_array($profileId, $ids, true)) {
+                return $conta;
+            }
+        }
+
+        return self::LEGACY;
+    }
+
+    /** true se o erro é a conta Zernio pausada por falta de pagamento (HTTP 402). */
+    public static function pausada(\Throwable $e): bool
+    {
+        return $e instanceof RequestException && $e->response->status() === 402;
     }
 
     /** Cria um profile no signup do cliente. Retorna o _id. */
-    public function createProfile(string $name, string $description = 'Reachyn'): string
+    public function createProfile(string $name, string $description = 'Reachyn', int $conta = self::LEGACY): string
     {
-        $r = $this->client()->post('/profiles', compact('name', 'description'))->throw()->json();
+        $r = $this->client(15, $conta)->post('/profiles', compact('name', 'description'))->throw()->json();
 
         return $r['profile']['_id'];
     }
 
     public function deleteProfile(string $id): void
     {
-        $this->client()->delete("/profiles/{$id}")->throw();
+        $this->client(15, $this->contaDoProfile($id))->delete("/profiles/{$id}")->throw();
     }
 
     /** URL de OAuth white-label: cliente autoriza a rede dele e volta pro Reachyn. */
     public function connectUrl(string $platform, string $profileId, string $redirectUrl): string
     {
-        $r = $this->client()->get("/connect/{$platform}", compact('profileId', 'redirectUrl'))->throw()->json();
+        $r = $this->client(15, $this->contaDoProfile($profileId))->get("/connect/{$platform}", compact('profileId', 'redirectUrl'))->throw()->json();
 
         return $r['authUrl'];
     }
 
-    /** Contas conectadas, filtradas pelo profile do tenant. */
+    /**
+     * Redes conectadas. Com $profileId: só as daquele profile, lidas na conta Zernio dele.
+     * Sem $profileId: as de TODAS as contas Zernio somadas; conta pausada (402) é pulada, porque
+     * rede de conta pausada não publica. Qualquer outra falha sobe (quem cobra depende disso).
+     */
     public function listAccounts(?string $profileId = null): array
     {
-        $all = $this->client()->get('/accounts')->throw()->json('accounts') ?? [];
-        if (! $profileId) {
-            return $all;
+        if ($profileId) {
+            $all = $this->contasDeRede($this->contaDoProfile($profileId));
+
+            return array_values(array_filter($all, fn ($a) => ($a['profileId']['_id'] ?? null) === $profileId));
         }
 
-        return array_values(array_filter($all, fn ($a) => ($a['profileId']['_id'] ?? null) === $profileId));
+        $todas = [];
+        foreach ($this->contas() as $conta) {
+            try {
+                $todas = array_merge($todas, $this->contasDeRede($conta));
+            } catch (\Throwable $e) {
+                if (! self::pausada($e)) {
+                    throw $e;
+                }
+                Log::warning('Zernio: conta pausada por falta de pagamento, ignorada na soma', ['conta' => $conta]);
+            }
+        }
+
+        return $todas;
     }
 
     public function disconnectAccount(string $accountId): void
     {
-        $this->client()->delete("/accounts/{$accountId}")->throw();
+        $this->client(15, $this->contaDaRede($accountId))->delete("/accounts/{$accountId}")->throw();
     }
 
     /**
@@ -85,6 +256,9 @@ class ZernioService
         // Dados específicos da rede (ex.: Reddit exige subreddit) — vão ANINHADOS no item de
         // platform (platformSpecificData), conforme o contrato do Zernio.
         $plat = ['platform' => $platform, 'accountId' => $accountId];
+        if ($platform === 'pinterest' && empty($platformData['boardId']) && ($pasta = $this->pastaDoPinterest($accountId))) {
+            $platformData['boardId'] = $pasta; // ver pastaDoPinterest
+        }
         if ($platformData !== []) {
             $plat['platformSpecificData'] = $platformData;
         }
@@ -102,9 +276,13 @@ class ZernioService
         try {
             // Publicar (upload de mídia + API da rede) é lento — costuma passar de 15s.
             // Timeout curto fazia o post ser publicado mas a plataforma reportar erro (falso negativo).
-            $d = $this->client(120)->post('/posts', $body)->throw()->json();
+            $conta = $this->contaDaRede($accountId);
+            $d = $this->client(120, $conta)->post('/posts', $body)->throw()->json();
             $post = $d['post'] ?? $d;
             $id = $post['_id'] ?? $d['_id'] ?? null;
+            if ($id) {
+                $this->contaDoPost[(string) $id] = $conta;
+            }
             $url = self::permalink($post);
             // 🔗 A publicação é ASSÍNCRONA na rede. O create devolve 200 assim que o post entra na
             // fila do Zernio; o link só existe depois que a rede aceitou o upload — no vídeo do
@@ -171,13 +349,22 @@ class ZernioService
      */
     public function postUrl(string $postId): ?string
     {
-        try {
-            return self::permalink($this->client(30)->get("/posts/{$postId}")->throw()->json('post') ?? []);
-        } catch (\Throwable $e) {
-            Log::warning('Zernio postUrl falhou', ['post' => $postId, 'error' => $e->getMessage()]);
-
-            return null;
+        // Conta que publicou (se foi nesta instância); senão tenta cada conta até uma conhecer o post.
+        $contas = isset($this->contaDoPost[$postId]) ? [$this->contaDoPost[$postId]] : $this->contas();
+        foreach ($contas as $conta) {
+            try {
+                return self::permalink($this->client(30, $conta)->get("/posts/{$postId}")->throw()->json('post') ?? []);
+            } catch (\Throwable $e) {
+                // 404 é o caminho NORMAL aqui: o post é de outra conta e a próxima responde.
+                // Avisar a cada tentativa enchia o log com 3 falsos alarmes por link buscado.
+                if ($e instanceof RequestException && $e->response->status() === 404) {
+                    continue;
+                }
+                Log::warning('Zernio postUrl falhou', ['post' => $postId, 'conta' => $conta, 'error' => $e->getMessage()]);
+            }
         }
+
+        return null;
     }
 
     /**
@@ -197,7 +384,7 @@ class ZernioService
                 sleep($espera);
             }
             try {
-                $p = $this->client(30)->get("/posts/{$postId}")->throw()->json('post') ?? [];
+                $p = $this->client(30, $this->contaDoPost[$postId] ?? self::LEGACY)->get("/posts/{$postId}")->throw()->json('post') ?? [];
             } catch (\Throwable $e) {
                 continue; // blip na leitura não pode derrubar uma publicação que já deu certo
             }
@@ -233,7 +420,7 @@ class ZernioService
     public function commentOnPost(string $postId, string $accountId, string $message): array
     {
         try {
-            $d = $this->client(60)->post("/inbox/comments/{$postId}", [
+            $d = $this->client(60, $this->contaDoPost[$postId] ?? $this->contaDaRede($accountId))->post("/inbox/comments/{$postId}", [
                 'accountId' => $accountId,
                 'message' => $message,
             ])->throw()->json();

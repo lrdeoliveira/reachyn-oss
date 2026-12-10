@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\Draft;
 use App\Models\Publication;
 use App\Services\PublishService;
+use App\Support\Esteira;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -37,12 +38,23 @@ class PublishDraftJob implements ShouldQueue
 
         $results = $publisher->publishDraft($d);
 
+        // O serviço anota cada rede publicada direto no banco (publish.done); relê pra não
+        // sobrescrever esse registro com a cópia que este job carregou antes de publicar.
+        $d->refresh();
+        $escolhas = is_array($d->publish) ? $d->publish : [];
+
         $d->update([
-            'status' => 'publicado',
+            // 🧭 O desfecho REAL manda no status. Antes era 'publicado' fixo — inclusive quando
+            // todas as redes falhavam, e a peça passava por publicada sem ter ido ao ar.
+            'status' => Esteira::desfecho($results),
             'publish' => [
                 'state' => 'done',
                 'results' => $results,
                 'finished_at' => now()->toIso8601String(),
+                // Atravessa as rodadas: é o que impede repetir o post nas redes que já deram certo.
+                'done' => is_array($escolhas['done'] ?? null) ? $escolhas['done'] : PublishService::feitos($d),
+                // As escolhas do envio ficam pra tela repetir numa nova tentativa.
+                'youtube_title' => (string) ($escolhas['youtube_title'] ?? ''),
             ],
         ]);
 
@@ -58,7 +70,9 @@ class PublishDraftJob implements ShouldQueue
             keyword: (string) $d->keyword,
             contentText: $content,
             media: $d->media ?? [],
-            results: $results,
+            // Rede pulada por já estar no ar não entra: o arquivo guarda a publicação original
+            // (com a data dela), e regravar aqui trocaria a data pela de hoje.
+            results: array_values(array_filter($results, fn ($r) => empty($r['skipped']))),
         );
     }
 
@@ -67,11 +81,14 @@ class PublishDraftJob implements ShouldQueue
         Log::warning('PublishDraftJob falhou', ['draft' => $this->draftId, 'error' => $e->getMessage()]);
         $d = Draft::find($this->draftId);
         if ($d) {
-            $d->update(['publish' => [
+            // A queda pode ter vindo no meio do lote: o que já foi ao ar (publish.done) fica.
+            $feitos = PublishService::feitos($d);
+            $d->update(['publish' => array_filter([
                 'state' => 'failed',
                 'error' => $e->getMessage(),
                 'finished_at' => now()->toIso8601String(),
-            ]]);
+                'done' => $feitos !== [] ? $feitos : null,
+            ], fn ($v) => $v !== null)]);
         }
     }
 }

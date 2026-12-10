@@ -37,6 +37,19 @@ class GenerateModelSheetJob implements ShouldQueue
     // driver (1360s) é > timeout, então worker concorrente não rouba o job em execução.
     public int $tries = 3;
 
+    /**
+     * Pranchas já feitas por um job ANTERIOR da mesma geração (continuação). Com 7 pranchas (~52
+     * quadros desde 2026-12-09) a geração completa não cabe nos 1300 s de um job: ao passar de
+     * BUDGET segundos com pranchas por fazer, o job dispara OUTRO com esta lista e termina. Fica
+     * fora do construtor para os jobs já enfileirados antes do deploy continuarem desserializando.
+     *
+     * @var array<int,string>
+     */
+    public array $done = [];
+
+    /** Segundos de trabalho depois dos quais o job passa o bastão (uma prancha leva até ~6 min). */
+    public const BUDGET = 780;
+
     public function __construct(
         public int $characterId,
         public int $tenantId,
@@ -86,9 +99,23 @@ class GenerateModelSheetJob implements ShouldQueue
         // anterior já compôs — o retry continua de onde parou em vez de refazer/re-cobrar tudo.
         $resume = $this->attempts() > 1;
         $failedTotal = 0;
+        $inicio = microtime(true);
+        $feitas = $this->done;
         foreach ($groups as $kind => $group) {
+            if (in_array((string) $kind, $this->done, true)) {
+                continue; // feita pelo job anterior desta mesma geração
+            }
             if ($resume && ! empty($existing[(string) $kind]['url'])) {
                 continue; // já gerada numa tentativa anterior
+            }
+            // ⏱ Passa o bastão: o tempo deste job acabou e ainda há prancha por fazer.
+            if ($feitas !== $this->done && microtime(true) - $inicio > self::BUDGET) {
+                $this->refundFailed($usage, $failedTotal);
+                $next = new self($this->characterId, $this->tenantId, $this->bible, $this->lang, $this->only, $this->perWeight, $this->perCost, $this->tweak);
+                $next->done = $feitas;
+                dispatch($next);
+
+                return; // status/sheet_pending seguem "gerando" — quem fecha é o último job
             }
             $res = $sheets->buildSheet($c, $group);
             $failedTotal += (int) $res['failed'];
@@ -97,6 +124,7 @@ class GenerateModelSheetJob implements ShouldQueue
             }
             // grava incremental: o front vê as folhas aparecendo uma a uma no polling.
             $c->update(['sheets' => $this->ordered($existing)]);
+            $feitas[] = (string) $kind;
         }
 
         // sheet_url primário = a folha do turnaround (angles); fallback = 1ª folha.
@@ -134,6 +162,11 @@ class GenerateModelSheetJob implements ShouldQueue
         // ⚠️ `perCost` é o custo de UM shot — o UsageService já multiplica pelo peso (nº de shots).
         // Passar `perCost * $failedTotal` aqui estornava ao QUADRADO, espelhando o mesmo erro que a
         // reserva tinha no CharacterController (débito de 8.649 onde o certo eram 279).
+        $this->refundFailed($usage, $failedTotal);
+    }
+
+    private function refundFailed(UsageService $usage, int $failedTotal): void
+    {
         if ($failedTotal > 0) {
             $t = Tenant::find($this->tenantId);
             if ($t) {

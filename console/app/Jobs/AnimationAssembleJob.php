@@ -91,13 +91,18 @@ class AnimationAssembleJob implements ShouldQueue
                 'status' => 'ready',
                 'scenes' => $scenes,
             ],
-            'media' => [[
-                'id' => Draft::mediaId(),
-                'kind' => 'video',
-                'url' => $url,
-                'style' => $this->styleTag,
-                'platforms' => array_values($this->platforms),
-            ]],
+            'media' => [array_merge(
+                [
+                    'id' => Draft::mediaId(),
+                    'kind' => 'video',
+                    'url' => $url,
+                    'style' => $this->styleTag,
+                    'platforms' => array_values($this->platforms),
+                ],
+                // Quem gerou os clipes e os quadros + medidas, como em toda mídia da galeria.
+                Draft::carimboDoFilme((int) $this->tenantId, array_column($scenes, 'video_url'), array_column($scenes, 'image_url')),
+                Draft::probeMeta($url),
+            )],
         ]);
         $p->update([
             'final_url' => $url,
@@ -117,7 +122,7 @@ class AnimationAssembleJob implements ShouldQueue
             app(Notifier::class)->send(
                 $org,
                 'generation_ready',
-                new GenerationReady($tipo.$titulo, rtrim((string) config('services.studio.url', 'https://app.reachyn.agency'), '/').'/estudio?modo='.$modo),
+                new GenerationReady($tipo.$titulo, rtrim((string) config('services.studio.url', 'https://app.example.com'), '/').'/estudio?modo='.$modo),
                 'generation_ready:project:'.$p->id,
                 86400,
             );

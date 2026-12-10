@@ -43,7 +43,7 @@ class ScriptRoomGenLinesTest extends TestCase
         config(['services.engine.url' => 'http://engine.test', 'services.engine.admin_token' => 'x']);
 
         // Dois modelos de texto: o default do trait e um escolhido explicitamente pela UI.
-        $this->modeloTexto('txt-equilibrado', 'default/text-1');
+        $this->modeloTexto('txt-google-flash', 'default/text-1');
         $this->modeloTexto('txt-premium', 'premium/text-9');
     }
 

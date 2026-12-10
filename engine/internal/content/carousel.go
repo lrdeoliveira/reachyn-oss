@@ -210,7 +210,7 @@ func carouselNarrativeSystem(n int, brand CarouselBrand) string {
 	}
 	// O nome e o @ da marca já são desenhados pelo template. Sem dizer isso, o modelo entrega o
 	// handle como se fosse o texto do slide e a peça termina sem chamada nenhuma — foi o que
-	// aconteceu na primeira geração real (2026-08-02: o slide 5 voltou com "@redfoxcode").
+	// aconteceu na primeira geração real (2026-08-02: o slide 5 voltou com "@exemplo").
 	logo += ` The signature slide's ONLY text block is the CTA itself — an imperative sentence telling the reader what to do next. NEVER output the brand name, the @handle or a URL as that block: the template already draws them. "@marca" is not a CTA.`
 
 	return `Write the full narrative architecture of a ` + fmt.Sprint(n) + `-slide carousel from the winning headline and the topic below.

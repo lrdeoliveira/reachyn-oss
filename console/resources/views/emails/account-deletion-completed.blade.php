@@ -7,7 +7,7 @@ Dados mantidos apenas por obrigação legal (ex.: registros fiscais e de pagamen
 
 Obrigado por ter usado o Reachyn.
 
-Dúvidas sobre seus dados? Fale com nosso Encarregado: contato@redfoxcode.com.br
+Dúvidas sobre seus dados? Fale com nosso Encarregado: contato@example.com
 
 Reachyn
 @endcomponent

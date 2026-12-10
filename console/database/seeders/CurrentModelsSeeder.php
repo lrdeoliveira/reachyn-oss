@@ -33,13 +33,11 @@ class CurrentModelsSeeder extends Seeder
         $models = [
             // ---------------- VÍDEO ----------------
             [
-                'slug' => 'vid-premium', 'display_name' => 'Premium (com áudio)', 'kind' => 'video',
+                'slug' => 'vid-premium', 'display_name' => 'Veo 3.1 (Cinematográfico + Áudio Nativo)', 'kind' => 'video',
                 'subtype' => 'image_to_video', 'provider' => 'google', 'provider_model_id' => 'veo',
-                'cost_credits' => 60, 'cost_basis_micro' => 300000, // US$0,30 (veo3_fast 720p/8s via agregador; era US$1,20 direto — migrado 2026-07-09)
+                'cost_credits' => 60, 'cost_basis_micro' => 300000,
                 'capabilities' => ['task_types' => ['Text to Video', 'Image to Video'], 'audio' => true, 'durations' => [8], 'upstream' => 'Google'],
-                // 2026-07-12: SEM min_plan — custo é por crédito (60), exclusividade caiu. O bucket
-                // 'veo' por plano acompanha o teto de 'video' (anti-abuso, não exclusividade).
-                'is_active' => true, 'min_plan' => null, 'sort_order' => 4,
+                'is_active' => true, 'min_plan' => null, 'sort_order' => 0,
             ],
             [
                 // 🎬 LIP SYNC (talking-head): imagem-retrato + áudio → clipe com a BOCA sincronizada
@@ -51,7 +49,7 @@ class CurrentModelsSeeder extends Seeder
                 // deixou DESLIGADO até a MAGNIFIC_API_KEY existir. O seeder ficou descrevendo o
                 // mundo velho — rodar `db:seed` religava um motor que ninguém pode chamar, com
                 // preço e ativo. Seeder que contradiz migration é uma bomba de relógio.
-                'slug' => 'vid-lipsync', 'display_name' => 'Fala sincronizada', 'kind' => 'video',
+                'slug' => 'vid-lipsync', 'display_name' => 'OmniHuman 1.5 (Fala Sincronizada · Lip Sync)', 'kind' => 'video',
                 'subtype' => 'image_to_video', 'provider' => 'magnific', 'provider_model_id' => 'omni-human-1-5',
                 'cost_credits' => 200, 'cost_basis_micro' => 1000000,
                 'capabilities' => ['task_types' => ['Lip Sync'], 'upstream' => 'Magnific', 'magnific' => [
@@ -67,60 +65,155 @@ class CurrentModelsSeeder extends Seeder
                 // corrente. Durações reais da API: 6 ou 10s/768P (o engine clampa o 5s do Filme).
                 // ⚠️ A conta MiniMax comporta POUCOS vídeos por dia — caminho de contingência/uso
                 // leve, não de escala.
-                'slug' => 'vid-simples', 'display_name' => 'Simples', 'kind' => 'video',
+                'slug' => 'vid-simples', 'display_name' => 'Hailuo 2.3 API (Contingência)', 'kind' => 'video',
                 'subtype' => 'image_to_video', 'provider' => 'minimax', 'provider_model_id' => 'MiniMax-Hailuo-2.3',
                 'cost_credits' => 30, 'cost_basis_micro' => 150000, // ~US$0,15 (768P/6s, preço direto)
                 'capabilities' => ['task_types' => ['Text to Video', 'Image to Video'], 'durations' => [6, 10], 'upstream' => 'MiniMax'],
-                'is_active' => true, 'sort_order' => 6,
+                'is_active' => true, 'sort_order' => 20,
+            ],
+
+            [
+                'slug' => 'vid-mmx-cli', 'display_name' => 'Hailuo 2.3 (Movimento Humano · Físicas)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'cli-bridge', 'provider_model_id' => 'mmx-hailuo',
+                'cost_credits' => 30, 'cost_basis_micro' => 0,
+                'capabilities' => ['task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5, 6, 10], 'upstream' => 'MiniMax', 'async' => true],
+                'is_active' => true, 'sort_order' => 10, 'min_plan' => null,
             ],
             [
-                // 🎬 HIGGSFIELD CINEMA via CLI BRIDGE (2026-08-02, pedido do Luciano: vídeo E áudio
-                // dele, no mesmo sidecar que já servia imagem). job_type cinematic_studio_3_0 FIXO
-                // no adapter do bridge (tools/cli-bridge/media.go), endpoint POST /v1/generate-video.
-                // Gera TRILHA JUNTO (generate_audio=true) — clipe já sai com som, não é i2v mudo.
-                //
-                // MEDIDO na VPS em 2026-08-02, ponta a ponta pelo bridge: 9:16, 4s, 480p → mp4
-                // h264+aac 496x864, 4,06s, em 3m27s. Por isso async: o corte de ~100s do Cloudflare
-                // mataria o caminho síncrono com 524 num vídeo que na verdade foi gerado.
-                //
-                // ⚠️ PREÇO — a Higgsfield cobra em CRÉDITOS PRÓPRIOS do plano Plus, não em USD, então
-                // a equivalência é uma ESCOLHA nossa e está documentada aqui:
-                //   custo real medido (`higgsfield generate cost`, 2026-08-02):
-                //     5s/480p = 17,5 · 5s/720p = 25 · 5s/1080p = 50 · 10s/720p = 50 créditos HF
-                //   equivalência adotada: US$0,02 por crédito HF ⇒ 25 créd HF (o default 5s/720p)
-                //   ≈ US$0,50 ⇒ 100 créditos Reachyn (÷ US$0,005, a fórmula do UsageService).
-                // A taxa de US$0,02/créd HF é CONSERVADORA de propósito: o plano Plus dá ~1000
-                // créditos/mês e ninguém conferiu a fatura ainda, então preferimos superestimar —
-                // subcobrar aqui é denial-of-wallet (mesma régua do vid-lipsync). Fica ACIMA do
-                // vid-premium (60) e do vid-simples (30); se a fatura mostrar que dá pra baixar, o
-                // ajuste é no Filament (o seeder não sobrescreve calibração do operador).
-                // cost_basis_micro = 500000 (US$0,50) — é o custo de OPORTUNIDADE do crédito HF, não
-                // uma cobrança em dinheiro; a conta de assinatura já está paga.
-                'slug' => 'vid-higgsfield-cinema', 'display_name' => 'Cinema (com áudio)', 'kind' => 'video',
-                'subtype' => 'image_to_video', 'provider' => 'cli-bridge', 'provider_model_id' => 'higgsfield-cinema',
-                'cost_credits' => 100, 'cost_basis_micro' => 500000,
-                'capabilities' => ['task_types' => ['Text to Video', 'Image to Video'], 'audio' => true,
-                    'durations' => [4, 5, 6, 8, 10, 15], 'upstream' => 'Higgsfield', 'async' => true],
-                // ATIVO desde que o engine passou a rotear "cli-bridge" no clipe (clipModelOrdered
-                // chama cliBridgeClip). O comentário anterior ainda dizia "inativo até o engine
-                // rotear cli-bridge" muito depois de o engine rotear — e em prod a linha já estava
-                // ativa. Comentário que descreve um mundo que não existe manda quem lê investigar
-                // o lugar errado.
-                'is_active' => true, 'min_plan' => null, 'sort_order' => 7,
+                'slug' => 'vid-heygen-video', 'display_name' => 'HeyGen Video 1 (Cena · Fotorrealismo)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'heygen', 'provider_model_id' => 'heygen-video-1',
+                'cost_credits' => 30, 'cost_basis_micro' => 150000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'],
+                    'durations' => [5, 10],
+                    'aspect_ratios' => ['16:9', '9:16'],
+                    'resolutions' => ['768p', '480p', '2k'],
+                    'upstream' => 'HeyGen',
+                    'refs' => true,
+                    'refs_max' => 1,
+                ],
+                'is_active' => true, 'sort_order' => 15, 'min_plan' => null,
+            ],
+            [
+                'slug' => 'vid-heygen-avatar', 'display_name' => 'HeyGen Avatar (Apresentador · Lip Sync)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'heygen', 'provider_model_id' => 'heygen-avatar',
+                'cost_credits' => 60, 'cost_basis_micro' => 300000,
+                'capabilities' => [
+                    'task_types' => ['Lip Sync', 'Talking Photo'],
+                    'upstream' => 'HeyGen',
+                    'refs' => true,
+                    'refs_max' => 1,
+                ],
+                'is_active' => true, 'sort_order' => 6, 'min_plan' => null,
+            ],
+            // Modelos KIE.ai (Vídeo & Lip Sync)
+            [
+                'slug' => 'vid-kie-kling-3-pro', 'display_name' => 'Kling 3.0 Pro (Cinema · Multi-Shots & 1080p)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'kling/v3-turbo-text-to-video',
+                'cost_credits' => 90, 'cost_basis_micro' => 450000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5, 10], 'aspect_ratios' => ['16:9', '9:16', '1:1'],
+                    'upstream' => 'KIE', 'async' => true, 'tail' => true,
+                    'kie' => [
+                        'model_i2v' => 'kling/v3-turbo-image-to-video', 'aspect_field' => 'aspect_ratio', 'refs_field' => 'image_urls',
+                        'refs_single' => false, 'tail' => true, 'duration_field' => 'duration', 'duration_string' => true, 'multi_prompt_field' => 'multi_prompt',
+                        'extra' => ['resolution' => '720p'],
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 1,
+            ],
+            [
+                'slug' => 'vid-kie-kling-26', 'display_name' => 'Kling 2.6 (Movimento Cinemático & Físicas)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'kling-v2-6-pro',
+                'cost_credits' => 60, 'cost_basis_micro' => 300000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5, 10], 'aspect_ratios' => ['16:9', '9:16'],
+                    'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'aspect_field' => 'aspect_ratio', 'refs_field' => 'image_urls', 'refs_single' => false,
+                        'duration_field' => 'duration', 'duration_string' => true,
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 2,
+            ],
+            [
+                'slug' => 'vid-kie-seedance-2', 'display_name' => 'Seedance 2.0 (Movimento Fluido & Alta Dinâmica)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'bytedance/seedance-2',
+                'cost_credits' => 75, 'cost_basis_micro' => 375000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5, 10], 'aspect_ratios' => ['16:9', '9:16'],
+                    'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'aspect_field' => 'aspect_ratio', 'refs_field' => 'first_frame_url', 'refs_single' => true,
+                        'duration_field' => 'duration', 'duration_string' => false,
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 3,
+            ],
+            [
+                'slug' => 'vid-kie-seedance-pro', 'display_name' => 'Seedance 1.5 Pro (Equilibrado · Custo-Benefício)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'bytedance/seedance-1.5-pro',
+                'cost_credits' => 18, 'cost_basis_micro' => 87500,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5, 10], 'aspect_ratios' => ['16:9', '9:16'],
+                    'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'aspect_field' => 'aspect_ratio', 'refs_field' => 'first_frame_url', 'refs_single' => true,
+                        'duration_field' => 'duration', 'duration_string' => false, 'extra' => ['resolution' => '720p'],
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 4,
+            ],
+            [
+                'slug' => 'vid-kie-wan-27', 'display_name' => 'Wan 2.7 (Render Fino & Detalhes Suaves)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'wan/2-7-text-to-video',
+                'cost_credits' => 80, 'cost_basis_micro' => 400000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [5], 'aspect_ratios' => ['16:9', '9:16'],
+                    'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'model_i2v' => 'wan/2-7-image-to-video', 'aspect_field' => 'aspect_ratio', 'no_aspect_i2v' => true,
+                        'refs_field' => 'first_frame_url', 'refs_single' => true, 'duration_field' => 'duration',
+                        'duration_string' => false, 'extra' => ['resolution' => '720p'],
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 5,
+            ],
+            [
+                'slug' => 'vid-kie-hailuo-turbo', 'display_name' => 'Hailuo 2.3 Turbo (Expressão Facial & Físicas KIE)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'minimax/hailuo-02',
+                'cost_credits' => 30, 'cost_basis_micro' => 150000,
+                'capabilities' => [
+                    'task_types' => ['Text to Video', 'Image to Video'], 'durations' => [6], 'aspect_ratios' => ['16:9', '9:16'],
+                    'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'refs_field' => 'image_url', 'refs_single' => true, 'duration_field' => 'duration',
+                        'duration_string' => true, 'extra' => ['resolution' => '768P'],
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 11,
+            ],
+            [
+                'slug' => 'vid-kie-omnihuman', 'display_name' => 'OmniHuman 1.5 (Apresentador · Lip Sync KIE)', 'kind' => 'video',
+                'subtype' => 'image_to_video', 'provider' => 'kie', 'provider_model_id' => 'omnihuman-1-5',
+                'cost_credits' => 135, 'cost_basis_micro' => 675000,
+                'capabilities' => [
+                    'task_types' => ['Lip Sync', 'Talking Photo'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => [
+                        'refs_field' => 'image_url', 'refs_single' => true, 'audio_field' => 'audio_url',
+                        'extra' => ['output_resolution' => '720'],
+                    ],
+                ],
+                'is_active' => true, 'sort_order' => 7,
             ],
 
             // ---------------- IMAGEM ----------------
-            // NOMENCLATURA (2026-07-20, ordem do Luciano): os modelos de imagem passam a
-            // se chamar pelo nome REAL no select, em vez do rótulo white-label "Studio X".
-            // Motivo: hoje só ele usa o Reachyn, e "Studio B" ao lado de "Imagem" escondia
-            // que eram o MESMO modelo por baixo. ⚠️ Isso contraria a guideline #6
-            // (white-label) — se entrar cliente, reverter os display_name aqui.
             [
                 // ⚠️ DESATIVADO em 2026-07-20: é o MESMO image-01 que o img-cli-mmx roda,
                 // só que pela API paga (US$0,0035/img) em vez da CLI de assinatura (custo
                 // marginal zero). Mantido no catálogo, e não removido, porque não depende
                 // do sidecar: se o bridge cair, reativar aqui devolve t2i na hora.
-                'slug' => 'img-padrao', 'display_name' => 'image-01 (API)', 'kind' => 'image',
+                'slug' => 'img-padrao', 'display_name' => 'MiniMax API (Contingência)', 'kind' => 'image',
                 'subtype' => 'text_to_image', 'provider' => 'minimax', 'provider_model_id' => 'image-01',
                 'cost_credits' => 2, 'cost_basis_micro' => 3500, // US$0,0035/img
                 'capabilities' => ['task_types' => ['Text to Image'], 'upstream' => 'MiniMax'],
@@ -128,101 +221,89 @@ class CurrentModelsSeeder extends Seeder
             ],
             [
                 // i2i (ancoragem de personagem) — este registro é a COBRANÇA desse i2i.
-                //
-                // ⚠️ 2026-08-04: era provider 'kie' + nano-banana-2 e ATIVO; a saída do agregador
-                // desativou a linha em prod, mas o seeder continuava religando. O MESMO modelo
-                // segue em uso — o que mudou foi a CONTA: o i2i ancorado roda pelo adapter
-                // higgsfield do cli-bridge (ver `i2iAncorado` no engine e docs/SAIDA-DO-AGREGADOR.md).
-                //
-                // async: o i2i ancorado leva ~100s, colado no corte do Cloudflare — por isso a
-                // flag, que manda a tela síncrona recusar e enfileirar pela Mídia do Estúdio.
-                'slug' => 'img-referencia', 'display_name' => 'Referência (ancoragem)', 'kind' => 'image',
-                'subtype' => 'image_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'higgsfield',
-                'cost_credits' => 6, 'cost_basis_micro' => 30000,
-                'capabilities' => ['task_types' => ['Image to Image'], 'upstream' => 'Higgsfield', 'async' => true, 'refs' => true],
+                'slug' => 'img-referencia', 'display_name' => 'MiniMax Âncora (Referência i2i)', 'kind' => 'image',
+                'subtype' => 'image_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'mmx',
+                'cost_credits' => 2, 'cost_basis_micro' => 0,
+                'capabilities' => ['task_types' => ['Image to Image'], 'upstream' => 'MiniMax', 'async' => true, 'refs' => true],
                 'is_active' => true, 'sort_order' => 1,
             ],
             [
-                // Motor de imagem via CLI BRIDGE (tools/cli-bridge — sidecar systemd no host da
-                // VPS que executa a CLI mmx com a conta OAuth de assinatura; a API key do engine
-                // não cobre imagem). provider_model_id = adapter no bridge.
-                // Nome real no select desde 2026-07-20 (era "Studio B") — ver nota de
-                // nomenclatura no topo do bloco IMAGEM. É o t2i PADRÃO agora: mesmo modelo
-                // do img-padrao (image-01), pela conta de assinatura em vez da API paga.
-                //
-                // ABERTO A TODOS OS PLANOS (min_plan null) desde 2026-07-20 — antes era
-                // min_plan=unlimited (exclusivo RedFox). Motivo: é geração de custo marginal
-                // ZERO (conta de assinatura), e passa a ser a opção padrão de t2i ao lado do
-                // KIE, que cobra por chamada. Com o KIE sem saldo, é o caminho que mantém a
-                // geração de imagem viva.
-                // ⚠️ CAPACIDADE: a assinatura é UMA conta e o bridge roda BRIDGE_CONCURRENCY
-                // jobs em paralelo (default 2). Com muitos clientes simultâneos a fila cresce e
-                // o bridge devolve 429 ("bridge ocupado") em vez de enfileirar sem limite —
-                // preferimos recusar rápido a acumular processo de CLI no host. Se virar
-                // gargalo, subir BRIDGE_CONCURRENCY (teto 8) antes de mexer no código.
-                'slug' => 'img-cli-mmx', 'display_name' => 'mmx', 'kind' => 'image',
+                'slug' => 'img-google-nano2', 'display_name' => 'Nano Banana 2 (Qualidade Máxima · Fotorrealismo)', 'kind' => 'image',
+                'subtype' => 'text_to_image', 'provider' => 'google', 'provider_model_id' => 'gemini-2.5-flash-image',
+                'cost_credits' => 4, 'cost_basis_micro' => 20000,
+                'capabilities' => ['task_types' => ['Text to Image', 'Image to Image'], 'upstream' => 'Google', 'async' => true, 'refs' => true],
+                'is_active' => true, 'sort_order' => 2, 'min_plan' => null,
+            ],
+            [
+                // Motor de imagem via CLI BRIDGE (sidecar opcional no host)
+                'slug' => 'img-cli-mmx', 'display_name' => 'MiniMax (Consistência de Personagem)', 'kind' => 'image',
                 'subtype' => 'text_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'mmx',
                 'cost_credits' => 2, 'cost_basis_micro' => 0, // conta de assinatura — custo marginal zero
-                // async desde 2026-07-20: com a resolução em 2048x1152 o 16:9 subiu pra ~75s,
-                // a só ~25s do corte de ~100s do Cloudflare. Não vale apostar na margem —
-                // 524 intermitente é pior que polling.
                 'capabilities' => ['task_types' => ['Text to Image'], 'upstream' => 'MiniMax', 'async' => true],
                 'is_active' => true, 'sort_order' => 0, 'min_plan' => null,
             ],
             [
-                // Segundo motor via CLI BRIDGE — o agente `cursor` tem tool de geração de
-                // imagem. Validado na VPS em 2026-07-20 (PNG 1536x1024 real).
-                //
-                // Diferenças pro mmx, que justificam ser um registro separado:
-                //   - t2i APENAS: não tem subject-ref, então não serve pra ancoragem de
-                //     personagem. O bridge recusa ref_urls com erro claro.
-                //   - é um AGENTE: não tem flag de saída; grava o arquivo no workdir do job
-                //     e o bridge varre atrás dele (imgAdapter.discover).
-                //   - LENTO: 110-145s por imagem (medido em prod), contra ~5-20s do mmx. Por isso
-                //     `async: true` — passa pelo GenerateImageJob em vez do caminho síncrono,
-                //     senão o Cloudflare corta em ~100s com 524 e o usuário vê erro numa imagem
-                //     que na verdade foi gerada e salva.
-                //
-                // Custo marginal zero (mesma conta de assinatura) — por isso cost_credits
-                // acompanha o mmx. ⚠️ Divide o mesmo BRIDGE_CONCURRENCY: dois motores no
-                // mesmo semáforo, a fila é comum.
-                'slug' => 'img-cli-cursor', 'display_name' => 'cursor', 'kind' => 'image',
+                // Segundo motor via CLI BRIDGE — o agente `cursor`
+                'slug' => 'img-cli-cursor', 'display_name' => 'Cursor (Rascunho Rápido · Assinatura)', 'kind' => 'image',
                 'subtype' => 'text_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'cursor',
                 'cost_credits' => 2, 'cost_basis_micro' => 0,
                 'capabilities' => ['task_types' => ['Text to Image'], 'async' => true],
                 'is_active' => true, 'sort_order' => 1, 'min_plan' => null,
             ],
+            // Modelos KIE.ai (Imagem & Edição)
             [
-                // HIGGSFIELD via CLI BRIDGE (2026-08-01, pedido do Luciano: Higgsfield como
-                // opção de IA ao lado do KIE). CLI oficial `higgsfield` no host (OAuth PKCE,
-                // conta de assinatura Plus → custo marginal zero, mesma régua do mmx).
-                // job_type nano_banana_flash (Nano Banana 2) FIXO no adapter do bridge —
-                // t2i E i2i (--image-references), com 4:5 NATIVO (o mmx degrada pra 3:4).
-                // Medido ~52s/imagem no bridge → async (mesma regra dos 100s do Cloudflare).
-                // ⚠️ Requisito no host: higgsfield auth login + workspace set (docs/PLANO-CLI-IMAGE-BRIDGE.md).
-                'slug' => 'img-higgsfield-nano2', 'display_name' => 'Nano Banana 2 (Higgsfield)', 'kind' => 'image',
-                'subtype' => 'text_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'higgsfield',
-                'cost_credits' => 2, 'cost_basis_micro' => 0,
-                'capabilities' => ['task_types' => ['Text to Image', 'Image to Image'], 'upstream' => 'Higgsfield', 'async' => true],
-                'is_active' => true, 'sort_order' => 2, 'min_plan' => null,
+                'slug' => 'img-kie-ideogram-2', 'display_name' => 'Ideogram 2.0 (Design Gráfico & Tipografia)', 'kind' => 'image',
+                'subtype' => 'text_to_image', 'provider' => 'kie', 'provider_model_id' => 'ideogram/v2',
+                'cost_credits' => 7, 'cost_basis_micro' => 35000,
+                'capabilities' => [
+                    'task_types' => ['Text to Image'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => ['aspect_field' => 'aspect_ratio', 'extra' => ['style_type' => 'DESIGN']],
+                ],
+                'is_active' => true, 'sort_order' => 4,
             ],
             [
-                // Soul 2.0 — o modelo-assinatura da Higgsfield pra retrato/realismo editorial.
-                // Mesmo bridge/conta do nano2; registro separado porque é OUTRO look (não é
-                // tier do mesmo modelo) e o cliente escolhe pelo resultado, não pelo preço.
-                'slug' => 'img-higgsfield-soul', 'display_name' => 'Soul 2.0 (Higgsfield)', 'kind' => 'image',
-                'subtype' => 'text_to_image', 'provider' => 'cli-bridge', 'provider_model_id' => 'higgsfield-soul',
-                'cost_credits' => 2, 'cost_basis_micro' => 0,
-                'capabilities' => ['task_types' => ['Text to Image', 'Image to Image'], 'upstream' => 'Higgsfield', 'async' => true],
-                'is_active' => true, 'sort_order' => 3, 'min_plan' => null,
+                'slug' => 'img-kie-flux-pro', 'display_name' => 'FLUX 1.1 Pro (Fotorrealismo Ultra & Detalhes)', 'kind' => 'image',
+                'subtype' => 'text_to_image', 'provider' => 'kie', 'provider_model_id' => 'black-forest-labs/flux-1.1-pro',
+                'cost_credits' => 8, 'cost_basis_micro' => 40000,
+                'capabilities' => [
+                    'task_types' => ['Text to Image'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => ['aspect_field' => 'aspect_ratio'],
+                ],
+                'is_active' => true, 'sort_order' => 5,
             ],
-
+            [
+                'slug' => 'img-kie-imagen-3', 'display_name' => 'Imagen 3.0 (Iluminação Rica & Composição)', 'kind' => 'image',
+                'subtype' => 'text_to_image', 'provider' => 'kie', 'provider_model_id' => 'google/imagen-3',
+                'cost_credits' => 8, 'cost_basis_micro' => 40000,
+                'capabilities' => [
+                    'task_types' => ['Text to Image'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => ['aspect_field' => 'aspect_ratio'],
+                ],
+                'is_active' => true, 'sort_order' => 6,
+            ],
+            [
+                'slug' => 'edit-kie-upscale', 'display_name' => 'Topaz 4K HDR (Restauração e Super-Resolução)', 'kind' => 'image',
+                'subtype' => 'image_to_image', 'provider' => 'kie', 'provider_model_id' => 'topaz/image-upscale',
+                'cost_credits' => 20, 'cost_basis_micro' => 100000,
+                'capabilities' => [
+                    'task_types' => ['Image Upscale'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => ['image_field' => 'image', 'extra' => ['upscale_factor' => 2]],
+                ],
+                'is_active' => true, 'sort_order' => 8,
+            ],
+            [
+                'slug' => 'edit-kie-remove-bg', 'display_name' => 'Remove Background Ultra (Recorte & Transparência KIE)', 'kind' => 'image',
+                'subtype' => 'image_to_image', 'provider' => 'kie', 'provider_model_id' => 'bria/remove-background',
+                'cost_credits' => 4, 'cost_basis_micro' => 20000,
+                'capabilities' => [
+                    'task_types' => ['Remove Background'], 'upstream' => 'KIE', 'async' => true,
+                    'kie' => ['image_field' => 'image'],
+                ],
+                'is_active' => true, 'sort_order' => 9,
+            ],
             // ---------------- ÁUDIO ----------------
             [
-                // Narração/TTS como modelo de catálogo (qualidade = bitrate do MP3, tiers em
-                // capabilities.elevenlabs.qualities — ver migration audio_narration_model_tiers).
-                // padrao (128k) = comportamento/preço históricos; hd (192k) = tier novo.
-                'slug' => 'audio-narracao', 'display_name' => 'Narração', 'kind' => 'audio',
+                'slug' => 'audio-narracao', 'display_name' => 'ElevenLabs (Voz HD · Emoção)', 'kind' => 'audio',
                 'subtype' => 'text_to_speech', 'provider' => 'elevenlabs', 'provider_model_id' => 'eleven_multilingual_v2',
                 'cost_credits' => 1, 'cost_basis_micro' => 30000, // ~US$0,03/narração de cena
                 'capabilities' => ['task_types' => ['Text to Speech'], 'elevenlabs' => [
@@ -235,31 +316,35 @@ class CurrentModelsSeeder extends Seeder
                 'is_active' => true, 'sort_order' => 0,
             ],
             [
-                // 🎙️ NARRAÇÃO HIGGSFIELD via CLI BRIDGE (2026-08-02) — job_type text2speech_v2 FIXO
-                // no adapter (endpoint POST /v1/generate-audio). Alternativa de assinatura à
-                // audio-narracao (ElevenLabs API paga): mesma função, outra conta.
-                //
-                // MEDIDO ponta a ponta pelo bridge em 2026-08-02: texto em PT (60 chars) → mp3
-                // 149 kbps, 5,26s de áudio, em 5,3s de parede. Síncrono cabe folgado.
-                // ⚠️ O áudio saiu com a voz preset "John" e NINGUÉM OUVIU ainda — o que está
-                // provado é que o mp3 é válido e tem a duração certa, não que a prosódia em PT
-                // esteja boa. Antes de virar padrão de narração, escutar. Se a voz não servir pro
-                // PT, trocar o voice_id (higgsfield voices list) ou o job_type pro
-                // inworld_text_to_speech, que tem vozes PT nomeadas ("Heitor", "Maitê").
-                //
-                // ⚠️ PREÇO — custo real medido: 0,15 crédito HF por narração curta. Na mesma
-                // equivalência do vídeo (US$0,02/créd HF) dá US$0,003 ⇒ 0,6 crédito Reachyn, abaixo
-                // do piso de 1 do bucket 'audio' no UsageService. Adotado cost_credits = 1: igual à
-                // audio-narracao, nunca menos que o custo.
-                'slug' => 'audio-higgsfield-tts', 'display_name' => 'Narração (assinatura)', 'kind' => 'audio',
-                'subtype' => 'text_to_speech', 'provider' => 'cli-bridge', 'provider_model_id' => 'higgsfield-tts',
-                'cost_credits' => 1, 'cost_basis_micro' => 3000, // US$0,003 = 0,15 créd HF × US$0,02
-                'capabilities' => ['task_types' => ['Text to Speech'], 'upstream' => 'Higgsfield',
+                'slug' => 'audio-mmx-tts', 'display_name' => 'MiniMax TTS (Voz Rápida · Assinatura)', 'kind' => 'audio',
+                'subtype' => 'text_to_speech', 'provider' => 'cli-bridge', 'provider_model_id' => 'mmx-tts',
+                'cost_credits' => 1, 'cost_basis_micro' => 0,
+                'capabilities' => ['task_types' => ['Text to Speech'], 'upstream' => 'MiniMax',
                     'max_chars' => 10000],
-                // ⚠️ INATIVO pelo mesmo motivo do vídeo: não existe cliente de áudio via bridge
-                // no engine ainda (provider/speech só fala ElevenLabs). Ativar no Filament quando
-                // o roteamento estiver no ar.
-                'is_active' => false, 'min_plan' => null, 'sort_order' => 1,
+                'is_active' => true, 'min_plan' => null, 'sort_order' => 1,
+            ],
+
+            // ---------------- TEXTO ----------------
+            [
+                'slug' => 'txt-google-flash', 'display_name' => 'Gemini 3.8 Flash (Roteiro e Pesquisa Profunda)', 'kind' => 'text',
+                'subtype' => 'chat', 'provider' => 'google', 'provider_model_id' => 'gemini-3.8-flash',
+                'cost_credits' => 1, 'cost_basis_micro' => 1000,
+                'capabilities' => ['task_types' => ['Text Generation'], 'upstream' => 'Google'],
+                'is_active' => true, 'min_plan' => null, 'sort_order' => 0,
+            ],
+            [
+                'slug' => 'txt-cursor', 'display_name' => 'Cursor Agent (Criação de Conteúdo · Roteiro)', 'kind' => 'text',
+                'subtype' => 'chat', 'provider' => 'cli-bridge', 'provider_model_id' => 'cursor',
+                'cost_credits' => 2, 'cost_basis_micro' => 0,
+                'capabilities' => ['task_types' => ['Text Generation'], 'upstream' => 'Cursor'],
+                'is_active' => true, 'min_plan' => null, 'sort_order' => 1,
+            ],
+            [
+                'slug' => 'txt-rapido', 'display_name' => 'MiniMax (Texto Rápido · Síntese)', 'kind' => 'text',
+                'subtype' => 'chat', 'provider' => 'cli-bridge', 'provider_model_id' => 'mmx',
+                'cost_credits' => 1, 'cost_basis_micro' => 0,
+                'capabilities' => ['task_types' => ['Text Generation'], 'upstream' => 'MiniMax'],
+                'is_active' => true, 'min_plan' => null, 'sort_order' => 2,
             ],
         ];
 

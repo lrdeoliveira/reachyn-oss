@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\Tenant;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateVideoJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     public int $timeout = 1300;
@@ -43,6 +45,7 @@ class GenerateVideoJob implements ShouldQueue
         public ?int $costCredits = null, // custo em créditos do modelo escolhido (null = custo fixo por tipo)
         public string $mediaKind = 'video', // tipo do item na galeria: 'video' (default) | 'audio' (música)
         public int $effectCount = 0,        // F1: transições/efeitos cobrados no controller (estornados aqui em falha)
+        public ?string $modelName = null,   // display_name do motor — vai pro item pra Galeria mostrar quem gerou
     ) {}
 
     public function handle(UsageService $usage): void
@@ -54,8 +57,23 @@ class GenerateVideoJob implements ShouldQueue
             return;
         }
 
+        // GIF sem imagem (2026-12-10): gera o QUADRO primeiro, com o modelo de imagem escolhido,
+        // e anima esse quadro. Falhou o quadro = estorna e para, sem cair no texto→vídeo.
+        $payload = $this->payload;
+        if (isset($payload['_quadro'])) {
+            $quadro = EngineClient::make(600)->post('/v1/image', $payload['_quadro'])->json('url');
+            unset($payload['_quadro']);
+            if (! is_string($quadro) || $quadro === '') {
+                Log::warning('GenerateVideoJob: o quadro do GIF não saiu', ['draft' => $this->draftId]);
+                $this->refund($usage);
+
+                return;
+            }
+            $payload['imageUrl'] = $quadro;
+        }
+
         $res = EngineClient::make(1200)
-            ->post($this->endpoint, $this->payload);
+            ->post($this->endpoint, $payload);
 
         $url = $this->engineUrlOrRetry($res, 'GenerateVideoJob', ['draft' => $this->draftId]);
         if ($url === '') {
@@ -64,9 +82,24 @@ class GenerateVideoJob implements ShouldQueue
             return;
         }
 
+        // Cancelado enquanto gerava: o clipe chegou, mas o usuário desistiu. Não entra na galeria e a cota volta.
+        if ($this->canceladaPeloUsuario()) {
+            $this->refund($usage);
+
+            return;
+        }
+
         // Anexa a mídia à galeria do rascunho (mesmo formato do attach síncrono). mediaKind = 'video'
         // por padrão; 'audio' para música (a galeria renderiza com <audio controls>).
         $item = ['id' => Draft::mediaId(), 'kind' => $this->mediaKind, 'url' => $url, 'style' => $this->style, 'platforms' => array_values($this->platforms)];
+        // Quem gerou: a imagem já gravava (GenerateImageJob); o vídeo saía sem, e a Galeria ficava
+        // sem a etiqueta do motor justamente no item mais caro.
+        if ($this->modelName !== null && $this->modelName !== '') {
+            $item['model'] = $this->modelName;
+        }
+        // Ficha técnica (tamanho, proporção, duração, fps, peso) medida no ffmpeg-service. Best-effort:
+        // serviço fora do ar = item entra sem ficha, nunca derruba a geração que já deu certo.
+        $item += Draft::probeMeta($url);
         $d->update(['media' => array_merge($d->media ?? [], [$item])]);
     }
 

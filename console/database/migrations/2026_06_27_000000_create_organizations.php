@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 
 // FASE O1 — camada de ORGANIZAÇÃO acima do Tenant. A Organização passa a ser a dona do BILLING
 // (assinatura Cashier + créditos) e dos USUÁRIOS; o Tenant vira uma MARCA/unidade dentro da org
-// (conexões/perfis/conteúdo próprios, billing compartilhado da org). Decisão Luciano 2026-06-27.
+// (conexões/perfis/conteúdo próprios, billing compartilhado da org). Decisão dono 2026-06-27.
 //
 // Esta migração é ADITIVA + backfill: cria organizations, adiciona organization_id em
 // tenants/users/subscriptions/credit_transactions, e migra cada tenant atual → 1 org-de-um

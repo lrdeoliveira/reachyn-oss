@@ -95,9 +95,18 @@ func testProvider(ctx context.Context, provider, key string) error {
 	case "elevenlabs":
 		return speech.New(key).Ping(ctx)
 	case "google":
-		return video.New(key).PingGoogle(ctx)
+		if err := video.New(key).PingGoogle(ctx); err == nil {
+			return nil
+		}
+		return llm.New("", "", llm.LLMConfig{}).WithGoogle(key, "", "").PingGoogle(ctx)
 	case "magnific":
 		return image.New("").WithMagnific(key).PingMagnific(ctx)
+	case "heygen":
+		return video.New("").WithHeygen(key).PingHeygen(ctx)
+	case "higgsfield":
+		return video.New("").WithHiggsfield(key).PingHiggsfield(ctx)
+	case "kie":
+		return video.New("").WithKie(key).PingKie(ctx)
 	case "spriterrific":
 		// 🐛 `pingSprite` existia desde a integração e NUNCA foi chamado — o switch não tinha o
 		// caso, então "Testar" numa chave de sprites caía no default "provedor desconhecido".

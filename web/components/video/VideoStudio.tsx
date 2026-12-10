@@ -20,14 +20,46 @@
 // ⚠️ Precedente seguido: a aba Movies absorvendo a aba Filme (a69638e) — a rota velha vira
 // redirect 307 (/vox → /video), o componente legado é DELETADO e o SideNav fica com um item só.
 
+import dynamic from "next/dynamic";
+import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
 import { useEffect, useRef, useState } from "react";
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { Console, sfetch, type GenModelInfo } from "@/lib/api";
 import { useJobs } from "@/lib/jobs";
 import { SceneCard, type VoxBeat } from "@/components/video/SceneCard";
 import { cartaoGrade } from "@/components/roteiro/cartaoCena";
 import { EscolherImagem } from "@/components/EscolherImagem";
+import { AbasCriar } from "@/components/AbasCriar";
 import { EstiloLegenda, useEstiloLegenda, legendaPayload } from "@/components/EstiloLegenda";
-import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor } from "@/lib/motor";
+import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor, rotuloModelo } from "@/lib/motor";
+import { BarraEstilo, categoriaDe, useGruposEstilo } from "@/components/video/BarraEstilo";
+import { EscaletaPanel } from "@/components/escaleta/EscaletaPanel";
+import { ESTILO_VOX_SEL, resolverEstilo, type EstiloGrupo } from "@/lib/estilos";
+import { doPlano, salvarAgora } from "@/lib/roteiro";
+import { emOrdem } from "@/lib/ordem";
+import { AudioLines, Captions, Clapperboard, Clock, Cpu, Film, Gem, Image as ImageIcon, ImagePlus, Languages, Link2, Mic, Music, Palette, PenLine, Ratio, Sparkles, UserRound } from "lucide-react";
+import { Campo, Etapa, GRADE, ICONE_CARD, SEL, INP } from "@/components/ui/Etapas";
+import { gruposDeModelo } from "@/lib/gruposModelo";
+import { NarradorSeletor } from "@/components/NarradorSeletor";
+import { CameraLenteCampos } from "@/components/CameraLenteCampos";
+import { CAMERA_LENTE_VAZIA, textoCameraLente, type CameraLente } from "@/lib/cameraLente";
+import { confirmar } from "@/components/ui/Dialogo";
+
+// O canvas de cenas (React Flow) é pesado e só roda no navegador: carrega sob demanda, quando o
+// cliente abre o painel na etapa Montar vídeo.
+const RoteiroCanvas = dynamic(() => import("@/components/roteiro/RoteiroCanvas").then((m) => m.RoteiroCanvas), {
+  ssr: false, loading: () => <p className="txt" style={{ color: "var(--muted)" }}>Carregando o canvas…</p>,
+});
+
+// 🎬 ETAPAS da aba Vídeo (ordem do dono, 2026-12-07): Estilo e direção (barra fixa no topo) →
+// Roteiro → Storyboard → Montar vídeo → Filme.
+type Etapa = "roteiro" | "storyboard" | "montar" | "filme";
+const ETAPAS: { id: Etapa; rotulo: string; dica: string }[] = [
+  { id: "roteiro", rotulo: "1 · Roteiro", dica: "O tema, as falas e as fichas (quem, onde, com o quê)" },
+  { id: "storyboard", rotulo: "2 · Storyboard", dica: "Um quadro por cena — você aprova antes de animar" },
+  { id: "montar", rotulo: "3 · Montar vídeo", dica: "Anima os quadros aprovados e monta o filme" },
+  { id: "filme", rotulo: "4 · Filme", dica: "Resultado, texto de publicação e Galeria" },
+];
 
 // Um capítulo do roteiro, como o engine devolve e aceita de volta (/v1/beats). Mesmo shape que o
 // StudioController::voxBeatsFrom aceita — campo novo do beat entra LÁ também, sempre.
@@ -38,17 +70,17 @@ import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor } from "@/lib/motor";
 // O TIPO mora no cartão (SceneCard), que é quem o edita campo a campo.
 
 // 🎙️ Uma voz do provedor, como GET /api/studio/voices devolve (engine /v1/voices → speech.Voice).
-type Voz = { id: string; name: string; gender?: string; accent?: string; language?: string; category?: string };
+export type Voz = { id: string; name: string; gender?: string; accent?: string; language?: string; category?: string };
 
 // Rótulo do narrador na lista: nome + o que distingue uma voz da outra (gênero/sotaque).
-const rotuloVoz = (v: Voz) => {
+export const rotuloVoz = (v: Voz) => {
   const extra = [v.gender, v.accent].map((s) => (s || "").trim()).filter(Boolean).join(" · ");
   return extra ? `${v.name} (${extra})` : v.name;
 };
 
 // Mesmo draft compartilhado do Studio: a peça do Vox continua anexando ao rascunho corrente,
 // como fazia quando era card — mudar isso agora quebraria o caminho galeria→legenda→publicação.
-const DRAFT_KEY = "reachyn_draft";
+export const DRAFT_KEY = "reachyn_draft";
 
 // ── Presets das três seções opcionais ────────────────────────────────────────────────────────
 // O item "(padrão)" tem valor VAZIO de propósito: vazio = o padrão Vox do engine, intacto.
@@ -66,33 +98,25 @@ const PRESETS_ESTILO: [string, string][] = [
   ["Colagem de papel (padrão)", ""],
   ["Paper diorama sépia", "Sepia-toned paper diorama worlds built from aged newspaper: cut-out figures with black censor bars over the eyes, letterpress typography texture on objects, warm sepia and ink-black palette, vintage archival newsprint atmosphere."],
 ];
+// Prontos do estilo COMUM (fora do Vox), 2026-12-10, pedido do dono: "não podemos misturar os dois
+// estilos". Antes o campo mostrava os prontos do Vox (colagem de papel) em qualquer estilo.
+const PRESETS_ESTILO_COMUM: [string, string][] = [
+  ["Nenhum (só o estilo escolhido)", ""],
+  ["Luz dourada", "Golden hour sunlight, warm low-angle light, soft long shadows, gentle lens flare, rich warm highlights."],
+  ["Noir", "High-contrast film noir lighting, deep shadows, hard side light, moody desaturated tones, subtle haze."],
+  ["Cores vivas para redes", "Vibrant saturated colors, bright clean lighting, crisp high detail, punchy contrast made for social feeds."],
+  ["Documental", "Natural available light, handheld documentary feel, authentic textures, muted realistic color, no stylization."],
+  ["Película 35 mm", "Shot on 35mm film, fine organic grain, soft halation on highlights, slightly faded blacks, natural skin tones."],
+];
 const PRESETS_DIRECAO: [string, string][] = [
   ["Stop-motion flat lay (padrão)", ""],
   ["Documentário observacional", "Observational documentary pacing: slow, smooth dolly-like drift of the paper elements, long contemplative takes, gentle and unhurried motion — nothing snaps or pops, everything glides."],
 ];
 
-// 🎨 ESTILO da peça — o seletor que unificou as duas abas.
-//
-// "vox" é o PRESET editorial (colagem de papel, motor próprio, segmentação própria, tipografia
-// própria); as outras chaves são as EXATAS que o engine reconhece em content.videoStyleDirective
-// — fora desta lista o engine não aplica diretriz nenhuma, então o seletor não inventa opção.
-const ESTILO_VOX = "vox";
-const ESTILOS: [string, string][] = [
-  [ESTILO_VOX, "📰 Vox — colagem de papel (jornalismo explicativo)"],
-  ["", "Sem estilo"],
-  ["cinematografico", "Cinematográfico"],
-  ["dinamico", "Dinâmico"],
-  ["documental", "Documental"],
-  ["slowmotion", "Câmera lenta"],
-  ["aereo", "Aéreo (drone)"],
-  ["timelapse", "Timelapse"],
-  ["noir", "Noir"],
-  ["vintage", "Vintage"],
-  ["cyberpunk", "Cyberpunk"],
-  ["anime", "Anime"],
-  ["3d", "3D animado"],
-  ["vlog", "Vlog (POV)"],
-];
+// 🎨 ESTILO da peça: vem do CATÁLOGO ÚNICO (/api/estilos?kind=video — o mesmo do Clipe rápido), pela
+// barra do topo (BarraEstilo). "Vox" é o item `formato-vox` da família Formato: escolhê-lo liga o
+// PRESET editorial (motor próprio, segmentação, tipografia); qualquer outro item segue o caminho
+// genérico, com a técnica escolhida ao lado.
 
 // Persona de vídeo = direção de estilo escrita por você na aba Prompts (kind=video). Veio da aba
 // Vídeo antiga junto com o seletor de Cor (presets "🎨 Cor:" do catálogo de imagem).
@@ -117,7 +141,7 @@ const DURACOES_VOX = ["6", "8"];
 // Mudou a régua no Go? Muda aqui e no PHP junto — são as três metades da mesma verdade.
 const CHARS_POR_SEG = 12.2;
 const RESPIRO_SEG = 0.6;
-const tetoChars = (dur: number) => Math.max(0, Math.floor((dur - RESPIRO_SEG) * CHARS_POR_SEG));
+export const tetoChars = (dur: number) => Math.max(0, Math.floor((dur - RESPIRO_SEG) * CHARS_POR_SEG));
 
 // Tamanho do script de um beat, medido como o TTS mede (sem espaço em branco nas pontas).
 const tamScript = (s: string) => (s || "").trim().length;
@@ -132,7 +156,7 @@ const intervalo = (i: number, dur: number) => `${mmss(i * dur)}–${mmss((i + 1)
 // texto (1+ linhas)`, separado por linha em branco. Só o TEXTO interessa aqui: os tempos do
 // arquivo externo são do vídeo de origem, e na montagem quem manda é o início da CENA (o
 // ffmpeg-service ancora cada fala em anchor_voice_starts). Fora do formato, cai no TXT.
-function parseSRT(txt: string): string[] {
+export function parseSRT(txt: string): string[] {
   return txt
     .replace(/\r/g, "")
     .split(/\n\s*\n/)
@@ -156,19 +180,19 @@ const PLATFORM_LABEL: Record<string, string> = {
 // ── Design system da casa (app/globals.css) ──────────────────────────────────────────────────
 // Esta tela nasceu com estilos inline próprios (moldura de card copiada na mão, borda azul
 // #38bdf8, aviso de saldo em rgba vermelho solto, campos com `background: transparent` e
-// `var(--fg)` — token que NEM EXISTE). Resultado: a /vox não parecia irmã da /galeria ou da
+// `var(--text)` — token que NEM EXISTE). Resultado: a /vox não parecia irmã da /galeria ou da
 // /publicar. Agora a casca vem das CLASSES prontas (.card/.body/.acts, .btn/.btn.ok/.btn.edit,
 // .chip, .err, .empty, .txt, .h1/.sub) e o que sobra de inline usa SÓ tokens — zero hex cru.
 //
 // `inp` é o mesmo campo do compositor de posts (components/publicar/NovoPost.tsx): o app não tem
 // classe de formulário no globals.css, e repetir a MESMA constante é o padrão já adotado nas
 // telas do (dash). `sel`/`ta` são ele com o ajuste do controle.
-const inp = { width: "100%", background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 11px", fontSize: ".9rem" } as const;
-const sel = { ...inp, width: "auto" } as const;
-const ta = { ...inp, resize: "vertical" } as const;
-const lbl = { color: "var(--muted)", fontSize: ".78rem" } as const;
+const inp = INP;
+export const sel = { ...SEL, width: "auto" } as const;
+export const ta = { ...inp, resize: "vertical" } as const;
+export const lbl = { color: "var(--muted)", fontSize: ".78rem" } as const;
 // Área de arrastar/escolher arquivo — mesma do NovoPost (tokens, sem hex).
-const dropzone = { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 7, padding: "26px 18px", border: "1px dashed var(--line2)", borderRadius: 12, background: "var(--bg2)", cursor: "pointer", textAlign: "center", transition: ".16s" } as const;
+export const dropzone = { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 7, padding: "26px 18px", border: "1px dashed var(--line2)", borderRadius: 12, background: "var(--bg2)", cursor: "pointer", textAlign: "center", transition: ".16s" } as const;
 
 // Uma seção opcional recolhível (ROTEIRO/ESTILO/DIREÇÃO): dropdown de presets que preenche o
 // campo + texto livre. Vazio = padrão Vox — a seção fechada não muda nada na peça.
@@ -200,22 +224,32 @@ function SecaoExtra({ titulo, dica, presets, valor, onChange, placeholder }: {
 export function VideoStudio() {
   const jobs = useJobs();
   const [conteudo, setConteudo] = useState("");
+  // 📚 Pesquisa do rascunho atual (palavra-chave) e se ela entra como base do roteiro (plano R1).
+  const [pesquisa, setPesquisa] = useState("");
+  const [usarPesquisa, setUsarPesquisa] = useState(true);
   const [beatsN, setBeatsN] = useState(6);
   const [aspect, setAspect] = useState("9:16");
-  // 🎨 ESTILO — o campo que unificou as abas. "vox" = preset editorial; qualquer outro = caminho
-  // genérico da aba Vídeo antiga (sem preset, com modelo/persona/cor/personagem escolhidos aqui).
-  const [estilo, setEstilo] = useState<string>(ESTILO_VOX);
+  // 🎬 Etapa aberta (Roteiro → Storyboard → Montar vídeo → Filme). `?etapa=` do endereço escolhe a
+  // de entrada (é como /escaleta e /roteiro, agora redirects, caem na etapa certa).
+  const [etapa, setEtapa] = useState<Etapa>("roteiro");
+  // 🎨 ESTILO E DIREÇÃO (barra do topo): Técnica | Categoria | Estilo do catálogo único. O Vox é o
+  // item `formato-vox` do catálogo — NÃO é mais o padrão ao abrir (decisão do dono, 2026-12-07).
+  const [estiloSel, setEstiloSel] = useState("");
+  const [tecnica, setTecnica] = useState("cinematografico");
+  const [catSel, setCatSel] = useState("");
+  const [catalogo, setCatalogo] = useState<EstiloGrupo[]>([]);
   // ⏱️ Duração da cena no estilo genérico (o Vox é 6s por doutrina, sem seletor).
   const [duracao, setDuracao] = useState("5");
   const [lang, setLang] = useState("pt-BR");
   // 🎬 Catálogo de motores de vídeo (só no genérico — o Vox tem motor próprio no servidor).
   const [models, setModels] = useState<GenModelInfo[]>([]);
   const [model, setModel] = useState("");
+  // Motor da IMAGEM do quadro (genérico). "" = o servidor escolhe o mais barato que aceita as referências.
+  const [imgModel, setImgModel] = useState("");
   const [quality, setQuality] = useState("");
   // Direção escrita (personas kind=video), paleta de cor e personagem da biblioteca — os três
   // vieram inteiros da aba Vídeo antiga.
   const [personas, setPersonas] = useState<Persona[]>([]);
-  const [personaId, setPersonaId] = useState("");
   const [cores, setCores] = useState<Persona[]>([]);
   const [corId, setCorId] = useState("");
   const [chars, setChars] = useState<{ id: number; name: string; base_url?: string | null }[]>([]);
@@ -224,6 +258,9 @@ export function VideoStudio() {
   // longform.go — `opt.refs()` é lido dentro do laço por beat). O rótulo diz isso: prometer
   // "imagem da primeira cena" seria mentir sobre o que o pipeline faz.
   const [imagemBase, setImagemBase] = useState("");
+  // 🔗 Continuidade entre cenas (só fora do Vox): o quadro inicial da cena 2+ é o final da anterior —
+  // plano-sequência, sem imagem extra. Padrão LIGADO; viaja com o storyboard (story.vox.encadear).
+  const [encadear, setEncadear] = useState(true);
   const [escolhendoBase, setEscolhendoBase] = useState(false);
   // Estilo da legenda QUEIMADA (só no genérico — o Vox tem a tipografia própria do formato).
   const [estiloLegenda, ajustarLegenda] = useEstiloLegenda();
@@ -240,18 +277,24 @@ export function VideoStudio() {
   // As três direções opcionais — vazias, a peça é o Vox padrão de sempre.
   const [roteiroExtra, setRoteiroExtra] = useState("");
   const [estiloExtra, setEstiloExtra] = useState("");
+  // 🎥 Câmera e lente do filme (só no estilo genérico: o Vox proíbe vocabulário de câmera).
+  const [camLente, setCamLente] = useState<CameraLente>(CAMERA_LENTE_VAZIA);
   const [direcaoExtra, setDirecaoExtra] = useState("");
   // Storyboard pra aprovar ANTES de gastar: null = ainda não pediu.
   const [beats, setBeats] = useState<VoxBeat[] | null>(null);
-  const [busy, setBusy] = useState<null | "storyboard" | "filme" | "montar" | "cena">(null);
+  const [busy, setBusy] = useState<null | "storyboard" | "gerartudo" | "montar" | "cena">(null);
+  // 🧩 Canvas de cenas (modo avançado da etapa Montar vídeo): aberto/fechado e a chave que o remonta
+  // quando o storyboard é enviado a ele.
+  const [canvasAberto, setCanvasAberto] = useState(false);
+  const [canvasKey, setCanvasKey] = useState(0);
+  const [escaletaAberta, setEscaletaAberta] = useState(false);
+  // 📚 Biblioteca de personagens (a mesma que o seletor da barra lê) ganhou rota própria no Vídeo.
   const [msg, setMsg] = useState<string | null>(null);
+  useRedeDeProtecao((m) => { setBusy(null); setMsg("❌ " + m); });
   // 💳 Saldo do provedor. null = não deu pra saber → não mostra nada (mostrar "0" sem ter
   // perguntado assusta à toa e ensina o cliente a ignorar o aviso).
   const [saldo, setSaldo] = useState<number | null>(null);
 
-  // 🎬 CENA A CENA (V2): quais índices estão gerando agora (valor = clip_url ANTES do disparo,
-  // pra detectar a troca — regerar substitui uma URL por outra, não "" por algo).
-  const [cenasGerando, setCenasGerando] = useState<Record<number, string>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -265,15 +308,20 @@ export function VideoStudio() {
   useEffect(() => {
     Console.videoModels()
       .then((r) => {
-        // Premium (premium) fora: sai por outro endpoint (/v1/veo), que não conhece storyboard nem
-        // preset — a mesma incompatibilidade que o servidor recusa explicitamente.
-        const list = (r.data ?? []).filter((m) => !m.premium).sort((a, b) => (a.cost_credits ?? 0) - (b.cost_credits ?? 0));
+        const list = (r.data ?? []).sort((a, b) => {
+          if (a.slug === "vid-premium") return -1;
+          if (b.slug === "vid-premium") return 1;
+          return 0;
+        });
         setModels(list);
-        if (list[0]) setModel(list[0].slug);
+        const padrao = list.find((m) => m.slug === "vid-premium") ?? list[0];
+        if (padrao) setModel(padrao.slug);
       })
       .catch(() => {});
     sfetch("/api/prompts?kind=video").then((r) => r.json())
       .then((d) => setPersonas(Array.isArray(d) ? d : [])).catch(() => {});
+    sfetch("/api/estilos?kind=video").then((r) => r.json())
+      .then((j) => { if (j?.ok) setCatalogo(j.grupos || []); }).catch(() => {});
     // Os presets de COR vivem no catálogo de imagem (é onde foram cadastrados), mas direção de
     // cor é texto de direção — vale igual pra vídeo. Reconhecidos pelo prefixo do título.
     sfetch("/api/prompts?kind=image").then((r) => r.json())
@@ -294,6 +342,21 @@ export function VideoStudio() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const e = new URLSearchParams(window.location.search).get("etapa");
+    if (e === "roteiro" || e === "storyboard" || e === "montar" || e === "filme") setEtapa(e);
+    if (new URLSearchParams(window.location.search).get("painel") === "canvas") setCanvasAberto(true);
+  }, []);
+
+  useEffect(() => {
+    const id = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
+    if (!id) return;
+    sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()).then((d) => {
+      const rs = d?.ok ? d.draft?.research : null;
+      if (rs && (rs.summary || rs.brief)) setPesquisa(String(d.draft?.keyword || "pesquisa do rascunho"));
+    }).catch(() => {});
+  }, []);
+
   // 💾 Restaura o storyboard salvo (story.vox) ao abrir: o fluxo cena a cena atravessa vários
   // requests e dias — sem isto, um F5 jogava fora o roteiro com cenas já pagas penduradas nele.
   useEffect(() => {
@@ -306,8 +369,17 @@ export function VideoStudio() {
       if (vox.tema) setConteudo(String(vox.tema));
       if (vox.aspect === "16:9" || vox.aspect === "9:16") setAspect(vox.aspect);
       if (vox.voice_id) setVoz(String(vox.voice_id));
-      if (vox.style) setEstilo(String(vox.style));
+      if (vox.style === "vox") setEstiloSel(ESTILO_VOX_SEL);
+      else {
+        if (vox.style) setTecnica(String(vox.style));
+        if (vox.estilo_id) setEstiloSel(`e:${vox.estilo_id}`);
+      }
+      if (Array.isArray(vox.char_ids) && vox.char_ids[0]) setCharId(String(vox.char_ids[0]));
+      if (vox.img_base) setImagemBase(String(vox.img_base));
+      if (vox.encadear === false) setEncadear(false);
+      setEtapa((e) => (e === "roteiro" && !new URLSearchParams(window.location.search).get("etapa") ? "storyboard" : e));
       if (vox.model) setModel(String(vox.model));
+      if (vox.image_model) setImgModel(String(vox.image_model));
       if (["5", "6", "8", "10"].includes(String(vox.duration))) setDuracao(String(vox.duration));
       // Só no Vox o `style_extra` é o TEXTO do campo; no genérico ele é a craft inteira
       // (persona + cor + texto livre), que recolocar no campo duplicaria a direção.
@@ -325,7 +397,21 @@ export function VideoStudio() {
   const clampBeats = (n: number) => Math.min(12, Math.max(2, Math.round(n) || 6));
 
   // ── Derivados do ESTILO — é o seletor que decide o pipeline inteiro ─────────────────────────
-  const ehVox = estilo === ESTILO_VOX;
+  const ehVox = estiloSel === ESTILO_VOX_SEL;
+  // Entrar ou sair do Vox limpa a direção extra: o texto escrito para um não vale no outro
+  // (colagem de papel no Cinematográfico, ou luz de cinema na colagem do Vox).
+  function trocarEstilo(v: string) {
+    if ((v === ESTILO_VOX_SEL) !== ehVox) { setEstiloExtra(""); setDirecaoExtra(""); }
+    setEstiloSel(v);
+  }
+  const gruposEstilo = useGruposEstilo(catalogo, personas);
+  const categoria = categoriaDe(gruposEstilo, estiloSel, catSel);
+  // O que o engine entende: "vox" liga o preset; senão é a técnica (slug de vídeo) escolhida.
+  const estilo = ehVox ? "vox" : tecnica;
+  // Estilo do catálogo (e:<id>) → id que o servidor resolve; persona do cliente (p:<id>) → o TEXTO
+  // dela entra na direção composta (craftGenerico). Vox não manda estilo_id (é o preset).
+  const estiloResolvido = resolverEstilo(estiloSel, catalogo, tecnica);
+  const personaDoEstilo = estiloSel.startsWith("p:") ? personas.find((x) => String(x.id) === estiloSel.slice(2))?.content : undefined;
   // Duração da cena: 6s fixos no Vox (doutrina do formato), o seletor nos outros estilos.
   // No Vox a escolha é 6 ou 8; qualquer outro valor (o "5" do genérico, por exemplo) volta pra
   // doutrina do formato em vez de virar clipe com teto de fala errado.
@@ -338,9 +424,10 @@ export function VideoStudio() {
   // que vai no filme inteiro E que é salvo com o storyboard pra a cena avulsa reusar — se os dois
   // divergirem, a cena regerada sai com outra cara no meio da peça.
   const craftGenerico = [
-    personas.find((x) => String(x.id) === personaId)?.content,
+    personaDoEstilo,
     cores.find((x) => String(x.id) === corId)?.content,
     estiloExtra.trim() || undefined,
+    textoCameraLente(camLente) || undefined,
   ].filter(Boolean).join("\n\n");
 
   // ✅ Escreve SÓ o storyboard (texto, barato) pra revisão. Não gera imagem nem clipe.
@@ -356,17 +443,23 @@ export function VideoStudio() {
           // ilustrações por beat); qualquer outro cai na segmentação genérica de sempre.
           style: estilo || "", duration: String(durCena),
           ...(roteiroExtra.trim() ? { script_rules: roteiroExtra.trim() } : {}),
+          textModel: modeloEscolhido("text") || undefined,
+          // 📚 Pesquisa do rascunho como base factual do roteiro (só se o cliente deixou marcado).
+          ...(usarPesquisa && pesquisa ? { draftId: Number(localStorage.getItem(DRAFT_KEY)) } : {}),
         }),
       });
       const d = await r.json();
       if (!d.ok) { setMsg("❌ " + d.error); return; }
+      const semLastro: string[] = Array.isArray(d.fatos_sem_lastro) ? d.fatos_sem_lastro : [];
       const novos = d.beats as VoxBeat[];
       setBeats(novos);
       // 💾 Persiste já: storyboard novo derruba clip_url de cena cujo texto mudou (regra do
       // servidor) e sobrevive a F5. O retorno traz os beats com os clipes preservados.
       const salvo = await salvarStoryboard(novos);
       if (salvo) setBeats(salvo);
-      setMsg("✅ Storyboard pronto — leia, ajuste o que quiser e gere o filme (inteiro ou cena a cena).");
+      setMsg(semLastro.length
+        ? `⚠️ Storyboard pronto, mas confira os fatos: ${semLastro.slice(0, 4).map((x) => `“${x}”`).join(", ")} não ${semLastro.length > 1 ? "aparecem" : "aparece"} na pesquisa.`
+        : `✅ Storyboard pronto${d.com_pesquisa ? " com base na pesquisa" : ""} — leia, ajuste o que quiser e gere o filme (inteiro ou cena a cena).`);
     } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
   }
 
@@ -375,9 +468,9 @@ export function VideoStudio() {
     setBeats((bs) => bs && bs.map((b, k) => (k === i ? { ...b, [campo]: valor } : b)));
   }
 
-  // 💾 Salva o storyboard no rascunho (story.vox). O servidor preserva clip_url por índice
-  // quando o texto da cena não mudou — e derruba quando mudou (clipe de texto velho é mentira).
-  // Devolve os beats como ficaram salvos (com os clip_url que sobreviveram) ou null em erro.
+  // 💾 Salva o storyboard no rascunho (story.vox). O servidor preserva quadro/aprovação/clipe por
+  // índice quando o que os originou não mudou — e derruba quando mudou (quadro de ilustração
+  // velha é mentira). Devolve os beats como ficaram salvos ou null em erro.
   async function salvarStoryboard(bs: VoxBeat[]): Promise<VoxBeat[] | null> {
     const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
     const r = await sfetch("/api/studio/vox-storyboard", {
@@ -394,6 +487,14 @@ export function VideoStudio() {
         // cor + texto livre) — é o que a geração cena a cena lê de volta.
         vox_style_extra: ehVox ? estiloExtra.trim() : craftGenerico,
         vox_direction_extra: ehVox ? direcaoExtra.trim() : "",
+        // 🎬 O que o GERADOR ÚNICO de cena lê: o estilo do catálogo (a direção é resolvida no
+        // servidor pelo id), o personagem da biblioteca (trava de identidade + imagem de
+        // referência por cena) e a imagem base.
+        ...(!ehVox && estiloResolvido.estiloId ? { estilo_id: estiloResolvido.estiloId } : {}),
+        char_ids: !ehVox && charId ? [Number(charId)] : [],
+        img_base: !ehVox ? imagemBase : "",
+        image_model: !ehVox ? imgModel : "",
+        encadear: !ehVox ? encadear : true,
       }),
     });
     const d = await r.json();
@@ -402,82 +503,151 @@ export function VideoStudio() {
     return (d.vox?.beats as VoxBeat[]) ?? null;
   }
 
-  // 🎬 UMA cena (V2): salva o storyboard como está (edições contam) e manda gerar/regerar só o
-  // beat `i`. Custa 1 imagem + 1 clipe — a unidade de refazer deixou de ser a peça inteira.
   // 📏 Capítulos cujo script não cabe na cena (ver MAX_CHARS). Devolve os NÚMEROS visíveis na
   // tela (1-based), pra a mensagem apontar a linha que o usuário tem de mexer.
   const beatsEstourados = (bs: VoxBeat[]) =>
     bs.map((b, i) => (tamScript(b.script) > MAX_CHARS ? i + 1 : 0)).filter(Boolean);
 
-  async function gerarCena(i: number) {
+  // ── 🎬 GERADOR ÚNICO DE CENA — quadro → aprovar → animar ─────────────────────────────────────
+  // A cena é a unidade. Os três passos chamam o MESMO servidor (CenaController) que o "Gerar tudo"
+  // usa: não existe mais um pipeline de filme separado.
+
+  // Salva o storyboard como está (edições contam) e devolve o draftId — todo passo parte disto.
+  async function prepararCena(): Promise<string | null> {
+    if (!beats) return null;
+    const salvos = await salvarStoryboard(beats);
+    if (!salvos) return null;
+    setBeats(salvos);
+    return typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
+  }
+
+  async function chamarCena(rota: string, corpo: Record<string, unknown>, aviso: string): Promise<boolean> {
+    const draftId = await prepararCena();
+    if (!draftId) return false;
+    const r = await sfetch(`/api/studio/${rota}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draftId, ...corpo }),
+    });
+    const d = await r.json();
+    if (!d.ok) { setMsg("❌ " + (d.error ?? "Não foi possível gerar.")); void sincronizar(); return false; }
+    const avisos = Array.isArray(d.avisos) && d.avisos.length ? "\n⚠️ " + (d.avisos as string[]).join("\n⚠️ ") : "";
+    setMsg(aviso + avisos);
+    await sincronizar();
+    iniciarPolling();
+    return true;
+  }
+
+  async function gerarQuadro(i: number) {
+    if (!beats) return;
+    setBusy("cena"); setMsg(null);
+    try { await chamarCena("cena-quadro", { index: i }, `🖼️ Quadro da cena ${i + 1} em geração — aparece no cartão em instantes. Confira e aprove antes de animar.`); }
+    catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
+  }
+
+  async function aprovarQuadro(i: number, aprovado: boolean) {
+    setBusy("cena"); setMsg(null);
+    try {
+      const draftId = await prepararCena();
+      if (!draftId) return;
+      const r = await sfetch("/api/studio/cena-aprovar", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draftId, index: i, approved: aprovado }),
+      });
+      const d = await r.json();
+      if (!d.ok) return setMsg("❌ " + d.error);
+      setBeats((bs) => bs && bs.map((b, k) => (k === i ? { ...b, frame_ok: aprovado } : b)));
+    } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
+  }
+
+  async function animarCena(i: number) {
     if (!beats) return;
     // Barra ANTES de gastar: o engine corta o excesso e a cena sairia com a frase encurtada
     // sem o usuário saber. Aqui ele decide o que cortar — é o texto dele.
     if (tamScript(beats[i].script) > MAX_CHARS) {
-      return setMsg(`❌ Capítulo ${i + 1}: a frase tem ${tamScript(beats[i].script)} caracteres e só cabem ${MAX_CHARS} nos ${durCena}s da cena — encurte antes de gerar (senão a narração sai cortada no meio).`);
+      return setMsg(`❌ Capítulo ${i + 1}: a frase tem ${tamScript(beats[i].script)} caracteres e só cabem ${MAX_CHARS} nos ${durCena}s da cena — encurte antes de animar (senão a narração sai cortada no meio).`);
     }
     setBusy("cena"); setMsg(null);
+    try { await chamarCena("vox-cena", { index: i }, `🎬 Cena ${i + 1} em animação — o player aparece aqui quando ficar pronta (alguns minutos).`); }
+    catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
+  }
+
+  // 🚀 GERAR TUDO — NÃO é outro pipeline: enfileira as mesmas etapas, cena a cena, para o que está
+  // pendente (quadro → aprovação do lote → animação), com pré-voo de crédito do conjunto no
+  // servidor. Cena com quadro aguardando aprovação fica de fora (o cliente decide aquela).
+  async function gerarTudo() {
+    if (!beats) return setMsg("❌ Gere o storyboard antes.");
+    const fora = beatsEstourados(beats);
+    if (fora.length) {
+      return setMsg(`❌ ${fora.length === 1 ? "O capítulo" : "Os capítulos"} ${fora.join(", ")} ${fora.length === 1 ? "tem frase" : "têm frases"} maior${fora.length === 1 ? "" : "es"} que ${MAX_CHARS} caracteres — não cabe nos ${durCena}s da cena e a narração sairia cortada. Encurte antes de gerar tudo.`);
+    }
+    if (!(await confirmar("Gerar tudo: o lote gera os quadros (início e fim) de cada cena pendente, APROVA os quadros novos por você e anima cada uma, uma a uma. Quadros que você já gerou e ainda não aprovou ficam de fora. Para revisar quadro a quadro, use os botões de cada cena. Continuar?"))) return;
+    setBusy("gerartudo"); setMsg(null);
     try {
-      const salvos = await salvarStoryboard(beats);
-      if (!salvos) return;
-      setBeats(salvos);
-      const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
-      const r = await sfetch("/api/studio/vox-cena", {
+      const draftId = await prepararCena();
+      if (!draftId) return;
+      const r = await sfetch("/api/studio/cena-gerar-tudo", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId, index: i }),
+        body: JSON.stringify({ draftId }),
       });
       const d = await r.json();
-      if (!d.ok) return setMsg("❌ " + d.error);
-      setCenasGerando((g) => ({ ...g, [i]: salvos[i]?.clip_url ?? "" }));
-      setMsg(`🎬 Cena ${i + 1} em geração — o player aparece aqui quando ficar pronta (alguns minutos).`);
-      iniciarPollingCenas();
+      if (!d.ok) { setMsg("❌ " + d.error); return; }
+      const avisos = Array.isArray(d.avisos) && d.avisos.length ? "\n⚠️ " + (d.avisos as string[]).join("\n⚠️ ") : "";
+      setMsg(`🚀 ${d.message}${avisos}`);
+      await sincronizar();
+      if (d.enfileiradas > 0) iniciarPolling();
     } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
   }
 
-  // Polling das cenas em geração: relê o rascunho e troca o clip_url do beat quando o job grava.
-  // Um intervalo só pra todas as cenas — cada tick resolve as que ficaram prontas.
-  function iniciarPollingCenas() {
+  // Relê o rascunho e traz pra tela o que o SERVIDOR escreveu em cada cena (quadro, aprovação,
+  // clipe, geração em curso) — o texto que você está editando fica como está. Devolve se ainda
+  // há cena em geração.
+  // `null` = não deu para ler agora (rede, sessão): NÃO é "acabou". Quem chama decide o que fazer.
+  async function sincronizar(): Promise<boolean | null> {
+    const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
+    if (!draftId) return false;
+    const d = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    if (!d?.ok) return null;
+    const remotos = d.draft?.story?.vox?.beats as VoxBeat[] | null | undefined;
+    if (!remotos) return false;
+    setBeats((bs) => bs && bs.map((b, i) => (remotos[i]
+      ? { ...b, frame_url: remotos[i].frame_url, frame_b_url: remotos[i].frame_b_url, frame_fim_url: remotos[i].frame_fim_url, frame_encadeado: remotos[i].frame_encadeado, frame_ok: remotos[i].frame_ok, clip_url: remotos[i].clip_url, pendente: remotos[i].pendente ?? null }
+      : b)));
+    return remotos.some((b) => b.pendente && Date.now() / 1000 - Number(b.pendente.em) < 1500);
+  }
+
+  // Polling enquanto houver cena em geração. Um intervalo só pra todas; para quando nenhuma está
+  // pendente. Teto de ~40 min (um lote de várias cenas leva minutos por cena) — geração presa não
+  // deve pollar pra sempre (a mídia ainda entra na Galeria; só a atualização inline desiste).
+  function iniciarPolling() {
     if (pollRef.current) return; // já rodando
-    let n = 0;
+    let n = 0, falhas = 0, lendo = false;
     pollRef.current = setInterval(async () => {
+      if (lendo) return; // a leitura anterior ainda não voltou: não empilha outra
+      lendo = true;
       n++;
-      const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
-      if (!draftId) return;
-      const d = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
-      const remotos = (d?.ok ? d.draft?.story?.vox?.beats : null) as VoxBeat[] | null;
-      if (remotos) {
-        setCenasGerando((g) => {
-          const resto = { ...g };
-          let mudou = false;
-          for (const k of Object.keys(resto)) {
-            const i = Number(k);
-            const url = remotos[i]?.clip_url ?? "";
-            if (url && url !== resto[i]) {
-              delete resto[i];
-              mudou = true;
-              setBeats((bs) => bs && bs.map((b, j) => (j === i ? { ...b, clip_url: url } : b)));
-            }
-          }
-          if (mudou && Object.keys(resto).length === 0) setMsg("✅ Cena(s) pronta(s) — confira no player e monte o filme quando todas estiverem no ponto.");
-          if (Object.keys(resto).length === 0 && pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-          return resto;
-        });
-      }
-      // ~10 min de teto: geração presa não deve pollar pra sempre (o clipe ainda entra na
-      // Galeria se sair depois; só a atualização inline desiste).
-      if (n > 75 && pollRef.current) {
-        clearInterval(pollRef.current); pollRef.current = null;
-        setCenasGerando({});
-        setMsg("⏳ A cena está demorando — se ela sair, aparece na Galeria; tente recarregar a página em alguns minutos.");
+      const aindaGerando = await sincronizar().finally(() => { lendo = false; });
+      // Falha de leitura (rede caiu, sessão expirou) NÃO é "concluída": antes o laço parava aqui e
+      // a tela dizia "✅ Geração concluída" com as cenas ainda gerando. Segue tentando e avisa.
+      if (aindaGerando === null) {
+        falhas++;
+        if (falhas === 3) setMsg("⚠️ Sem resposta do servidor agora — a geração continua lá; sigo tentando atualizar esta tela.");
+        if (n <= 300) return;
+      } else falhas = 0;
+      if (!aindaGerando || n > 300) {
+        if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+        setMsg(aindaGerando !== false
+          ? "⏳ Está demorando — o que sair aparece na Galeria; recarregue a página em alguns minutos."
+          : "✅ Geração concluída — confira os quadros e os clipes e, quando todas as cenas estiverem no ponto, monte o vídeo.");
       }
     }, 8000);
   }
 
-  // 🎬 MONTAGEM FINAL do fluxo cena a cena: concatena as cenas PRONTAS na ordem do storyboard
-  // (mesmo /api/studio/vox-montar do montador de uploads). Trilha opcional = toggle 🎵 Música.
+  // 🎬 MONTAGEM FINAL (única): concatena as cenas PRONTAS na ordem do storyboard
+  // (/api/studio/vox-montar → /v1/filmassemble). Voz ancorada por cena + legenda + trilha; no Vox
+  // a legenda sai com a tipografia animada do formato.
   async function montarCenas() {
     const prontos = (beats ?? []).filter((b) => b.clip_url);
-    if (prontos.length < 2) return setMsg("❌ Gere ao menos 2 cenas antes de montar.");
+    if (prontos.length < 2) return setMsg("❌ Anime ao menos 2 cenas antes de montar.");
     setBusy("montar"); setMsg(null);
     try {
       const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
@@ -489,11 +659,9 @@ export function VideoStudio() {
       const r = await sfetch("/api/studio/vox-montar", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          draftId, clipUrls: prontos.map((b) => b.clip_url), aspect, music: musica,
-          // 🎙️ As cenas geradas aqui saem MUDAS (o /v1/voxscene não narra) — a voz entra na
-          // montagem, ancorada por cena, com a fala do próprio storyboard. Antes este caminho
-          // entregava um filme sem narração e sem legenda, e o cliente tinha de refazer a peça
-          // inteira pelo "Gerar Filme Completo" só pra ganhar a voz.
+          draftId, clipUrls: prontos.map((b) => b.clip_url), aspect, music: musica, style: estilo,
+          // 🎙️ As cenas saem MUDAS (o clipe não narra) — a voz entra na montagem, ancorada por
+          // cena, com a fala do próprio storyboard.
           ...(narracao
             ? {
                 narration: true,
@@ -509,240 +677,25 @@ export function VideoStudio() {
       if (!d.ok) return setMsg("❌ " + d.error);
       if (d.draftId && typeof window !== "undefined") localStorage.setItem(DRAFT_KEY, String(d.draftId));
       setMsg("🎬 Montando o filme com as cenas prontas — aparece na Galeria em alguns minutos.");
+      setEtapa("filme");
       jobs.registerJob({ type: "draft-media", draftId: Number(d.draftId || draftId), baseline: before, href: "/galeria", label: `🎬 Cenas — ${conteudo.slice(0, 40)}` });
     } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
   }
 
-  // 🎬 O caro: uma imagem + um clipe POR capítulo. Registra na Central de Tarefas e o resultado
-  // cai na Galeria (categoria Vox) — mesmo se o cliente sair desta tela.
-  async function gerarFilme() {
-    if (!conteudo.trim()) return setMsg("❌ Escreva o conteúdo antes de gerar.");
-    // 📏 Storyboard revisado: nenhum capítulo pode ir pro filme com frase maior que a cena.
-    // O filme inteiro é caro — descobrir a narração cortada no vídeo pronto é pagar duas vezes.
-    if (beats) {
-      const fora = beatsEstourados(beats);
-      if (fora.length) {
-        return setMsg(`❌ ${fora.length === 1 ? "O capítulo" : "Os capítulos"} ${fora.join(", ")} ${fora.length === 1 ? "tem frase" : "têm frases"} maior${fora.length === 1 ? "" : "es"} que ${MAX_CHARS} caracteres — não cabe nos ${durCena}s da cena e a narração sairia cortada no meio. Encurte antes de gerar o filme.`);
-      }
-    }
-    setBusy("filme"); setMsg(null);
-    try {
-      const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
-      // Baseline do job draft-media = nº de mídias ANTES do disparo (é como o JobCenter detecta
-      // a chegada da peça). Sem draft corrente, o servidor cria um → baseline 0.
-      let before = 0;
-      if (draftId) {
-        const rr = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
-        if (rr?.ok) before = (rr.draft.media || []).length;
-      }
-      const r = await sfetch("/api/studio/media", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          draftId, kind: "video",
-          prompt: conteudo, scenes: clampBeats(beatsN), aspect,
-          // ✅ Storyboard aprovado (quando houve revisão): o servidor PULA a segmentação e gera
-          // exatamente o que foi lido. Sem isto ele reescreveria e entregaria outra peça.
-          // Vale nos DOIS caminhos desde a unificação (o StudioController::media repassa `beats`
-          // fora do preset também — antes ficava dentro do `if preset === vox`).
-          ...(beats ? { beats } : {}),
-          // Toggles EXPLÍCITOS (o card antigo mandava os três true fixos): quem desliga a
-          // legenda perde a tipografia Vox — a tela avisa antes, o servidor obedece.
-          narration: narracao, music: musica, subtitles: legenda,
-          // 🎙️ Narrador escolhido. Vazio = a voz da conta (o servidor resolve o fallback e
-          // recusa id fora da allowlist do provedor).
-          ...(narracao && voz ? { voice_id: voz } : {}),
-          duration: String(durCena), lang,
-          // 📰 ESTILO VOX → preset editorial. O `preset` é o que faz o servidor trocar de uma vez
-          // segmentação, motor de imagem, linguagem visual, prompt de movimento e acabamento —
-          // e é ele que marca a peça como Vox na Galeria (o media() sobrescreve o style).
-          // 📰 SEM `model` no Vox de propósito: o formato tem MOTOR PRÓPRIO (VOX_VIDEO_SLUG).
-          ...(ehVox
-            ? {
-                preset: "vox",
-                // 🎨/🎥 Direções extras: o engine APENDA por cima do padrão do formato.
-                ...(estiloExtra.trim() ? { vox_style_extra: estiloExtra.trim() } : {}),
-                ...(direcaoExtra.trim() ? { vox_direction_extra: direcaoExtra.trim() } : {}),
-              }
-            : {
-                // 🎬 CAMINHO GENÉRICO — o que a aba Vídeo sempre fez: estilo + motor + direção
-                // escrita + paleta + personagem, SEM preset nenhum.
-                style: estilo,
-                ...(model ? { model } : {}),
-                ...(quality ? { quality } : {}),
-                // Direção + cor viram UM texto de persona (o engine recebe craft, não slug) —
-                // mesmo contrato do Filme e da aba Vídeo antiga.
-                ...(craftGenerico ? { persona: craftGenerico } : {}),
-                ...(charId ? { charIds: [Number(charId)] } : {}),
-                ...(imagemBase ? { imageUrl: imagemBase } : {}),
-                // Legenda queimada no visual escolhido (a tipografia Vox não existe fora do Vox).
-                ...(legenda ? legendaPayload(estiloLegenda) : {}),
-              }),
-        }),
-      });
-      const d = await r.json();
-      if (!d.ok) return setMsg("❌ " + d.error);
-      const did = d.draftId || draftId;
-      if (d.draftId && typeof window !== "undefined") localStorage.setItem(DRAFT_KEY, String(d.draftId));
-      setMsg((ehVox ? "📰" : "🎬") + " Montando o filme — leva alguns minutos. Ele aparece na Galeria quando ficar pronto; a Central de Tarefas (🔔 no topo) avisa.");
-      jobs.registerJob({ type: "draft-media", draftId: Number(did), baseline: before, href: "/galeria", label: `${ehVox ? "📰 Vox" : "🎬 Vídeo"} — ${conteudo.slice(0, 40)}` });
-    } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
-  }
-
-  // ── 🎬 MONTADOR — clipes prontos (gerados fora, ex.: Google Flow) → filme concatenado ──────
-  // Sobe os MP4s pro nosso storage (/api/studio/upload), ordena, e /api/studio/vox-montar
-  // concatena pelo MESMO caminho de montagem da aba Filme (/v1/filmassemble). O resultado cai
-  // na Galeria como peça Vox.
-  // Um clipe da fila: arquivo subido + a DURAÇÃO REAL medida nele + a FALA daquela cena.
-  type ClipeFila = { name: string; url: string; dur: number; script: string };
-  const [clipes, setClipes] = useState<ClipeFila[]>([]);
-  const [subindo, setSubindo] = useState(false);
-  const [montMusica, setMontMusica] = useState(false);
-  const [montMusicaDesc, setMontMusicaDesc] = useState("");
-  const [montAspect, setMontAspect] = useState("9:16");
-  const [montMsg, setMontMsg] = useState<string | null>(null);
-  // 🎙️ Montagem COMPLETA (2026-08-06): narração por cena + legenda, além da trilha. Antes o
-  // montador SÓ concatenava — quem exportava os clipes de fora (Google Flow etc.) subia o vídeo
-  // cru e não tinha como completar a peça.
-  const [montNarracao, setMontNarracao] = useState(false);
-  const [montLegenda, setMontLegenda] = useState(false);
-  // Roteiro colado de uma vez, distribuído por cena (TXT linha a linha ou SRT).
-  const [montRoteiro, setMontRoteiro] = useState("");
-  // 🖐️ DRAG-AND-DROP (V2): índice do clipe sendo arrastado. HTML5 drag events puros — o projeto
-  // não usa lib de DnD e uma dependência pra reordenar uma lista curta não se paga. Os botões
-  // ↑/↓ continuam como fallback de acessibilidade (drag não funciona por teclado).
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
-
-  // ⏱️ DURAÇÃO REAL do arquivo, medida ANTES do upload no próprio navegador (metadata do
-  // <video>). É ela que dá o teto de caracteres da fala daquela cena — usar um valor fixo (os 6s
-  // do Vox) mentiria sobre clipe externo, que tem a duração que tem.
-  //
-  // ⚠️ PENDÊNCIA CONHECIDA: a medição é do CLIENTE. O servidor re-checa o teto com a duração que
-  // a tela mandou (StudioController::voxMontar), mas não a mede sozinho — um ffprobe por URL
-  // exigiria endpoint novo no ffmpeg-service + engine + console. O risco é só estético (fala
-  // vazando pra cena seguinte numa peça do próprio usuário), não de gasto: a montagem custa 1
-  // short independentemente. Quando o probe existir, a régua passa a sair dele.
-  function duracaoDoArquivo(file: File): Promise<number> {
-    return new Promise((resolve) => {
-      const url = URL.createObjectURL(file);
-      const v = document.createElement("video");
-      v.preload = "metadata";
-      const fim = (d: number) => { URL.revokeObjectURL(url); resolve(d); };
-      v.onloadedmetadata = () => fim(Number.isFinite(v.duration) ? v.duration : 0);
-      v.onerror = () => fim(0);
-      v.src = url;
-    });
-  }
-
-  // 📋 Distribui um roteiro colado pelas cenas, na ordem. Aceita SRT (blocos numerados com
-  // timecode) e TXT (uma linha por cena) — é o que sai das ferramentas externas.
-  function distribuirRoteiro() {
-    const bruto = montRoteiro.trim();
-    if (!bruto) return setMontMsg("❌ Cole o roteiro antes de distribuir.");
-    if (clipes.length === 0) return setMontMsg("❌ Suba os clipes antes — a distribuição é por cena.");
-    const falas = bruto.includes("-->") ? parseSRT(bruto) : bruto.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (falas.length === 0) return setMontMsg("❌ Não encontrei nenhuma fala no que foi colado.");
-    setClipes((cs) => cs.map((c, i) => ({ ...c, script: falas[i] ?? "" })));
-    setMontNarracao(true);
-    setMontMsg(falas.length === clipes.length
-      ? `✅ ${falas.length} falas distribuídas — uma por cena.`
-      : `⚠️ ${falas.length} falas para ${clipes.length} cenas: ${falas.length > clipes.length ? "as que sobraram foram ignoradas" : "as cenas finais ficaram mudas"}. Confira antes de montar.`);
-  }
-
-  async function subirClipes(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    setSubindo(true); setMontMsg(null);
-    try {
-      // Sequencial de propósito: cada upload pode ter 100MB — paralelizar N vídeos pelo mesmo
-      // link do cliente só divide a banda e multiplica timeout.
-      for (const f of Array.from(files)) {
-        // Mede ANTES de subir: o arquivo local está aqui, e depois do upload só teríamos a URL.
-        const dur = await duracaoDoArquivo(f);
-        const fd = new FormData();
-        fd.append("file", f);
-        fd.append("kind", "video");
-        const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
-        if (draftId) fd.append("draftId", draftId);
-        const r = await sfetch("/api/studio/upload", { method: "POST", body: fd });
-        const d = await r.json();
-        if (!d.ok) { setMontMsg(`❌ ${f.name}: ${d.error || "falha no upload"}`); continue; }
-        if (d.draftId && typeof window !== "undefined") localStorage.setItem(DRAFT_KEY, String(d.draftId));
-        const item = (d.media as { url: string }[] | undefined)?.at(-1);
-        if (item?.url) setClipes((cs) => [...cs, { name: f.name, url: item.url, dur, script: "" }]);
-      }
-    } catch (e) { setMontMsg("❌ " + (e as Error).message); } finally { setSubindo(false); }
-  }
-
-  function moverClipe(i: number, delta: -1 | 1) {
-    setClipes((cs) => {
-      const j = i + delta;
-      if (j < 0 || j >= cs.length) return cs;
-      const out = [...cs];
-      [out[i], out[j]] = [out[j], out[i]];
-      return out;
-    });
-  }
-
-  // Solta o clipe arrastado na posição `alvo` (antes do item que está lá).
-  function soltarClipe(alvo: number) {
-    setClipes((cs) => {
-      if (dragIdx === null || dragIdx === alvo) return cs;
-      const out = [...cs];
-      const [movido] = out.splice(dragIdx, 1);
-      out.splice(alvo, 0, movido);
-      return out;
-    });
-    setDragIdx(null);
-  }
-
-  async function montarFilme() {
-    if (clipes.length < 2) return setMontMsg("❌ Suba ao menos 2 clipes pra montar.");
-    // 📏 BARRA A MONTAGEM com cena estourada. O /concat-clips NÃO estica o clipe: a fala maior
-    // que a cena vaza pra próxima e a última é cortada. O servidor recusa igual — aqui é pra o
-    // usuário ver QUAL cena antes de esperar minutos por um vídeo desalinhado.
-    if (montNarracao) {
-      const fora = clipes
-        .map((c, i) => (c.script.trim() && c.dur > 0 && c.script.trim().length > tetoChars(c.dur) ? i + 1 : 0))
-        .filter(Boolean);
-      if (fora.length) {
-        return setMontMsg(`❌ ${fora.length === 1 ? "A cena" : "As cenas"} ${fora.join(", ")} ${fora.length === 1 ? "tem fala" : "têm falas"} maior${fora.length === 1 ? "" : "es"} do que cabe no clipe — encurte antes de montar (a montagem não estica o vídeo: a fala vazaria pra cena seguinte).`);
-      }
-      if (clipes.every((c) => !c.script.trim())) {
-        return setMontMsg("❌ Narração ligada e nenhuma fala escrita — escreva o texto das cenas ou desligue a narração.");
-      }
-    }
-    setBusy("montar"); setMontMsg(null);
-    try {
-      const draftId = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
-      let before = 0;
-      if (draftId) {
-        const rr = await sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).catch(() => null);
-        if (rr?.ok) before = (rr.draft.media || []).length;
-      }
-      const r = await sfetch("/api/studio/vox-montar", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          draftId, clipUrls: clipes.map((c) => c.url), aspect: montAspect,
-          music: montMusica, ...(montMusica && montMusicaDesc.trim() ? { musicPrompt: montMusicaDesc.trim() } : {}),
-          // 🎙️ Montagem COMPLETA: a fala de cada cena + a duração real medida no arquivo (é ela
-          // que o servidor usa pra recobrar o teto). Sem narração, nada disto vai — e o servidor
-          // faz o concat puro de sempre.
-          ...(montNarracao
-            ? {
-                narration: true,
-                scripts: clipes.map((c) => c.script.trim()),
-                durations: clipes.map((c) => c.dur),
-                ...(voz ? { voice_id: voz } : {}),
-                ...(montLegenda ? { subtitles: true, ...legendaPayload(estiloLegenda) } : {}),
-              }
-            : {}),
-        }),
-      });
-      const d = await r.json();
-      if (!d.ok) return setMontMsg("❌ " + d.error);
-      if (d.draftId && typeof window !== "undefined") localStorage.setItem(DRAFT_KEY, String(d.draftId));
-      setMontMsg("🎬 Montando o filme — aparece na Galeria (categoria Vox) em alguns minutos; a Central de Tarefas (🔔) avisa.");
-      jobs.registerJob({ type: "draft-media", draftId: Number(d.draftId || draftId), baseline: before, href: "/galeria", label: `🎬 Montagem Vox — ${clipes.length} clipes` });
-    } catch (e) { setMontMsg("❌ " + (e as Error).message); } finally { setBusy(null); }
+  // 🧩 Leva o storyboard para o CANVAS DE CENAS (modo avançado da etapa Montar vídeo): cada cena
+  // vira um nó com quadro e clipe já gerados aqui. O canvas segue com os mesmos refs/identidade.
+  async function abrirNoCanvas() {
+    if (!beats) return;
+    const doc = doPlano(conteudo.slice(0, 80) || "Storyboard", beats.map((b) => ({
+      title: b.caption, frame_prompt: b.image_prompt, voiceover: b.script,
+    })), undefined, aspect, ehVox ? String(durCena) : "5");
+    doc.nodes = doc.nodes.map((n, i) => ({
+      ...n, data: { ...n.data, imageUrl: beats[i].frame_url, clipUrl: beats[i].clip_url, estilo: ehVox ? "colagem" : "realista" },
+    }));
+    if (!(await confirmar("Isto substitui o grafo salvo do canvas por este storyboard. Continuar?", { perigo: true, confirmar: "Substituir" }))) return;
+    salvarAgora(doc);
+    setCanvasKey((k) => k + 1);
+    setCanvasAberto(true);
   }
 
   // ── ⏱️ Roteiro com timestamps — pra sincronizar edição externa e descrição de vídeo ────────
@@ -778,7 +731,7 @@ export function VideoStudio() {
   }, []);
 
   async function gerarTextoDe(draftId: string, platform: string): Promise<string> {
-    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform }) });
+    const r = await sfetch("/api/studio/text", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, platform, textModel: modeloEscolhido("text") || undefined }) });
     const d = await r.json();
     if (!d.ok || !String(d.post || "").trim()) throw new Error(d.error || `não foi possível gerar o texto de ${PLATFORM_LABEL[platform] ?? platform}`);
     return String(d.post).trim();
@@ -817,7 +770,7 @@ export function VideoStudio() {
     } catch (e) { setMsg("❌ " + (e as Error).message); } finally { setTextoBusy(null); }
   }
 
-  const anyBusy = busy !== null || subindo;
+  const anyBusy = busy !== null;
 
   // ✨ NOVO — zera a criação e devolve a aba ao estado de tela em branco.
   //
@@ -829,8 +782,8 @@ export function VideoStudio() {
   // O que NÃO se perde de propósito: catálogos carregados do servidor (motores, personas, cores,
   // personagens, vozes, saldo) e as preferências de formato/estilo/idioma/narrador. São a bancada
   // de trabalho, não o conteúdo; quem começa uma peça nova quer a mesma bancada.
-  function novo() {
-    if ((beats?.length || clipes.length > 0 || conteudo.trim()) && !confirm("Limpar esta criação e começar do zero? O storyboard e os clipes desta tela serão descartados.")) {
+  async function novo() {
+    if ((beats?.length || conteudo.trim()) && !(await confirmar("Limpar esta criação e começar do zero? O storyboard e os clipes desta tela serão descartados.", { perigo: true, confirmar: "Limpar" }))) {
       return;
     }
     // 🧹 O RASCUNHO em si. Sem isto o "Novo" seria cosmético: a tela limpava, mas o próximo
@@ -843,96 +796,105 @@ export function VideoStudio() {
 
     setConteudo("");
     setBeats(null);
+    setEtapa("roteiro");
+    setEstiloSel(""); setCharId("");
     setImagemBase("");
     setRoteiroExtra(""); setEstiloExtra(""); setDirecaoExtra("");
-    setCenasGerando({});
     setMsg(null);
-    // Montador: a fila de clipes e o roteiro colado são desta peça, não da próxima.
-    setClipes([]); setMontRoteiro(""); setMontMusicaDesc(""); setMontMsg(null); setDragIdx(null);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  const prontos = beats ? beats.filter((b) => b.clip_url).length : 0;
+  const algumaGerando = !!beats?.some((b) => b.pendente);
+  const podeMontar = prontos >= 2 && !algumaGerando;
 
   return (
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <h1 className="h1" style={{ margin: 0 }}>🎬 Vídeo</h1>
-        <button type="button" className="btn edit" style={{ flex: "none", padding: "8px 14px" }}
+        <button type="button" className="btn edit sm"
           onClick={novo} disabled={anyBusy}
           title={anyBusy ? "Espere a geração terminar" : "Limpar esta criação e começar do zero"}>
           ✨ Novo
         </button>
       </div>
       <p className="sub">
-        {ehVox ? (
-          <>
-            <b>Vox</b> — jornalismo explicativo: uma voz conduz o raciocínio e cada frase ganha a sua
-            própria ilustração em <b>colagem de papel</b>, no instante em que é dita.
-          </>
-        ) : (
-          <>
-            Vídeo narrado <b>cena a cena</b> no estilo escolhido, com o motor, a direção e o
-            personagem que você definir.
-          </>
-        )}{" "}
-        Escreva o conteúdo, <b>revise o storyboard de graça</b> e só então gere o filme — inteiro ou
-        cena a cena.
+        Defina o <b>estilo e a direção</b>, escreva o <b>roteiro</b>, aprove um <b>quadro por cena</b> e só então anime e
+        monte o vídeo — o barato primeiro, o caro só com o que você aprovou.
       </p>
 
-      {/* Painel principal no .card/.body da casa (era uma moldura inline com borda AZUL — a única
-          cor fora da paleta no app inteiro). */}
+      {/* 🎨 ESTILO E DIREÇÃO — a barra do TOPO, antes de qualquer botão de gerar. O estilo decide o
+          resto: o Vox liga o preset inteiro (motor próprio, tipografia) e esconde o que ele ignora. */}
       <article className="card">
-        <div className="body" style={{ gap: 12 }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={lbl}>Conteúdo — o tema, ou um roteiro seu colado inteiro</label>
-          <textarea value={conteudo} onChange={(e) => setConteudo(e.target.value)} rows={4}
-            placeholder="Ex.: por que a conta de luz subiu por causa dos data centers — ou cole aqui o texto que a peça deve seguir"
-            style={ta} />
+        <div className="body" style={{ gap: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ ...ICONE_CARD, background: "rgba(124,58,237,.18)", color: "#a78bfa" }}><Palette size={18} /></span>
+          <strong style={{ fontSize: "1.02rem" }}>Estilo e direção{ehVox ? " · Vox" : ""}</strong>
         </div>
 
-        {/* 💳 AVISO DE SALDO — antes dos botões, não depois do prejuízo (caso 04/08: 3 de 6 cenas).
-            Só aparece quando o saldo é REALMENTE baixo — aviso permanente vira ruído. */}
-        {saldo !== null && saldo < 35 * clampBeats(beatsN) && (
-          <div className="err" style={{ margin: 0 }}>
-            ⚠️ Saldo de <strong>{saldo.toFixed(0)}</strong> créditos no provedor — pouco para {clampBeats(beatsN)} capítulos.
-            A peça pode sair pela metade. <strong>Gerar o storyboard continua de graça</strong>: prepare agora e gere o filme depois de recarregar.
-          </div>
+        {/* Ordem de criação (2026-12-10, pedido do dono): estilo → motores → formato → visual →
+            som → direção extra. O estilo vem primeiro porque decide o resto (o Vox esconde os
+            controles que ignora). */}
+        <Etapa n={1} icone={Sparkles} titulo="Estilo" ajuda="Decide o resto da peça">
+          <BarraEstilo grupos={gruposEstilo} tecnica={tecnica} onTecnica={setTecnica}
+            categoria={categoria} onCategoria={(c) => { trocarEstilo(""); setCatSel(c); }}
+            estiloSel={estiloSel} onEstilo={trocarEstilo} travado={anyBusy} />
+        </Etapa>
+
+        {!ehVox && (
+          <Etapa n={2} icone={Cpu} titulo="Motores" ajuda="O quadro de cada cena é aprovado antes de animar">
+            <div style={GRADE}>
+              {models.length > 0 && (
+                <Campo icone={Clapperboard} rotulo="Motor do vídeo" largo>
+                  <select value={model} onChange={(e) => { setModel(e.target.value); setQuality(""); }} style={SEL}>
+                    {/* Separados por onde rodam, como nos seletores de Imagem e do Personagem. */}
+                    {gruposDeModelo(models, nomeModelo).map(([grupo, itens]) => (
+                      <optgroup key={grupo} label={grupo}>
+                        {itens.map((m) => (
+                          <option key={m.slug} value={m.slug}>
+                            {rotuloModelo(m)}{m.cost_credits != null ? ` · ${m.cost_credits} cr` : ""}{m.is_unstable ? " ⚠️" : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </Campo>
+              )}
+              {qualities.length > 0 && (
+                <Campo icone={Gem} rotulo="Resolução">
+                  <select value={quality} onChange={(e) => setQuality(e.target.value)} style={SEL}>
+                    <option value="">Padrão</option>
+                    {qualities.map((q) => <option key={q.key} value={q.key}>{q.label}</option>)}
+                  </select>
+                </Campo>
+              )}
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              <span className="txt" style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}><ImageIcon size={12} /> Motor do quadro</span>
+              <Modelo kind="image" value={imgModel} onChange={setImgModel} comRef={!!charId || !!imagemBase}
+                title="A imagem de cada cena, aprovada antes de animar" />
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {!!models.find((m) => m.slug === model)?.last_frame && (
+                <button type="button" disabled={anyBusy} onClick={() => setEncadear((v) => !v)} className={encadear ? "chip on" : "chip"}
+                  title="Ligada: o quadro inicial de cada cena é o quadro final da anterior (plano-sequência, sem imagem extra) e as cenas geram em ordem. Desligada: cada cena tem o seu par de quadros.">
+                  <Link2 size={14} /> Continuidade entre cenas{encadear ? " ✓" : ""}
+                </button>
+              )}
+            </div>
+          </Etapa>
         )}
 
-        {/* 🎨 ESTILO — o campo que decide o pipeline. Fica no TOPO porque tudo abaixo dele muda:
-            no Vox o motor/segmentação/tipografia são do formato; nos outros estilos aparecem o
-            seletor de motor, a direção escrita, a paleta e o personagem. */}
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 260 }}>
-            <label className="txt" style={lbl}>Estilo</label>
-            <select value={estilo} onChange={(e) => setEstilo(e.target.value)} style={{ ...sel, width: "100%" }}
-              title="O estilo define a peça inteira. 'Vox' é o formato editorial com motor e linguagem próprios; os demais seguem o caminho de vídeo comum.">
-              {ESTILOS.map(([v, label]) => <option key={v || "nenhum"} value={v}>{label}</option>)}
-            </select>
-          </div>
-          {!ehVox && models.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Motor</label>
-              <select value={model} onChange={(e) => { setModel(e.target.value); setQuality(""); }} style={{ ...sel, maxWidth: 280 }}>
-                {models.map((m) => (
-                  <option key={m.slug} value={m.slug}>
-                    {marcaMotor(m)} · {nomeModelo(m)}{m.cost_credits != null ? ` · ${m.cost_credits} cr` : ""}{m.is_unstable ? " ⚠️" : ""}
-                  </option>
-                ))}
+        <Etapa n={ehVox ? 2 : 3} icone={Film} titulo="Formato e tempo">
+          <div style={GRADE}>
+            <Campo icone={Ratio} rotulo="Formato">
+              <select value={aspect} onChange={(e) => setAspect(e.target.value)} style={SEL} title="Proporção da peça">
+                <option value="9:16">9:16 vertical</option>
+                <option value="16:9">16:9 horizontal</option>
               </select>
-            </div>
-          )}
-          {!ehVox && qualities.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Resolução</label>
-              <select value={quality} onChange={(e) => setQuality(e.target.value)} style={sel}>
-                <option value="">Padrão</option>
-                {qualities.map((q) => <option key={q.key} value={q.key}>{q.label}</option>)}
-              </select>
-            </div>
-          )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="txt" style={lbl}>Duração da cena</label>
-            <select value={ehVox ? String(durCena) : duracao} onChange={(e) => setDuracao(e.target.value)} style={sel}
+            </Campo>
+            <Campo icone={Clock} rotulo="Duração da cena">
+            <select value={ehVox ? String(durCena) : duracao} onChange={(e) => setDuracao(e.target.value)} style={SEL}
               title="Quantos segundos cada cena dura. É dela que sai o teto de caracteres da fala.">
               {ehVox ? (
                 <>
@@ -948,127 +910,79 @@ export function VideoStudio() {
                 </>
               )}
             </select>
+            </Campo>
+            <Campo icone={Languages} rotulo="Idioma">
+              <select value={lang} onChange={(e) => setLang(e.target.value)} style={SEL} title="Idioma do roteiro e da narração. Em inglês, o narrador passa a ser uma voz de inglês.">
+                <option value="pt-BR">Português</option>
+                <option value="en-US">Inglês (roteiro e narração)</option>
+              </select>
+            </Campo>
           </div>
-          {!ehVox && personas.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Direção</label>
-              <select value={personaId} onChange={(e) => setPersonaId(e.target.value)} style={{ ...sel, maxWidth: 220 }}
-                title="Personas que você escreveu na aba Prompts (kind=video)">
-                <option value="">Sem direção</option>
-                {personas.map((x) => <option key={x.id} value={String(x.id)}>{x.title}</option>)}
-              </select>
-            </div>
-          )}
-          {!ehVox && cores.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Cor</label>
-              <select value={corId} onChange={(e) => setCorId(e.target.value)} style={{ ...sel, maxWidth: 200 }}
-                title="Paleta cinematográfica — combina com a direção escolhida">
-                <option value="">Sem paleta</option>
-                {cores.map((c) => <option key={c.id} value={String(c.id)}>{c.title.replace("🎨 Cor: ", "")}</option>)}
-              </select>
-            </div>
-          )}
-          {!ehVox && chars.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Personagem</label>
-              <select value={charId} onChange={(e) => setCharId(e.target.value)} style={{ ...sel, maxWidth: 200 }}
-                title="Injeta o IDENTITY LOCK do personagem no prompt de cada cena">
-                <option value="">Nenhum</option>
-                {chars.map((c) => <option key={c.id} value={String(c.id)}>{c.name}{c.base_url ? "" : " (sem base)"}</option>)}
-              </select>
-            </div>
-          )}
-          {!ehVox && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Imagem base (opcional)</label>
+        </Etapa>
+
+        {!ehVox && (
+          <Etapa n={4} icone={Palette} titulo="Visual" ajuda="Paleta, personagem e referência fixa">
+            <div style={GRADE}>
+              {cores.length > 0 && (
+                <Campo icone={Palette} rotulo="Cor">
+                  <select value={corId} onChange={(e) => setCorId(e.target.value)} style={SEL}
+                    title="Paleta cinematográfica — combina com a direção escolhida">
+                    <option value="">Sem paleta</option>
+                    {cores.map((c) => <option key={c.id} value={String(c.id)}>{c.title.replace("🎨 Cor: ", "")}</option>)}
+                  </select>
+                </Campo>
+              )}
+              {chars.length > 0 && (
+                <Campo icone={UserRound} rotulo="Personagem">
+                  <select value={charId} onChange={(e) => setCharId(e.target.value)} style={SEL}
+                    title="Injeta o IDENTITY LOCK do personagem no prompt de cada cena">
+                    <option value="">Nenhum</option>
+                    {chars.map((c) => <option key={c.id} value={String(c.id)}>{c.name}{c.base_url ? "" : " (sem base)"}</option>)}
+                  </select>
+                </Campo>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span className="txt" style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}><ImagePlus size={12} /> Imagem base (opcional)</span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {imagemBase && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={imagemBase} alt="Imagem base" style={{ width: 38, height: 38, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line2)" }} />
                 )}
-                <button type="button" className="btn edit" style={{ flex: "none", padding: "8px 12px", fontSize: ".8rem" }}
+                <button type="button" className="btn edit sm"
                   onClick={() => setEscolhendoBase(true)}
                   title="A referência é usada em TODAS as cenas da peça (o engine lê as refs dentro do laço por cena) — serve pra travar cenário/produto, não pra 'a imagem da 1ª cena'.">
                   {imagemBase ? "Trocar" : "Escolher"}
                 </button>
                 {imagemBase && (
-                  <button type="button" className="btn edit" style={{ flex: "none", padding: "8px 10px", fontSize: ".8rem" }}
+                  <button type="button" className="btn edit sm"
                     onClick={() => setImagemBase("")} title="Tirar a imagem base">✕</button>
                 )}
               </div>
+              </div>
             </div>
-          )}
-        </div>
-        {!ehVox && modeloAtual && (
-          <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".76rem" }} title={ajudaMotor(modeloAtual)}>
-            {rotuloMotor(modeloAtual)} · {nomeModelo(modeloAtual)} · {modeloAtual.cost_credits ?? "—"} créditos por cena
-          </p>
+            {!ehVox && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+                <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}>Câmera e lente</span>
+                <CameraLenteCampos valor={camLente} onChange={setCamLente} />
+              </div>
+            )}
+          </Etapa>
         )}
 
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="txt" style={lbl}>Beats (capítulos)</label>
-            <input type="number" min={2} max={12} value={beatsN}
-              onChange={(e) => setBeatsN(Number(e.target.value))}
-              onBlur={() => setBeatsN(clampBeats(beatsN))}
-              style={{ ...sel, width: 90 }}
-              title="Quantas frases o raciocínio tem (2 a 12). Cada uma vira uma ilustração e um trecho de narração — mais beats, peça mais longa e mais cara." />
+        <Etapa n={ehVox ? 3 : 5} icone={AudioLines} titulo="Som e legenda">
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {([
+              [Mic, "Narração", narracao, setNarracao, "A voz que conduz o raciocínio — é ela que dita o ritmo da peça."],
+              [Captions, "Legenda", legenda, setLegenda, "A tipografia Vox: condensada carimbando palavra a palavra + sweep de marca-texto."],
+              [Music, "Música", musica, setMusica, "Trilha de fundo discreta sustentando a narração."],
+            ] as [typeof Mic, string, boolean, (v: boolean) => void, string][]).map(([Icone, nome, on, set, dica]) => (
+              <button key={nome} type="button" title={dica} onClick={() => set(!on)} className={on ? "chip on" : "chip"}>
+                <Icone size={14} /> {nome}{on ? " ✓" : ""}
+              </button>
+            ))}
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="txt" style={lbl}>Formato</label>
-            <select value={aspect} onChange={(e) => setAspect(e.target.value)} style={sel} title="Proporção da peça">
-              <option value="9:16">🖼️ 9:16 vertical</option>
-              <option value="16:9">🖼️ 16:9 horizontal</option>
-            </select>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="txt" style={lbl}>Idioma</label>
-            <select value={lang} onChange={(e) => setLang(e.target.value)} style={sel} title="Idioma do roteiro e da narração">
-              <option value="pt-BR">🇧🇷 Português</option>
-              <option value="en-US">🇺🇸 Inglês</option>
-            </select>
-          </div>
-          {/* 🎙️ NARRADOR — quem lê a peça. Some quando o provedor não respondeu (a peça continua
-              saindo na voz da conta) e quando a narração está desligada (não há o que narrar).
-              ⚠️ RÉGUA DE LOCUÇÃO x VOZ: os 12,2 caracteres/segundo do contador (CHARS_POR_SEG,
-              commit e4ec1cc) foram MEDIDOS numa voz específica — a padrão da conta. Voz mais
-              rápida sobra tempo na cena; voz mais lenta ESTOURA os 6s e o áudio sai cortado, com
-              o contador dizendo que cabia. Nenhuma régua por voz foi implementada aqui de
-              propósito: exige medir cada voz (locução real, não estimativa). Quando isso for
-              feito, o teto passa a depender do `voz` escolhido — e o mesmo vale pro engine
-              (charsPerSec em engine/internal/content/longform.go), que corta pelo mesmo número. */}
-          {narracao && vozes.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <label className="txt" style={lbl}>Narrador</label>
-              <select
-                value={voz && voz !== vozTenant ? voz : ""}
-                onChange={(e) => setVoz(e.target.value)}
-                style={{ ...sel, maxWidth: 240 }}
-                title="Quem narra a peça. O padrão é a voz da conta; a régua de caracteres do storyboard foi medida nela.">
-                <option value="">
-                  🎙️ Padrão da conta{(() => {
-                    const v = vozes.find((x) => x.id === vozTenant);
-                    return v ? ` — ${v.name}` : "";
-                  })()}
-                </option>
-                {vozes.filter((v) => v.id !== vozTenant).map((v) => (
-                  <option key={v.id} value={v.id}>🎙️ {rotuloVoz(v)}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {([
-            ["🎙️ Narração", narracao, setNarracao, "A voz que conduz o raciocínio — é ela que dita o ritmo da peça."],
-            ["🔤 Legenda", legenda, setLegenda, "A tipografia Vox: condensada carimbando palavra a palavra + sweep de marca-texto."],
-            ["🎵 Música", musica, setMusica, "Trilha de fundo discreta sustentando a narração."],
-          ] as [string, boolean, (v: boolean) => void, string][]).map(([nome, on, set, dica]) => (
-            <label key={nome} className="txt" title={dica}
-              style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer", paddingBottom: 9 }}>
-              <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> {nome}
-            </label>
-          ))}
-        </div>
+          {/* Narrador no idioma da peça, com amostra e "ouvir o meu texto" (NarradorSeletor). */}
+          {narracao && <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={conteudo} disabled={anyBusy} />}
         {/* Aviso sutil: a legenda animada É parte da assinatura visual do formato. */}
         {/* Narrador fora do padrão: o contador N/65 continua valendo pela voz da conta (ver o
             comentário da régua no seletor) — dizer isso aqui evita confiar cegamente no número. */}
@@ -1086,19 +1000,26 @@ export function VideoStudio() {
         {/* 🔤 Estilo da legenda QUEIMADA — só fora do Vox: o formato tem tipografia própria
             (animada, no caption-service) e um force_style por cima dela brigaria com a arte. */}
         {legenda && !ehVox && (
-          <EstiloLegenda estilo={estiloLegenda} onChange={ajustarLegenda} aspect={aspect} disabled={anyBusy} />
+          // Recolhido: o editor completo (prévia em escala real) ocupava metade da barra de estilo.
+          <details style={{ background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px" }}>
+            <summary className="txt" style={{ cursor: "pointer", fontSize: ".82rem", fontWeight: 600 }}>
+              🔤 Estilo da legenda <span style={{ color: "var(--muted)", fontWeight: 400 }}>— fonte, cor, posição</span>
+            </summary>
+            <div style={{ marginTop: 10 }}>
+              <EstiloLegenda estilo={estiloLegenda} onChange={ajustarLegenda} aspect={aspect} disabled={anyBusy} />
+            </div>
+          </details>
         )}
+        </Etapa>
 
+        <Etapa n={ehVox ? 4 : 6} icone={PenLine} titulo="Direção extra" ajuda="Opcional, em texto livre">
         {/* As três direções opcionais. Fechadas/vazias = o Vox padrão, intacto. */}
-        <SecaoExtra titulo="📝 Roteiro" dica="Regras extras de ESTRUTURA do roteiro — entram por cima das regras do formato, nunca no lugar delas."
-          presets={PRESETS_ROTEIRO} valor={roteiroExtra} onChange={setRoteiroExtra}
-          placeholder="Ex.: cada beat termina com um número concreto; o público é dono de restaurante…" />
         <SecaoExtra titulo="🎨 Estilo (texto livre)"
           dica={ehVox
             ? "Direção de arte extra, apendada à colagem de papel padrão (em inglês rende melhor — vai direto pro motor de imagem)."
             : "Direção de arte extra — entra JUNTO da direção e da paleta escolhidas acima, como texto de persona (em inglês rende melhor)."}
-          presets={PRESETS_ESTILO} valor={estiloExtra} onChange={setEstiloExtra}
-          placeholder="Ex.: warm sepia palette, letterpress typography texture on objects…" />
+          presets={ehVox ? PRESETS_ESTILO : PRESETS_ESTILO_COMUM} valor={estiloExtra} onChange={setEstiloExtra}
+          placeholder={ehVox ? "Ex.: warm sepia palette, letterpress typography texture on objects…" : "Ex.: golden hour light, shallow depth of field, 35mm film grain…"} />
         {/* 🎥 Direção de MOVIMENTO só existe no Vox: o campo é o `vox_direction_extra`, que o
             engine apenda no voxMotionPrompt. Fora do preset ele não tem onde entrar — mostrar o
             campo seria oferecer um controle que o servidor descarta em silêncio. */}
@@ -1107,37 +1028,101 @@ export function VideoStudio() {
             presets={PRESETS_DIRECAO} valor={direcaoExtra} onChange={setDirecaoExtra}
             placeholder="Ex.: slow gliding motion, long contemplative takes…" />
         )}
+        </Etapa>
 
-        {/* ✅ DOIS BOTÕES, e a ordem importa: o barato primeiro. O storyboard custa uma chamada
-            de texto; o filme custa uma imagem + um clipe POR capítulo. */}
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <button className="btn edit" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={gerarStoryboard}
-            title="Escreve só o storyboard pra você ler e ajustar. Não gera imagem nem vídeo, e não consome cota de mídia.">
-            {busy === "storyboard" ? "Escrevendo…" : "📝 Gerar Storyboard"}
-          </button>
-          <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy} onClick={gerarFilme}
-            title={beats ? "Gera o filme sobre o storyboard aprovado abaixo" : "Gera direto, sem revisar o storyboard"}>
-            {busy === "filme" ? "Montando…" : beats ? "🎬 Gerar Filme Completo (com este storyboard)" : "🎬 Gerar Filme Completo"}
-          </button>
+        </div>
+      </article>
+
+      {/* 🧭 ETAPAS + o Montar vídeo SEMPRE à mão, ao lado: desligado até haver 2+ cenas animadas, com o contador. */}
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", margin: "16px 0 12px" }}>
+        <AbasCriar abas={ETAPAS} aba={etapa} onTrocar={setEtapa} />
+        <button type="button" className="btn ok sm" style={{ marginBottom: 14 }}
+          disabled={anyBusy}
+          onClick={() => (etapa === "montar" && podeMontar ? montarCenas() : setEtapa("montar"))}
+          title={podeMontar ? "Abre a etapa Montar vídeo (e monta, se você já estiver nela)." : "Anime ao menos 2 cenas para montar o vídeo."}>
+          🎬 Montar vídeo{beats ? ` (${prontos}/${beats.length})` : ""}
+        </button>
+      </div>
+
+      {msg && (msg.startsWith("❌")
+        ? <div className="err" style={{ margin: "0 0 12px", whiteSpace: "pre-line" }}>{msg.replace(/^❌\s*/, "")}</div>
+        : <p className="txt" style={{ margin: "0 0 12px", fontSize: ".88rem", whiteSpace: "pre-line" }}>{msg}</p>)}
+
+      {/* ───── 1 · ROTEIRO ───── */}
+      {etapa === "roteiro" && (
+        <article className="card">
+          <div className="body" style={{ gap: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <label className="txt" style={lbl}>Conteúdo — o tema, ou um roteiro seu colado inteiro</label>
+          <textarea value={conteudo} onChange={(e) => setConteudo(e.target.value)} rows={4}
+            placeholder="Ex.: por que a conta de luz subiu por causa dos data centers — ou cole aqui o texto que a peça deve seguir"
+            style={ta} />
         </div>
 
-        {/* Mensagem da tela: erro entra na .err da casa (mesma caixa de erro da /publicar e da
-            /galeria); aviso/sucesso segue como texto — .err pra tudo faria "✅ pronto" parecer
-            falha. */}
-        {msg && (msg.startsWith("❌")
-          ? <div className="err" style={{ margin: 0 }}>{msg.replace(/^❌\s*/, "")}</div>
-          : <p className="txt" style={{ margin: 0, fontSize: ".88rem" }}>{msg}</p>)}
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label className="txt" style={lbl}>Beats (capítulos)</label>
+            <input type="number" min={2} max={12} value={beatsN}
+              onChange={(e) => setBeatsN(Number(e.target.value))}
+              onBlur={() => setBeatsN(clampBeats(beatsN))}
+              style={{ ...sel, width: 90 }}
+              title="Quantas frases o raciocínio tem (2 a 12). Cada uma vira uma ilustração e um trecho de narração — mais beats, peça mais longa e mais cara." />
+          </div>
+            </div>
+        <SecaoExtra titulo="📝 Roteiro" dica="Regras extras de ESTRUTURA do roteiro — entram por cima das regras do formato, nunca no lugar delas."
+          presets={PRESETS_ROTEIRO} valor={roteiroExtra} onChange={setRoteiroExtra}
+          placeholder="Ex.: cada beat termina com um número concreto; o público é dono de restaurante…" />
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <Modelo kind="text" title="Modelo de IA que escreve o roteiro e o storyboard" />
+              {pesquisa && (
+                <label className="txt" title="Números, nomes e datas do roteiro saem só das fontes da pesquisa; o que não estiver lá é apontado para você conferir."
+                  style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".8rem", cursor: "pointer" }}>
+                  <input type="checkbox" checked={usarPesquisa} onChange={(e) => setUsarPesquisa(e.target.checked)} />
+                  Usar a pesquisa “{pesquisa.slice(0, 40)}”
+                </label>
+              )}
+              <button className="btn edit auto" disabled={anyBusy} onClick={gerarStoryboard}
+                title="Escreve só o storyboard pra você ler e ajustar. Não gera imagem nem vídeo, e não consome cota de mídia.">
+                {busy === "storyboard" ? "Escrevendo…" : beats ? "📝 Escrever outro roteiro" : "📝 Gerar roteiro e storyboard"}
+              </button>
+              {beats && <button className="btn ok auto" onClick={() => setEtapa("storyboard")}>Ir para o Storyboard →</button>}
+            </div>
+            {/* 📋 Fichas do filme (a antiga Escaleta): quem está em cada cena, onde, com o quê. */}
+            <details onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setEscaletaAberta(true); }}
+              style={{ background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px" }}>
+              <summary className="txt" style={{ cursor: "pointer", fontSize: ".82rem", fontWeight: 600 }}>
+                📋 Roteiro com fichas <span style={{ color: "var(--muted)", fontWeight: 400 }}>— cenas, personagens, cenários e elementos do filme</span>
+              </summary>
+              <div style={{ marginTop: 10 }}>{escaletaAberta && <EscaletaPanel />}</div>
+            </details>
+          </div>
+        </article>
+      )}
 
-        {/* ✅ O STORYBOARD, ABERTO PRA REVISÃO — frase falada em destaque (é ela que vira
-            narração), ilustrações recolhidas. Tudo editável ANTES de gastar. */}
+      {/* ───── 2 · STORYBOARD ───── */}
+      {etapa === "storyboard" && (
+        <article className="card">
+          <div className="body" style={{ gap: 12 }}>
+            {!beats && (
+              <div className="empty" style={{ padding: 22, fontSize: ".85rem" }}>
+                Ainda não há storyboard. <a href="#" onClick={(e) => { e.preventDefault(); setEtapa("roteiro"); }} style={{ color: "var(--green)" }}>Escreva o roteiro</a> primeiro.
+              </div>
+            )}
         {beats && (
           <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <strong className="txt" style={{ fontSize: ".84rem" }}>Storyboard — {beats.length} capítulos</strong>
-              <button type="button" className="btn edit" style={{ flex: "none", padding: "4px 10px", fontSize: ".75rem" }}
-                disabled={anyBusy} onClick={gerarStoryboard} title="Escreve outro storyboard pro mesmo conteúdo (continua sem gerar mídia)">
-                ↻ Escrever outro
-              </button>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" className="btn edit xs"
+                  disabled={anyBusy} onClick={gerarStoryboard} title="Escreve outro storyboard pro mesmo conteúdo (continua sem gerar mídia)">
+                  ↻ Escrever outro
+                </button>
+                <button type="button" className="btn ok xs"
+                  disabled={anyBusy || algumaGerando} onClick={gerarTudo}
+                  title="Enfileira as MESMAS etapas das cenas (quadro, aprovação do lote e animação) para tudo o que está pendente, com checagem de saldo do conjunto antes de gastar.">
+                  {busy === "gerartudo" ? "Enfileirando…" : "🚀 Gerar tudo"}
+                </button>
+              </div>
             </div>
             <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".76rem" }}>
               Leia como um texto só: o 1º capítulo tem de se sustentar sozinho e o último precisa <strong>concluir</strong> — não terminar num “mas”.
@@ -1151,15 +1136,18 @@ export function VideoStudio() {
                 <SceneCard
                   key={i}
                   vox={ehVox}
+                  encadeia={encadear}
+                  motorUsaFim={models.length === 0 || !!models.find((m) => m.slug === model)?.last_frame}
                   beat={b}
                   index={i}
                   intervalo={intervalo(i, durCena)}
                   maxChars={MAX_CHARS}
                   tamanho={tamScript(b.script)}
-                  gerando={cenasGerando[i] !== undefined}
                   travado={anyBusy}
                   onEditar={(campo, valor) => editarBeat(i, campo, valor)}
-                  onGerar={() => gerarCena(i)}
+                  onQuadro={() => gerarQuadro(i)}
+                  onAprovar={(ok) => aprovarQuadro(i, ok)}
+                  onAnimar={() => animarCena(i)}
                 />
               ))}
             </div>
@@ -1175,7 +1163,7 @@ export function VideoStudio() {
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
                     <span className="txt" style={{ fontSize: ".78rem", color: "var(--muted)" }}>Roteiro completo — um intervalo por cena</span>
-                    <button type="button" className="btn edit" style={{ flex: "none", padding: "3px 10px", fontSize: ".74rem" }}
+                    <button type="button" className="btn edit xs"
                       onClick={() => copiar(roteiroComTimestamps(beats), "roteiro")}>
                       {copiado === "roteiro" ? "✅ Copiado" : "📋 Copiar"}
                     </button>
@@ -1187,7 +1175,7 @@ export function VideoStudio() {
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
                     <span className="txt" style={{ fontSize: ".78rem", color: "var(--muted)" }}>Capítulos (YouTube) — cole na descrição do vídeo</span>
-                    <button type="button" className="btn edit" style={{ flex: "none", padding: "3px 10px", fontSize: ".74rem" }}
+                    <button type="button" className="btn edit xs"
                       onClick={() => copiar(capitulosYouTube(beats), "capitulos")}>
                       {copiado === "capitulos" ? "✅ Copiado" : "📋 Copiar"}
                     </button>
@@ -1199,166 +1187,59 @@ export function VideoStudio() {
               </div>
             </details>
 
-            {/* Montagem FINAL do cena a cena: concat das cenas prontas (+ trilha se 🎵 ligado).
-                Fica aqui embaixo porque só faz sentido depois de olhar as cenas. */}
-            {(() => {
-              const prontos = beats.filter((b) => b.clip_url).length;
-              return (
-                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", borderTop: "1px solid var(--line)", paddingTop: 10 }}>
-                  <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }}
-                    disabled={anyBusy || prontos < 2 || Object.keys(cenasGerando).length > 0} onClick={montarCenas}
-                    title="Concatena as cenas prontas, na ordem do storyboard, num filme só (trilha opcional pelo toggle 🎵 Música).">
-                    {busy === "montar" ? "Montando…" : `🎬 Montar filme (${prontos}/${beats.length} cenas prontas)`}
-                  </button>
-                  <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem" }}>
-                    Monta com a <strong>voz e a legenda</strong> das falas do storyboard (toggles acima). A tipografia
-                    animada do Vox só sai pelo “Gerar Filme Completo”, que produz a peça do zero.
-                  </span>
-                </div>
-              );
-            })()}
           </div>
         )}
-        </div>
-      </article>
+          </div>
+        </article>
+      )}
 
-      {/* 🎬 MONTADOR — pra quem já tem os clipes prontos (gerados fora, ex.: Google Flow) e só
-          precisa do filme final: sobe os MP4s, ordena, escreve a fala de cada cena e monta.
-          Montagem COMPLETA desde 2026-08-06: narração ancorada por cena + legenda word-level +
-          trilha, tudo pelo /v1/filmassemble → ffmpeg-service /concat-clips (que já sabia fazer
-          isso; faltava a tela mandar `scripts`). Sem falas escritas = concat puro, como antes. */}
-      <article className="card" style={{ marginTop: 16 }}>
-        <div className="body" style={{ gap: 12 }}>
-        <strong className="title">🎬 Montar filme</strong>
-        <p className="txt" style={{ color: "var(--muted)", margin: "-4px 0 0", fontSize: ".82rem" }}>
-          Já tem os clipes prontos? Suba os vídeos, arrume a ordem, escreva a <strong>fala de cada
-          cena</strong> e monte a peça completa (voz + legenda + trilha) — ela cai na
-          <strong> Galeria</strong>. O áudio original dos clipes é preservado por baixo.
-        </p>
-        {/* Dropzone no MESMO desenho do compositor de posts (NovoPost): caixa tracejada em
-            var(--line2) sobre var(--bg2). Era um <input type=file> cru no meio do card. */}
-        <label htmlFor="vox-clipes" style={dropzone}>
-          <span style={{ fontSize: ".9rem", color: "var(--text)", fontWeight: 600 }}>
-            {subindo ? "⏳ Subindo…" : "🎞️ Clique para escolher os clipes"}
-          </span>
-          <span style={{ fontSize: ".74rem", color: "var(--muted)" }}>MP4/MOV, até 100MB cada · dá pra escolher vários de uma vez</span>
-        </label>
-        <input id="vox-clipes" type="file" accept="video/mp4,video/quicktime" multiple disabled={anyBusy}
-          onChange={(e) => { void subirClipes(e.target.files); e.target.value = ""; }} style={{ display: "none" }} />
-        {clipes.length === 0 && !subindo && (
-          <div className="empty" style={{ padding: 22, fontSize: ".85rem" }}>Nenhum clipe na fila de montagem ainda.</div>
-        )}
-        {clipes.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {clipes.map((c, i) => (
-              // 🖐️ Arraste pra reordenar (↑/↓ continuam como fallback de teclado). preventDefault
-              // no dragOver é o que habilita o drop no HTML5 — sem ele o navegador recusa.
-              <div key={c.url + i} style={{ display: "flex", flexDirection: "column" }}>
-              <div draggable={!anyBusy}
-                onDragStart={() => setDragIdx(i)}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); soltarClipe(i); }}
-                onDragEnd={() => setDragIdx(null)}
-                title="Arraste pra mudar a posição na montagem"
-                style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--bg2)", border: `1px solid ${dragIdx === i ? "var(--red)" : "var(--line)"}`, borderRadius: 8, padding: "6px 10px", cursor: anyBusy ? "default" : "grab", opacity: dragIdx === i ? 0.6 : 1 }}>
-                <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }} aria-hidden>⠿</span>
-                <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", minWidth: 18 }}>{i + 1}</span>
-                <span className="txt" style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: ".82rem" }}>{c.name}</span>
-                {/* ⏱️ DURAÇÃO REAL do clipe — é ela que define quanto texto cabe nesta cena. */}
-                <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", whiteSpace: "nowrap" }}
-                  title={c.dur > 0 ? "Duração medida no arquivo — o teto de caracteres da fala sai daqui." : "Não deu pra medir a duração deste arquivo; o teto de caracteres fica desligado nesta cena."}>
-                  {c.dur > 0 ? `${c.dur.toFixed(1)}s` : "—"}
-                </span>
-                <button type="button" className="btn edit" style={{ flex: "none", padding: "2px 8px" }} disabled={anyBusy || i === 0} onClick={() => moverClipe(i, -1)} title="Subir na ordem">↑</button>
-                <button type="button" className="btn edit" style={{ flex: "none", padding: "2px 8px" }} disabled={anyBusy || i === clipes.length - 1} onClick={() => moverClipe(i, 1)} title="Descer na ordem">↓</button>
-                <button type="button" className="btn edit" style={{ flex: "none", padding: "2px 8px" }} disabled={anyBusy} onClick={() => setClipes((cs) => cs.filter((_, k) => k !== i))} title="Tirar da montagem (o arquivo continua no acervo)">✕</button>
-                </div>
-                {/* 🎙️ A FALA desta cena. O contador usa a duração REAL do clipe (não os 6s fixos
-                    do Vox): a montagem não estica o vídeo, então texto a mais vaza pra cena
-                    seguinte e a última é cortada. */}
-                {montNarracao && (() => {
-                  const teto = c.dur > 0 ? tetoChars(c.dur) : 0;
-                  const tam = c.script.trim().length;
-                  const estourou = teto > 0 && tam > teto;
-                  return (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}>
-                      <textarea value={c.script} rows={2} disabled={anyBusy}
-                        onChange={(e) => setClipes((cs) => cs.map((x, k) => (k === i ? { ...x, script: e.target.value } : x)))}
-                        placeholder={`Fala da cena ${i + 1} — o que o narrador diz enquanto este clipe roda`}
-                        style={{ ...ta, ...(estourou ? { borderColor: "var(--red)" } : {}) }} />
-                      <span style={{ alignSelf: "flex-end", fontSize: 10, color: estourou ? "var(--red)" : "var(--muted)", fontWeight: estourou ? 600 : 400 }}>
-                        {teto > 0 ? `${tam}/${teto}${estourou ? " · não cabe neste clipe" : ""}` : `${tam} caracteres · duração desconhecida`}
-                      </span>
-                    </div>
-                  );
-                })()}
+      {/* ───── 3 · MONTAR VÍDEO ───── */}
+      {etapa === "montar" && (
+        <>
+          <article className="card">
+            <div className="body" style={{ gap: 12 }}>
+              <strong className="title">🎬 Montar vídeo</strong>
+              <p className="txt" style={{ color: "var(--muted)", margin: "-4px 0 0", fontSize: ".82rem" }}>
+                Junta as cenas animadas do storyboard, na ordem, com a <strong>voz</strong> (ancorada em cada cena), a
+                <strong> legenda</strong>{ehVox ? " (com a tipografia animada do Vox)" : ""} e a <strong>trilha</strong> — as opções estão na barra de
+                estilo e direção, no topo. O filme cai na <strong>Galeria</strong>.
+              </p>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                <button className="btn ok auto" disabled={anyBusy || !podeMontar} onClick={montarCenas}
+                  title={podeMontar ? "Concatena as cenas animadas, na ordem do storyboard." : "Anime ao menos 2 cenas no Storyboard."}>
+                  {busy === "montar" ? "Montando…" : `🎬 Montar vídeo (${prontos}/${beats?.length ?? 0} cenas prontas)`}
+                </button>
+                {beats && <button className="btn edit auto" onClick={() => setEtapa("storyboard")}>← Voltar ao Storyboard</button>}
+                {beats && <button className="btn edit auto" disabled={anyBusy} onClick={abrirNoCanvas}
+                  title="Leva as cenas, com quadros e clipes, para o canvas de cenas (modo avançado)">🧩 Abrir no canvas</button>}
+                <button className="btn edit auto" onClick={() => setCanvasAberto((v) => !v)}>
+                  {canvasAberto ? "Fechar o canvas" : "🧩 Canvas de cenas"}
+                </button>
               </div>
-            ))}
-          </div>
-        )}
-
-        {/* 📋 ROTEIRO INTEIRO → uma fala por cena. Atalho pra quem já exportou o TXT/SRT da
-            ferramenta externa em vez de digitar cena a cena. */}
-        {clipes.length > 0 && (
-          <details style={{ background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px" }}>
-            <summary className="txt" style={{ cursor: "pointer", fontSize: ".82rem", fontWeight: 600 }}>
-              📋 Colar roteiro inteiro <span style={{ color: "var(--muted)", fontWeight: 400 }}>— distribui uma fala por cena (TXT linha a linha ou SRT)</span>
-            </summary>
-            <textarea value={montRoteiro} onChange={(e) => setMontRoteiro(e.target.value)} rows={5} disabled={anyBusy}
-              placeholder={"Uma linha por cena…\n\nou cole o SRT exportado da ferramenta (os tempos dele são ignorados: na montagem cada fala é ancorada no início da SUA cena)."}
-              style={{ ...ta, marginTop: 8 }} />
-            <button type="button" className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".8rem", marginTop: 6 }}
-              disabled={anyBusy} onClick={distribuirRoteiro}>
-              ↧ Distribuir pelas {clipes.length} cenas
-            </button>
-          </details>
-        )}
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <label className="txt" style={lbl}>Formato</label>
-            <select value={montAspect} onChange={(e) => setMontAspect(e.target.value)} style={sel} title="Proporção do filme montado — os clipes são normalizados pra ela.">
-              <option value="9:16">🖼️ 9:16 vertical</option>
-              <option value="16:9">🖼️ 16:9 horizontal</option>
-            </select>
-          </div>
-          {/* 🎙️/🔤/🎵 — os três canais da peça. Narração ligada abre o campo de fala em cada
-              clipe; a legenda word-level só existe COM narração (é o áudio que dá os tempos —
-              regra do próprio ffmpeg-service), então ela acompanha o toggle de voz. */}
-          <label className="txt" title="Lê a fala escrita em cada clipe, ancorada no início da SUA cena (anchor_voice_starts)."
-            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer", paddingBottom: 9 }}>
-            <input type="checkbox" checked={montNarracao} onChange={(e) => { setMontNarracao(e.target.checked); if (!e.target.checked) setMontLegenda(false); }} /> 🎙️ Narração por cena
-          </label>
-          <label className="txt" title={montNarracao ? "Legenda word-level, sincronizada com a locução." : "Ligue a narração antes: a legenda word-level nasce dos tempos do áudio."}
-            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: montNarracao ? "pointer" : "default", opacity: montNarracao ? 1 : 0.5, paddingBottom: 9 }}>
-            <input type="checkbox" checked={montLegenda} disabled={!montNarracao} onChange={(e) => setMontLegenda(e.target.checked)} /> 🔤 Legenda
-          </label>
-          <label className="txt" title="Gera uma trilha instrumental e mixa POR BAIXO do áudio original dos clipes."
-            style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer", paddingBottom: 9 }}>
-            <input type="checkbox" checked={montMusica} onChange={(e) => setMontMusica(e.target.checked)} /> 🎵 Trilha de fundo
-          </label>
-          {montMusica && (
-            <input value={montMusicaDesc} onChange={(e) => setMontMusicaDesc(e.target.value)} maxLength={300}
-              placeholder="Clima da trilha (opcional) — ex.: documental, tensa, piano minimalista"
-              style={{ ...sel, flex: 1, minWidth: 220 }} />
+              {!beats && <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".8rem" }}>Sem storyboard ainda — o canvas abaixo funciona sem ele. Clipes feitos fora vão na aba <strong>Montar clipes</strong>.</p>}
+            </div>
+          </article>
+          {canvasAberto && (
+            <div style={{ marginTop: 16 }}>
+              <RoteiroCanvas key={canvasKey} embutido />
+            </div>
           )}
-          <button className="btn ok" style={{ flex: "none", padding: "9px 14px" }} disabled={anyBusy || clipes.length < 2} onClick={montarFilme}
-            title="Monta os clipes na ordem acima (com voz/legenda/trilha, se ligadas) e salva o filme na Galeria.">
-            {busy === "montar" ? "Montando…" : "🎬 Montar"}
-          </button>
-        </div>
-        {montNarracao && (
-          <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".76rem" }}>
-            🎙️ Narrador: <strong>{vozes.find((v) => v.id === (voz || vozTenant))?.name ?? "voz padrão da conta"}</strong> — é o
-            MESMO seletor de narrador do painel acima (a peça tem uma voz só). A montagem <strong>não estica o vídeo</strong>:
-            a fala que não cabe no clipe vaza pra cena seguinte, por isso o contador barra antes.
-          </p>
-        )}
-        {montMsg && (montMsg.startsWith("❌")
-          ? <div className="err" style={{ margin: 0 }}>{montMsg.replace(/^❌\s*/, "")}</div>
-          : <p className="txt" style={{ margin: 0, fontSize: ".88rem" }}>{montMsg}</p>)}
-        </div>
-      </article>
 
+        </>
+      )}
+
+      {/* ───── 4 · FILME ───── */}
+      {etapa === "filme" && (
+        <>
+          <article className="card">
+            <div className="body" style={{ gap: 10 }}>
+              <strong className="title">🎞️ Filme</strong>
+              <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".85rem" }}>
+                O filme montado e todas as cenas aparecem na <a href="/galeria" style={{ color: "var(--green)" }}>Galeria</a> (a Central de Tarefas, 🔔 no topo, avisa quando ficar pronto).
+                Daqui você gera o texto de publicação e segue para <a href="/publicar" style={{ color: "var(--green)" }}>Publicar</a>.
+              </p>
+            </div>
+          </article>
       {/* ✍️ TEXTO DE PUBLICAÇÃO — o fim do fluxo: com o filme montado (ou o storyboard pronto),
           gera a copy de cada rede a partir do tema+roteiro. Mesmo POST /api/studio/text da aba
           Conteúdo/compositor — o draft do Vox já tem keyword = tema (voxStoryboard), e é dela
@@ -1380,7 +1261,8 @@ export function VideoStudio() {
                   {PLATFORM_LABEL[p] ?? p}
                 </button>
               ))}
-              <button type="button" className="btn edit" style={{ flex: "none", padding: "6px 12px", fontSize: ".8rem" }}
+              <Modelo kind="text" />
+              <button type="button" className="btn edit sm"
                 disabled={textoBusy !== null || anyBusy || redesSel.length === 0 || !beats}
                 title={beats ? "Gera a legenda de cada rede escolhida a partir do tema + roteiro" : "Gere o storyboard antes — a copy nasce dele"}
                 onClick={gerarTextos}>
@@ -1392,7 +1274,7 @@ export function VideoStudio() {
           <label key={p}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
               <span className="txt" style={{ fontSize: ".82rem" }}>{PLATFORM_LABEL[p] ?? p}</span>
-              <button type="button" className="btn edit" style={{ flex: "0 0 auto", padding: "3px 10px", fontSize: ".74rem", whiteSpace: "nowrap" }}
+              <button type="button" className="btn edit xs" style={{ whiteSpace: "nowrap" }}
                 disabled={textoBusy !== null || anyBusy} onClick={() => regerarTexto(p)}
                 title="Regenera só o texto desta rede — as outras ficam como estão.">
                 {textoBusy === p ? "…" : "↻"}
@@ -1411,6 +1293,9 @@ export function VideoStudio() {
         ))}
         </div>
       </article>
+
+        </>
+      )}
 
       {/* 🖼️ Seletor do acervo/upload pra imagem-base do estilo genérico. */}
       <EscolherImagem

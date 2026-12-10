@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @property string|null $mesh_status
  * @property string|null $mesh_msg
+ * @property string|null $style
  */
 class Element extends Model
 {

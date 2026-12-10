@@ -13,20 +13,21 @@ import { useToast } from "@/components/ui/Toast";
 import { Engine, Console, Sprite, ApiError, type GenModelInfo } from "@/lib/api";
 import { Wand2, Clapperboard, Grid3x3, Scissors, RotateCcw, Check } from "lucide-react";
 import { ComfyStatus, useComfy } from "@/components/ComfyStatus";
-import { marcaMotor, nomeModelo } from "@/lib/motor";
+import { rotuloModelo as rotuloBase } from "@/lib/motor";
 import { styleBlock } from "@/lib/gameAssets";
+import { INP, SEL } from "@/components/ui/Etapas";
 
 // Refs do pipeline no NOSSO storage. O grid entra SÓ na âncora; o guia 5×2 SÓ na prancha.
 //
 // 🐛 Estavam MORTAS (2026-08-02): apontavam pro storage ANTIGO do FoxAssets
-// (foxassets-s3.redfoxcode.com.br → HTTP 530) e os mesmos caminhos no storage atual davam
+// (s3.example.com → HTTP 530) e os mesmos caminhos no storage atual davam
 // 403, porque nunca foram migradas. Falha SILENCIOSA da pior espécie: o i2i recebe a ref
 // quebrada, o provedor a ignora e devolve uma imagem — a âncora perde a disciplina de pixel
 // e a prancha perde o layout, sem erro nenhum na tela. O comentário antigo aqui já mandava
 // "em prod re-semear via /persist-bytes e trocar aqui" e isso nunca foi feito, porque não
 // havia como REFAZER as imagens: eram artefatos manuais de dev que ninguém sabia reproduzir.
 //
-// Agora são geradas por `tools/sprite-refs/gerar_refs.py`, derivadas dos números que estão
+// Agora são geradas por `um script externo`, derivadas dos números que estão
 // nos PRÓPRIOS prompts abaixo (1024² com bloco de 4px = frame lógico de 256; guia 1280×512
 // com dez células de 256²). Re-semear é rodar o script e trocar as duas URLs — o README ao
 // lado tem o comando do /persist-bytes.
@@ -78,16 +79,8 @@ const ACOES: [Acao, string][] = [
   ["attack", "⚔️ Ataque"],
 ];
 
-const selectStyle: React.CSSProperties = {
-  background: "var(--bg2)",
-  color: "var(--text)",
-  border: "1px solid var(--line2)",
-  borderRadius: 10,
-  padding: "10px 12px",
-  fontSize: ".9rem",
-  fontFamily: "inherit",
-};
-const inputStyle: React.CSSProperties = { ...selectStyle };
+const selectStyle: React.CSSProperties = SEL;
+const inputStyle: React.CSSProperties = INP;
 const fieldLabel: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5 };
 const capText: React.CSSProperties = { color: "var(--muted)", fontSize: ".78rem" };
 const etapaTitle: React.CSSProperties = { fontSize: ".95rem", fontWeight: 700, display: "flex", alignItems: "center", gap: 8 };
@@ -249,11 +242,11 @@ function pick(models: GenModelInfo[], prefs: string[]): string {
 // cada um pode cair numa conta diferente — nuvem cobra crédito por peça, assinatura consome a
 // assinatura, ComfyUI só gasta GPU. Sem o nome na frente, os três passos pareciam a mesma coisa e
 // não dava pra organizar a criação por bolso. Vem de lib/motor.ts (mesmo vocabulário do app);
-// `marcaMotor` devolve só o ícone quando o campo `origem` não veio (cliente, white-label #6).
+// `rotuloModelo` só mostra a máquina ao operador; o cliente vê só o nome (2026-12-07).
 function rotuloModelo(m: GenModelInfo): string {
   const custo = m.cost_credits != null ? ` · ${m.cost_credits} cr` : "";
 
-  return `${marcaMotor(m)} · ${nomeModelo(m)}${custo}${m.is_unstable ? " ⚠️" : ""}`;
+  return `${rotuloBase(m)}${custo}${m.is_unstable ? " ⚠️" : ""}`;
 }
 
 export function MotorLocal() {
@@ -527,7 +520,7 @@ export function MotorLocal() {
               </label>
             )}
             <button type="button" className="btn ok" onClick={gerarAncora} disabled={ancoraBusy}
-              style={{ alignSelf: "flex-end", display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+              style={{ alignSelf: "flex-end" }}>
               {ancoraBusy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Wand2 size={15} />}
               {ancora ? "Regerar âncora" : "Gerar âncora"}
             </button>
@@ -548,7 +541,7 @@ export function MotorLocal() {
               {([["video", "🎬 Por vídeo (i2v)"], ["prancha", "🖼️ Prancha de poses 5×2"]] as const).map(([v, l]) => (
                 <button key={v} type="button" onClick={() => { setFonte(v); setSel([]); setResultado(null); if (v === "prancha" && acao === "walk") setAcao("idle"); }}
                   title={v === "prancha" ? "As 10 poses numa imagem só — sem vídeo no meio. Caminhada fica de fora (por imagem o ciclo não fecha; é o caso do vídeo)." : "O clipe é só andaime interno pra tirar poses consistentes — o produto continua sendo os sprites."}
-                  style={{ padding: "6px 14px", borderRadius: 999, fontSize: ".82rem", cursor: "pointer", border: `1px solid ${fonte === v ? "var(--red)" : "var(--line2)"}`, background: fonte === v ? "rgba(226,74,49,.16)" : "var(--bg2)", color: fonte === v ? "var(--text)" : "var(--muted)" }}>
+                  className={fonte === v ? "chip on" : "chip"}>
                   {l}
                 </button>
               ))}
@@ -574,7 +567,7 @@ export function MotorLocal() {
                     </select>
                   </label>
                   <button type="button" className="btn ok" onClick={gerarClipe} disabled={clipeBusy}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+                   >
                     {clipeBusy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Clapperboard size={15} />}
                     {clipe ? "Regerar clipe" : "Gerar clipe (~1-2 min)"}
                   </button>
@@ -592,7 +585,7 @@ export function MotorLocal() {
                     </select>
                   </label>
                   <button type="button" className="btn ok" onClick={gerarPrancha} disabled={pranchaBusy}
-                    style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+                   >
                     {pranchaBusy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Clapperboard size={15} />}
                     {prancha ? "Regerar prancha" : "Gerar prancha 5×2"}
                   </button>
@@ -643,7 +636,7 @@ export function MotorLocal() {
             <span style={etapaTitle}><Grid3x3 size={16} /> 3 · Escolher os frames do ciclo</span>
             {!frames ? (
               <button type="button" className="btn ok" onClick={extrairFrames} disabled={framesBusy}
-                style={{ alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+                style={{ alignSelf: "flex-start" }}>
                 {framesBusy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Grid3x3 size={15} />}
                 Extrair frames
               </button>
@@ -710,7 +703,7 @@ export function MotorLocal() {
                 </select>
               </label>
               <button type="button" className="btn ok" onClick={normalizar} disabled={normBusy}
-                style={{ display: "flex", alignItems: "center", gap: 7, padding: "10px 18px" }}>
+               >
                 {normBusy ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Scissors size={15} />}
                 Recortar e montar ({fonte === "prancha" && sel.length === 0 ? 10 : sel.length} poses)
               </button>
@@ -736,13 +729,13 @@ export function MotorLocal() {
                     <Check size={14} /> Salvo na Galeria
                   </span>
                   {resultado.sheet_url && (
-                    <a className="btn" href={resultado.sheet_url} target="_blank" rel="noreferrer" style={{ fontSize: ".8rem", textDecoration: "none" }}>spritesheet.png</a>
+                    <a className="btn sm" href={resultado.sheet_url} target="_blank" rel="noreferrer">spritesheet.png</a>
                   )}
                   {resultado.manifest_url && (
-                    <a className="btn" href={resultado.manifest_url} target="_blank" rel="noreferrer" style={{ fontSize: ".8rem", textDecoration: "none" }}>manifest.json</a>
+                    <a className="btn sm" href={resultado.manifest_url} target="_blank" rel="noreferrer">manifest.json</a>
                   )}
-                  <button type="button" className="btn" onClick={() => { setClipe(null); setPrancha(null); setFrames(null); setSel([]); setResultado(null); }}
-                    style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".8rem" }}>
+                  <button type="button" className="btn sm" onClick={() => { setClipe(null); setPrancha(null); setFrames(null); setSel([]); setResultado(null); }}
+                   >
                     <RotateCcw size={13} /> Outra ação com a mesma âncora
                   </button>
                 </div>

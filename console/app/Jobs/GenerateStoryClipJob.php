@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\Tenant;
@@ -24,6 +25,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateStoryClipJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // Teto curto: i2v de 1 clipe leva ~1-3min. Se o provedor travar, falha em ~6min e LIBERA o

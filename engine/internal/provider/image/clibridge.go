@@ -27,11 +27,19 @@ func (c *Client) WithCliBridge(baseURL, token string) *Client {
 	return c
 }
 
-// WithCliBridgeMac — 2º sidecar, no Mac (adapter prefixado "mac:"). Ver bridgealvo.
+// WithCliBridgeMac — 2º sidecar, no máquina local (adapter prefixado "mac:"). Ver bridgealvo.
 func (c *Client) WithCliBridgeMac(baseURL, token string) *Client {
 	c.bridgeMac = bridgealvo.Alvo{URL: baseURL, Token: token}
 	return c
 }
+
+// cliMinimax — adapters do bridge que são MiniMax por baixo (image-01 e H3 Image): mesma
+// moderação e mesmo teto de prompt, então recebem a mesma limpeza e o mesmo reforço de qualidade.
+func cliMinimax(p string) bool { return p == "mmx" || p == "mmx-h3-image" }
+
+// cliH3MaxPrompt — teto do prompt do H3 pela ponte. Bem abaixo dos 32000 do contrato: o texto
+// viaja como argumento de linha de comando, e nenhum prompt legítimo nosso chega perto disso.
+const cliH3MaxPrompt = 8000
 
 // CliImage — gera via CLI no host. cliProvider = adapter no bridge: "mmx" (t2i + subject-ref)
 // ou "cursor" (t2i apenas — o bridge recusa ref_urls). "agy" só refina, não gera.
@@ -52,15 +60,22 @@ func (c *Client) CliImage(ctx context.Context, cliProvider, prompt, aspect, styl
 	// consumiria metade do orçamento e o smartClamp cortaria justamente a descrição do assunto —
 	// pioraria em vez de melhorar. Aqui ficam 2 a 4 sinais de CAMADAS DIFERENTES (nitidez, lente,
 	// luz, textura), que é exatamente a receita que a persona prescreve.
-	const qualityBoost = " Ultra-detailed, tack-sharp focus, shallow depth of field, motivated cinematic lighting, subtle 35mm film grain."
-	if cliProvider == "mmx" {
+	const qualityBoost = minimaxQualityBoost
+	if cliMinimax(cliProvider) {
 		// mmx = MiniMax image-01 por baixo → mesmos limites de moderação e de tamanho de
 		// prompt da API direta (ver minimax.go): tira as frases sensíveis/filler e clampa
 		// pro teto real (1500 - wrapper do estilo - os sinais de qualidade).
 		prompt = sanitizeForMinimax(prompt)
 		// O boost entra no ORÇAMENTO: se não descontasse aqui, o prompt final estouraria o teto
 		// e quem seria cortado é o fim da string — o boost — anulando a mudança em silêncio.
-		maxPrompt := 1500 - WrapLen(style) - len([]rune(qualityBoost)) - 20
+		// O teto de 1500 é do image-01. O H3 aceita 32000: cortar em 1500 jogava fora metade
+		// do travamento de identidade das pranchas de personagem (prompts de ~1700 runas saíam
+		// com ~815), e o corte caía justamente na descrição do sujeito.
+		teto := 1500
+		if cliProvider == "mmx-h3-image" {
+			teto = cliH3MaxPrompt
+		}
+		maxPrompt := teto - WrapLen(style) - len([]rune(qualityBoost)) - 20
 		if maxPrompt < 100 {
 			maxPrompt = 100
 		}
@@ -71,7 +86,7 @@ func (c *Client) CliImage(ctx context.Context, cliProvider, prompt, aspect, styl
 		}
 	}
 	finalPrompt := StyledPrompt(prompt, style)
-	if cliProvider == "mmx" {
+	if cliMinimax(cliProvider) {
 		finalPrompt += qualityBoost
 	}
 	payload := map[string]any{

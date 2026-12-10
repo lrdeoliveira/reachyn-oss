@@ -7,9 +7,8 @@
 #
 # ── TETO DE MEMÓRIA (mem_limit por serviço, desde 2026-08-29) ────────────────────────────────
 # Até a auditoria de 29/08, NENHUM serviço tinha limite: o `docker stats` mostrava os 31,34 GiB
-# do host como teto de cada container. Esta VPS hospeda Reachyn e Nexusyn lado a lado, então um
-# vazamento em qualquer worker daqui derrubava o Nexusyn junto — e há 4 réplicas de worker-anim.
-# Os containers do Nexusyn já tinham limites; estes não.
+# do host como teto de cada container. Em um host compartilhado com outros serviços, um
+# vazamento em qualquer worker derrubava os vizinhos — e há 4 réplicas de worker-anim.
 #
 # O limite é CONTENÇÃO, não reserva: o Docker só mata quando o container passa do teto, e a soma
 # dos tetos (23,6 GB) pode exceder o uso real somado (~1,5 GB medido) sem problema nenhum.
@@ -31,7 +30,7 @@ networks:
 volumes:
   pg-data:
   # Storage Scality TRAZIDO de volta pra stack (2026-06-20). Volumes EXTERNAL apontando pros
-  # dados VIVOS criados pela stack `scality` (/docker/scality) — preserva o acervo (não recria).
+  # dados VIVOS criados pela stack `scality` (stack do Scality) — preserva o acervo (não recria).
   # São os volumes reais `scality_scality-data` (objetos) e `scality_scality-meta` (metadados).
   scality-data:
     external: true
@@ -78,7 +77,7 @@ services:
       - pg-data:/var/lib/postgresql          # pg18+: mount na raiz, não em /data (ver nota acima)
     networks: [reachyn-net]
 
-  console:           # Laravel + Filament (identidade, billing/Cashier, multi-tenant, back-office)
+  console:           # Laravel + Filament (identidade, multi-tenant, back-office)
     build: ./console
     restart: unless-stopped
     # nginx + php-fpm + supervisor; medido 85 MiB
@@ -106,7 +105,7 @@ services:
       - traefik.enable=true
       - traefik.docker.network=traefik
       - traefik.http.routers.reachyn-console.entrypoints=websecure
-      - traefik.http.routers.reachyn-console.rule=Host(`app.example.com`) && (PathPrefix(`/api`) || PathPrefix(`/app`) || PathPrefix(`/admin`) || PathPrefix(`/studio-sso`) || PathPrefix(`/livewire`) || PathPrefix(`/filament`) || PathPrefix(`/js/filament`) || PathPrefix(`/css/filament`) || PathPrefix(`/fonts/filament`) || PathPrefix(`/storage`) || PathPrefix(`/sanctum`) || PathPrefix(`/logout`) || PathPrefix(`/connect`))
+      - traefik.http.routers.reachyn-console.rule=Host(`app.example.com`) && (PathPrefix(`/api`) || PathPrefix(`/app`) || PathPrefix(`/admin`) || PathPrefix(`/studio-sso`) || PathPrefix(`/livewire`) || PathPrefix(`/filament`) || PathPrefix(`/js/filament`) || PathPrefix(`/css/filament`) || PathPrefix(`/fonts/filament`) || PathPrefix(`/storage`) || PathPrefix(`/sanctum`) || PathPrefix(`/logout`) || PathPrefix(`/connect`) || PathPrefix(`/zernio`))
       - traefik.http.routers.reachyn-console.priority=100
       - traefik.http.routers.reachyn-console.tls.certresolver=letsencrypt
       # AUD-010 (security headers) + AUD-015 (CSP do painel Filament).
@@ -206,9 +205,8 @@ services:
     #   SEM auth à internet — ver AUD-002). O engine é interno: só o console/web o chamam pela
     #   reachyn-net por nome de serviço (engine:8080). Para debug local: ["127.0.0.1:8080:8080"].
     networks: [reachyn-net]
-    # cli-bridge (tools/cli-bridge): sidecar systemd no HOST que executa CLIs de imagem (mmx).
-    # host-gateway = IP do docker0 — o bridge binda nele (e em 127.0.0.1), nunca 0.0.0.0.
-    # Env: CLI_BRIDGE_URL=http://host.docker.internal:3921 + CLI_BRIDGE_TOKEN (no .env).
+    # Sidecar opcional no HOST (CLI_BRIDGE_URL + CLI_BRIDGE_TOKEN no .env; vazio = desligado).
+    # host-gateway = IP do docker0 — o sidecar deve bindar nele (e em 127.0.0.1), nunca 0.0.0.0.
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -270,7 +268,7 @@ services:
   # serviços do git e `docker compose up -d windmill windmill-worker windmill-worker-video`.
 
   # ───────── MÍDIA — storage S3 (Zenko CloudServer, Apache-2.0) ─────────
-  # Scality TRAZIDO de volta pra stack do reachyn em 2026-06-20 (estava em /docker/scality
+  # Scality TRAZIDO de volta pra stack do reachyn em 2026-06-20 (estava em outra stack
   # desde 2026-06-16). Storage usado SÓ pelo reachyn — agora gerenciado junto com o resto.
   # Os volumes são `external` (ver seção volumes:) → o acervo vivo é preservado intacto.
   scality:           # Zenko CloudServer (S3-compatível) — servidor de objetos da mídia
@@ -324,10 +322,10 @@ services:
       - traefik.http.routers.reachyn-media.service=reachyn-media
       - traefik.http.services.reachyn-media.loadbalancer.server.port=8080
       - traefik.http.routers.reachyn-media.middlewares=reachyn-media-ip
-      - traefik.http.middlewares.reachyn-media-ip.ipallowlist.sourcerange=164.85.60.251/32
+      - traefik.http.middlewares.reachyn-media-ip.ipallowlist.sourcerange=${MEDIA_ALLOWED_CIDR:-127.0.0.1/32}
 
   # ffmpeg-service: micro HTTP (montagem/ingest/thumbnail/persist). Containerizado a partir
-  # de /vps_nexus/ffmpeg-service (host systemd → stack). Engine alcança por NOME de serviço.
+  # de um serviço systemd no host para a stack. Engine alcança por NOME de serviço.
   ffmpeg-service:
     build: ./media/ffmpeg-service
     restart: unless-stopped
@@ -335,7 +333,7 @@ services:
     mem_limit: 4g
     environment:
       S3_ENDPOINT: ${S3_INTERNAL_ENDPOINT:-http://scality-s3:8000}   # upload interno (Scality)
-      S3_KEY: ${S3_KEY:?defina (S3 access key, = red…)}
+      S3_KEY: ${S3_KEY:?defina (S3 access key)}
       S3_SECRET: ${S3_SECRET:?defina (S3 secret)}
       S3_BUCKET: ${MEDIA_S3_BUCKET:-public}
       S3_PUBLIC_BASE: ${MEDIA_S3_PUBLIC_BASE:-https://s3.example.com}/public
@@ -361,36 +359,6 @@ services:
       CAPTION_SERVICE_TOKEN: ${CAPTION_SERVICE_TOKEN:?defina CAPTION_SERVICE_TOKEN (openssl rand -hex 32)}
       CAPTION_RENDER_CONCURRENCY: "2"
     networks: [reachyn-net]
-
-  # blender-bridge: Blender 5.2 LTS HEADLESS (estúdio 3D — turntable, 8 direções, âncora de
-  # ângulo, limpeza de malha). É ESTE serviço que faz o 3D funcionar na VPS: antes o bridge só
-  # existia como processo no Mac do operador (LaunchAgent) e em prod o /v1/mesh/render dava 502.
-  # Só o ENGINE fala com ele, pela reachyn-net, por nome de serviço — SEM porta publicada no
-  # host (guideline #11; para debug local use ["127.0.0.1:3922:3922"]).
-  # No .env do engine: BLENDER_BRIDGE_URL=http://blender-bridge:3922 + o MESMO token.
-  # ⚠️ VPS sem GPU: o EEVEE renderiza por rasterizador de software (mais lento; se um dia o
-  # contexto de GPU faltar de vez, a receita cai sozinha pro BLENDER_WORKBENCH, com perda de
-  # qualidade). Render é CPU-bound e o bridge já serializa (um render por vez).
-  blender-bridge:
-    build: ./tools/blender-bridge
-    restart: unless-stopped
-    # renderização 3D — picos altos por natureza, medido 29 MiB parado
-    mem_limit: 3g
-    environment:
-      # Sem token o processo NÃO sobe (fail-closed) — mesmo padrão do caption-service.
-      BLENDER_BRIDGE_TOKEN: ${BLENDER_BRIDGE_TOKEN:?defina BLENDER_BRIDGE_TOKEN (openssl rand -hex 32)}
-      # Allowlist anti-SSRF do download do .glb — o default do código já é o nosso storage;
-      # explícito aqui pra ficar auditável no compose.
-      BLENDER_BRIDGE_MEDIA_HOSTS: ${BLENDER_BRIDGE_MEDIA_HOSTS:-s3.example.com,media.example.com}
-    networks: [reachyn-net]
-    # /health não exige token e devolve a versão do Blender detectada — se o binário sumir da
-    # imagem, o container fica unhealthy em vez de aceitar render e falhar no meio.
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3922/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
 
   # bgutil-pot: provedor de PO token p/ YouTube (yt-dlp anti-bot, SEM cookie).
   bgutil-pot:

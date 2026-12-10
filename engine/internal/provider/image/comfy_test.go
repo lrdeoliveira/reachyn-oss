@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -281,5 +282,79 @@ func TestComfyImageDesligado(t *testing.T) {
 	_, _, err := c.ComfyImage(context.Background(), "sdxl-t2i", "p", "", "1:1", "", nil, "", 0)
 	if err == nil || !strings.Contains(err.Error(), "COMFY_URL") {
 		t.Fatalf("sem COMFY_URL deveria falhar citando a env, veio: %v", err)
+	}
+}
+
+// zimage-hires = grafo do zimage-t2i + ampliação em pixels e 2º passe de denoise baixo no
+// resultado do 1º (não do latente vazio) — e o que sai salvo é o 2º passe.
+func TestComfyGraphZImageHires(t *testing.T) {
+	g, err := comfyGraph("zimage-hires", "a copper fox figurine", "", "1:1", 42, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(id string) map[string]any { return g[id].(map[string]any)["inputs"].(map[string]any) }
+	if g["px"].(map[string]any)["class_type"] != "ImageScaleBy" || in("px")["scale_by"] != 1.5 {
+		t.Fatalf("ampliação em pixels ausente: %v", g["px"])
+	}
+	if in("4")["denoise"] != 0.25 || fmt.Sprint(in("4")["latent_image"]) != "[e2 0]" {
+		t.Fatalf("2º passe errado: %v", in("4"))
+	}
+	if fmt.Sprint(in("8")["samples"]) != "[4 0]" {
+		t.Fatalf("o decode final tem de ler o 2º passe: %v", in("8"))
+	}
+	if in("3")["denoise"] != 1.0 {
+		t.Fatalf("1º passe mudou: %v", in("3"))
+	}
+}
+
+func TestComfyGraphSeedVR2(t *testing.T) {
+	if _, err := comfyGraph("seedvr2-2x", "", "", "1:1", 1, "", ""); err == nil {
+		t.Fatal("sem imagem de entrada tem de recusar")
+	}
+	g, err := comfyGraph("seedvr2-2x", "", "", "1:1", 1, "ref.png", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(id string) map[string]any { return g[id].(map[string]any)["inputs"].(map[string]any) }
+	if in("in")["image"] != "ref.png" || in("rs")["scale_by"] != 2.0 || in("ks")["steps"] != 1 {
+		t.Fatalf("grafo errado: %v %v %v", in("in"), in("rs"), in("ks"))
+	}
+	if in("post")["color_correction_method"] != "lab" || fmt.Sprint(in("9")["images"]) != "[post 0]" {
+		t.Fatalf("saída tem de ser o pós-processado com cor em LAB: %v", in("post"))
+	}
+}
+
+// rosto-mao: só a região do SAM é refeita; a saída é o ORIGINAL com a região colada por cima.
+func TestComfyGraphRostoMao(t *testing.T) {
+	g, err := comfyGraph("rosto-mao", "", "", "1:1", 3, "foto.png", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(id string) map[string]any { return g[id].(map[string]any)["inputs"].(map[string]any) }
+	if fmt.Sprint(in("cmp")["destination"]) != "[in 0]" || fmt.Sprint(in("9")["images"]) != "[cmp 0]" {
+		t.Fatalf("a saída tem de ser o original com a região colada: %v / %v", in("cmp"), in("9"))
+	}
+	if in("ks")["denoise"] != 0.35 || fmt.Sprint(in("nm")["mask"]) != "[gr 0]" {
+		t.Fatalf("reamostragem só na máscara, denoise baixo: %v %v", in("ks"), in("nm"))
+	}
+	if p, _ := in("pos")["prompt"].(string); strings.HasPrefix(p, ",") {
+		t.Fatalf("prompt vazio não pode começar com vírgula: %q", p)
+	}
+}
+
+func TestComfyGraphZImageComposicao(t *testing.T) {
+	if _, err := comfyGraph("zimage-composicao", "x", "", "1:1", 1, "", ""); err == nil {
+		t.Fatal("sem referência tem de recusar")
+	}
+	g, err := comfyGraph("zimage-composicao", "bronze statue", "", "1:1", 1, "ref.png", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(id string) map[string]any { return g[id].(map[string]any)["inputs"].(map[string]any) }
+	if fmt.Sprint(in("ms")["model"]) != "[ctl 0]" || fmt.Sprint(in("ctl")["image"]) != "[cn 0]" {
+		t.Fatalf("o ControlNet tem de entrar no modelo, com as bordas: %v %v", in("ms"), in("ctl"))
+	}
+	if in("pos")["text"] != "bronze statue" {
+		t.Fatalf("prompt: %v", in("pos"))
 	}
 }

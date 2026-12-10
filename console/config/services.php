@@ -38,6 +38,12 @@ return [
     // Publish social white-label (1 token → N profiles, 1 por tenant)
     'zernio' => [
         'key' => env('ZERNIO_API_KEY'),
+        // Redes grátis da conta original (as cadastradas em zernio_keys têm o próprio free_slots).
+        'legacy_free_slots' => (int) env('ZERNIO_LEGACY_FREE_SLOTS', 2),
+        // "Ativar minhas redes grátis": cliente OAuth do Reachyn no Zernio. Vazio = lê o que
+        // `php artisan zernio:oauth-registrar` gravou cifrado em provider_keys('zernio_oauth').
+        'oauth_client_id' => env('ZERNIO_OAUTH_CLIENT_ID'),
+        'oauth_client_secret' => env('ZERNIO_OAUTH_CLIENT_SECRET'),
         // 🔗 Espera pelo permalink: publicar é assíncrono na rede e o link só existe depois que
         // ela aceita o upload (9s num vídeo do YouTube, caso real 2026-08-04). Roda dentro do job
         // de publicação, então esperar não trava ninguém — mas tem teto: sem link a peça continua
@@ -47,6 +53,11 @@ return [
     ],
 
     // Engine Go (geração) — chamado pelo console e pelo web
+    // Reachyn de uso interno (2026-12-10): preço dos modelos escondido na tela.
+    'reachyn' => [
+        'mostrar_precos' => (bool) env('REACHYN_MOSTRAR_PRECOS', false),
+    ],
+
     'engine' => [
         'url' => env('ENGINE_URL', 'http://engine:8080'),
         // Token compartilhado p/ /v1/admin/* do engine + /internal/gen-keys do console.

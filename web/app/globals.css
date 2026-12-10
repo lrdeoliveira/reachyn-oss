@@ -36,12 +36,17 @@ a{ color:inherit; text-decoration:none; }
 
 /* Main — centralizado */
 .main{ width:100%; max-width:1180px; margin:0 auto; padding:44px 48px; }
+/* Biblioteca (Personagens, Cenários, Elementos) mais larga: os cards de personagem precisam de espaço
+   para pranchas e botões (2026-12-09, pedido do dono). Só ela; o resto do app segue em 1180px. */
+.main:has(.biblioteca-larga){ max-width:1440px; }
 .h1{ font-size:1.85rem; font-weight:800; letter-spacing:-.03em; margin:0 0 6px; }
 .sub{ color:var(--muted); margin:0 0 30px; font-size:1.02rem; }
 
 /* Grid / cards */
 .grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr)); gap:18px; }
 .card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column; box-shadow:0 1px 0 rgba(255,255,255,.02), 0 6px 24px rgba(0,0,0,.18); }
+/* Lista suspensa aberta dentro do card não pode ser cortada pela borda arredondada dele. */
+.card:has([role="combobox"][aria-expanded="true"]){ overflow:visible; }
 .card .media{ aspect-ratio:16/9; background:var(--bg2); object-fit:cover; width:100%; }
 .card .body{ padding:16px; flex:1; display:flex; flex-direction:column; gap:8px; }
 .card .tag{ font-size:.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
@@ -49,20 +54,62 @@ a{ color:inherit; text-decoration:none; }
 .card .txt{ color:#cabfb8; font-size:.9rem; line-height:1.55; }
 .card .acts{ display:flex; gap:8px; padding:14px 16px; border-top:1px solid var(--line); }
 
-/* Botões */
-.btn{ flex:1; border:0; border-radius:10px; padding:11px; font-weight:700; font-size:.88rem; cursor:pointer; font-family:inherit; transition:.16s; }
-.btn.ok{ background:linear-gradient(135deg,var(--red),var(--red2)); color:#fff; box-shadow:0 4px 16px rgba(226,74,49,.28); }
+/* Botões — UM padrão para o app inteiro (2026-12-10). Antes cada botão trazia o próprio
+   espaçamento e tamanho de letra no style (34 combinações medidas); agora são três tamanhos:
+     .btn        40px  ação principal de formulário e de card
+     .btn.sm     36px  mesma altura dos selects compactos (cards de personagem, barras)
+     .btn.xs     28px  ação miúda dentro de lista ou de miniatura
+   Cores: .ok (seguir/gerar) · .edit (secundário) · .no (dispensar) · .perigo (apagar/gastar).
+   Sem cor, o botão é neutro. Largura: dentro de .acts o botão divide a linha; fora, use .auto
+   (os tamanhos sm/xs e o .icone já são .auto). */
+.btn{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; padding:8px 16px;
+  border:1px solid var(--line2); border-radius:10px; background:var(--panel2); color:var(--text);
+  font-weight:700; font-size:.88rem; line-height:1.25; text-align:center; text-decoration:none; cursor:pointer; font-family:inherit; transition:.16s; }
+.btn:hover{ background:var(--bg2); }
+.btn.auto,.btn.sm,.btn.xs,.btn.icone{ flex:none; }
+.btn.sm{ min-height:36px; padding:5px 12px; font-size:.82rem; }
+.btn.xs{ min-height:28px; padding:3px 10px; font-size:.76rem; border-radius:8px; gap:5px; }
+.btn.icone{ width:40px; padding:0; } .btn.icone.sm{ width:36px; } .btn.icone.xs{ width:28px; }
+.btn.ok{ background:linear-gradient(135deg,var(--red),var(--red2)); color:#fff; border-color:transparent; box-shadow:0 4px 16px rgba(226,74,49,.28); }
 .btn.ok:hover{ filter:brightness(1.08); transform:translateY(-1px); }
-.btn.ok:disabled{ opacity:.5; cursor:not-allowed; transform:none; box-shadow:none; }
-.btn.edit{ background:var(--panel2); color:var(--peach); border:1px solid var(--line2); }
+.btn.sm.ok,.btn.xs.ok{ box-shadow:none; }
+.btn.edit{ background:var(--panel2); color:var(--peach); border-color:var(--line2); }
 .btn.edit:hover{ background:var(--bg2); }
-.btn.no{ background:transparent; color:var(--muted); border:1px solid var(--line); }
-.btn.no:hover{ color:#ff9b8a; border-color:var(--red2); }
+.btn.no{ background:transparent; color:var(--muted); border-color:var(--line); }
+.btn.no:hover{ background:transparent; color:#ff9b8a; border-color:var(--red2); }
+.btn.perigo{ background:rgba(226,74,49,.12); color:#ff9b8a; border-color:var(--red2); }
+.btn.perigo:hover{ background:var(--red2); color:#fff; }
+/* Desligado vale para TODAS as cores (antes só o .ok mudava: um secundário travado parecia clicável). */
+.btn:disabled,.btn[aria-disabled="true"]{ opacity:.5; cursor:not-allowed; transform:none; box-shadow:none; filter:none; }
+.btn.ocupado{ cursor:wait; }
+
+/* Campos — mesma altura, raio e cores dos selects das etapas (components/ui/Etapas.tsx). */
+.campo{ width:100%; min-height:40px; padding:9px 12px; border-radius:10px; background:var(--panel2); color:var(--text);
+  border:1px solid var(--line2); font-family:inherit; font-size:.88rem; line-height:1.4; }
+.campo.sm{ min-height:36px; padding:6px 12px; font-size:.84rem; }
+.campo::placeholder{ color:var(--muted); opacity:.75; }
+.campo:disabled{ opacity:.55; cursor:not-allowed; }
+select.campo{ appearance:none; -webkit-appearance:none; padding-right:34px; cursor:pointer;
+  background:var(--panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b3a89e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center; }
+textarea.campo{ resize:vertical; }
+button,select,input,textarea{ font-family:inherit; }
 
 /* S4: chip/pill de filtro-toggle — antes cada tela redefinia o seu inline. */
-.chip{ padding:6px 13px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--muted); cursor:pointer; font-size:.83rem; font-family:inherit; white-space:nowrap; transition:.16s; }
-.chip:hover{ color:var(--text); border-color:var(--line2); }
-.chip.on{ border-color:var(--green); color:var(--green); background:color-mix(in srgb, var(--green) 14%, transparent); font-weight:700; }
+.chip{ display:inline-flex; align-items:center; gap:6px; padding:7px 13px; border-radius:999px; border:1px solid var(--line2); background:var(--panel2); color:var(--muted); cursor:pointer; font-size:.8rem; font-family:inherit; white-space:nowrap; transition:.16s; }
+.chip:hover{ color:var(--text); }
+/* Ligado = vermelho da marca (era verde aqui e vermelho nas etapas: dois "ligados" no mesmo app). */
+.chip.on{ border-color:var(--red); color:var(--peach); background:rgba(226,74,49,.15); font-weight:700; }
+.chip.sm{ padding:4px 11px; font-size:.76rem; }
+.chip:disabled{ opacity:.5; cursor:not-allowed; }
+
+/* Alternador de 2-3 opções coladas (posição da legenda, idioma): o pai dá o contorno. */
+.seg-item{ padding:6px 12px; font-size:.78rem; cursor:pointer; border:0; background:transparent; color:var(--muted); font-family:inherit; transition:.16s; }
+.seg-item:hover{ color:var(--text); }
+.seg-item.on{ background:var(--red); color:#fff; font-weight:700; }
+.seg-item:disabled{ opacity:.5; cursor:not-allowed; }
+/* Ação escrita no meio de uma frase ("Mostrar", "Ver arquivadas"). */
+.linkbtn{ background:none; border:0; padding:0; color:var(--peach); cursor:pointer; font:inherit; text-decoration:underline; }
+.linkbtn:disabled{ opacity:.5; cursor:not-allowed; }
 
 .empty{ border:1px dashed var(--line2); border-radius:var(--radius); padding:52px; text-align:center; color:var(--muted); background:var(--bg2); }
 .badge{ display:inline-block; background:rgba(227,160,8,.15); color:var(--amber); padding:3px 10px; border-radius:20px; font-size:.74rem; font-weight:700; }
@@ -77,7 +124,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{ outline:2px sol
 /* ───────── Kit de feedback (S1 · PLANO-UX-INTERFACE) ───────── */
 
 /* Toasts — feedback global (substitui alert() e msg de rodapé pra eventos entre telas) */
-.toasts{ position:fixed; right:18px; bottom:18px; z-index:120; display:flex; flex-direction:column; gap:10px; max-width:min(380px,calc(100vw - 32px)); }
+.toasts{ position:fixed; right:18px; bottom:18px; z-index:3000; display:flex; flex-direction:column; gap:10px; max-width:min(380px,calc(100vw - 32px)); }
 .toast{ display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:12px; background:var(--panel2);
   border:1px solid var(--line2); box-shadow:0 10px 30px rgba(0,0,0,.4); font-size:.88rem; animation:toast-in .18s ease; }
 .toast.ok{ border-color:rgba(63,185,80,.5); } .toast.ok .toast-txt::before{ content:"✅ "; }
@@ -182,3 +229,30 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{ outline:2px sol
 .board-cell{ border:1px solid transparent; background:transparent; transition:border-color .12s, background .12s; }
 .board-cell:hover:not(:disabled){ border-color:rgba(255,255,255,.45); background:rgba(255,255,255,.06); }
 .board-cell.sel{ border:2px solid var(--red); background:rgba(226,74,49,.18); }
+
+/* Card do personagem: ações em blocos por etapa (2026-12-09). Selects e botões com 36px e as
+   mesmas cores (fundo --panel2, contorno --line2); o nome de cada select fica em cima. */
+.pc-acoes{ display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; }
+.pc-bloco{ background:var(--bg2); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.pc-bloco-titulo{ font-size:.7rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.pc-campo{ display:flex; flex-direction:column; gap:5px; min-width:0; }
+.pc-campo > span{ font-size:.74rem; color:var(--muted); }
+.pc-campo > div{ width:100%; }
+.pc-linha{ display:flex; gap:8px; flex-wrap:wrap; }
+.pc-linha > *{ flex:1 1 auto !important; }
+.pc-bloco > .pc-linha:last-child{ margin-top:auto; }
+.pc-rodape{ display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; border-top:1px solid var(--line); padding-top:10px; }
+
+/* Painel de estilo da legenda: campos em colunas alinhadas (antes era uma fila solta que quebrava torta). */
+.leg-grade{ display:grid; grid-template-columns:repeat(auto-fill,minmax(185px,1fr)); gap:10px 18px; align-items:center; }
+.leg-campo{ display:flex; align-items:center; gap:8px; min-height:36px; min-width:0; font-size:.82rem; color:var(--text); }
+.leg-campo > span:first-child{ color:var(--muted); flex:0 0 76px; }
+.leg-campo input[type="range"]{ flex:1; min-width:0; accent-color:var(--red); }
+.leg-campo select{ flex:1; min-width:0; }
+.leg-campo input[type="color"]{ width:36px; height:36px; padding:2px; border:1px solid var(--line2); border-radius:8px; background:var(--panel2); cursor:pointer; }
+.leg-campo input[type="checkbox"]{ width:16px; height:16px; accent-color:var(--red); }
+/* Central de tarefas: cancelar em andamento (botão, não link) e tarefa cancelada. */
+button.jobs-go{ background:none; border:0; padding:0; cursor:pointer; font-family:inherit; color:var(--peach); }
+button.jobs-go:hover{ color:var(--red); text-decoration:underline; }
+button.jobs-go:disabled{ opacity:.5; cursor:not-allowed; }
+.jobs-item.canceled .jobs-dot{ background:var(--muted); }

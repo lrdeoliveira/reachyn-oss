@@ -30,42 +30,61 @@ func main() {
 	// build reconstrói o serviço com as chaves de geração geridas no console sobrepostas
 	// ao .env. As de pesquisa (tavily/brave/jina/scrapecreators) seguem do .env (BYOK por tenant
 	// vai por request). Providers são clients HTTP baratos — reconstruir é instantâneo.
+	// O MiniMax SAIU do Reachyn em 2026-12-09 (decisão do dono): a cota daquela conta é uma só
+	// para texto, imagem e leitura de imagem, e o Reachyn a esvaziava, parando outro produto. Nenhum
+	// cliente recebe mais a chave — nem a do .env, nem a gerida no console. Chave vazia faz cada
+	// cliente responder "não configurado" em vez de chamar. Texto e leitura de imagem foram para
+	// o Google; imagem padrão também (content.imagemPadrao).
+	const semMinimax = ""
 	build := func(k genkeys.Set) *content.Service {
 		return content.New(
 			search.New(cfg.Tavily, cfg.Brave, cfg.Jina),
 			scraper.New(cfg.ScrapeCreators),
-			llm.New(genkeys.Or(k.Ollama, cfg.Ollama), genkeys.Or(k.Minimax, cfg.Minimax), llm.LLMConfig{
+			llm.New(genkeys.Or(k.Ollama, cfg.Ollama), semMinimax, llm.LLMConfig{
 				// base_url + model do LLM de texto vêm das chaves geridas no console (vazio → default no llm).
 				MinimaxBaseURL: k.MinimaxBaseURL,
 				MinimaxModel:   k.MinimaxModel,
+				GoogleBaseURL:  genkeys.Or(k.GoogleBaseURL, cfg.GoogleBaseURL),
+				GoogleModel:    genkeys.Or(k.GoogleModel, cfg.GoogleModel),
 				OllamaBaseURL:  k.OllamaBaseURL,
 				OllamaModel:    k.OllamaModel,
 			}).
+				WithGoogle(genkeys.Or(k.Google, cfg.Google), genkeys.Or(k.GoogleBaseURL, cfg.GoogleBaseURL), genkeys.Or(k.GoogleModel, cfg.GoogleModel)).
 				// Texto pela CLI do host (conta de ASSINATURA, sem crédito por chamada) — é a
 				// linha PRIMÁRIA desde 2026-08-03, à frente do agregador. Ordem efetiva:
-				// cli-bridge → MiniMax M2.7. Bridge desligado (URL vazia) = cai pro MiniMax.
+				// cli-bridge → Google AI Studio → MiniMax M2.7. Bridge desligado = cai pro Google/MiniMax.
 				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken, cfg.CliTextCLI, cfg.CliTextFastCLI).
 				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken),
 			rerank.New(cfg.Jina),
-			image.New(genkeys.Or(k.Minimax, cfg.Minimax)).
+			image.New(semMinimax).
 				WithMagnific(genkeys.Or(k.Magnific, cfg.Magnific)).           // Magnific (API HTTP): t2i/i2i + upscale/edição
-				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken).          // CLIs no host da VPS — ver tools/cli-bridge
-				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken). // 2º sidecar no Mac (adapter "mac:")
-				WithComfy(cfg.ComfyURL),                                      // ComfyUI local (Mac do Luciano) — vazio na VPS = desligado, erro claro em runtime
+				WithGoogle(genkeys.Or(k.Google, cfg.Google)).                 // Google (Gemini / Nano Banana / Imagen)
+				WithHiggsfield(genkeys.Or(k.Higgsfield, cfg.Higgsfield)).     // Higgsfield (API REST): t2i/i2i
+				WithKie(genkeys.Or(k.Kie, cfg.Kie)).                          // KIE.ai (agregador multi-modal)
+				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken).          // CLIs no host (sidecar opcional)
+				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken). // 2º sidecar opcional (adapter prefixado)
+				WithComfy(cfg.ComfyURL),                                      // servidor ComfyUI configurável — vazio = desligado, erro claro em runtime
 			video.New(genkeys.Or(k.Google, cfg.Google)).
-				WithMinimax(genkeys.Or(k.Minimax, cfg.Minimax), k.MinimaxBaseURL). // Hailuo direto (conta pré-paga) p/ GIF/vídeo
-				WithComfy(cfg.ComfyURL).                                           // prévia de movimento LOCAL (Wan 2.2) — mesmo servidor da imagem
-				WithMagnific(genkeys.Or(k.Magnific, cfg.Magnific)).                // Magnific: clipe + fala sincronizada (OmniHuman)
-				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken).               // vídeo via CLI no host (mesmo sidecar da imagem)
+				WithMinimax(semMinimax, k.MinimaxBaseURL).                // Hailuo direto (conta pré-paga) p/ GIF/vídeo
+				WithComfy(cfg.ComfyURL).                                  // prévia de movimento via ComfyUI — mesmo servidor da imagem
+				WithMagnific(genkeys.Or(k.Magnific, cfg.Magnific)).       // Magnific: clipe + fala sincronizada (OmniHuman)
+				WithHeygen(genkeys.Or(k.Heygen, cfg.Heygen)).             // HeyGen: cena (heygen-video-1) + fala sincronizada
+				WithHiggsfield(genkeys.Or(k.Higgsfield, cfg.Higgsfield)). // Higgsfield (API REST): t2v/i2v
+				WithKie(genkeys.Or(k.Kie, cfg.Kie)).                      // KIE.ai: agregador de vídeo (Seedance, Kling, Wan, Hailuo)
+				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken).      // vídeo via CLI no host (mesmo sidecar da imagem)
 				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken),
 			speech.New(genkeys.Or(k.Elevenlabs, cfg.Elevenlabs)).
 				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken). // narração via CLI no host (mesmo sidecar de imagem/vídeo)
 				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken).
-				WithMinimax(genkeys.Or(k.Minimax, cfg.Minimax), k.MinimaxBaseURL), // 🔁 reserva de voz do PREVIEW (ver SynthesizeSpeech)
-			music.New(genkeys.Or(k.Minimax, cfg.Minimax), k.MinimaxBaseURL),
+				WithMinimax(semMinimax, k.MinimaxBaseURL).    // 🔁 reserva de voz do PREVIEW (ver SynthesizeSpeech)
+				WithGoogle(genkeys.Or(k.Google, cfg.Google)), // 🎙️ Google Gemini TTS (baixo custo / documentários)
+			music.New(semMinimax, k.MinimaxBaseURL).
+				WithComfy(cfg.ComfyURL).                             // 🎵 música local gratuita (YuE2 3B INT8) via ComfyUI
+				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken). // 🎵 música pela assinatura do mmx (sem música desde o mmx 1.0.31)
+				WithKie(genkeys.Or(k.Kie, cfg.Kie)),                 // 🎵 música na nuvem pelo KIE (2026-12-08)
 			media.New(cfg.FFmpegURL, cfg.FFmpegToken),
-			motion.New(cfg.RunningHub), // motion transfer via RunningHub (workflow curado; chave via env)
-			mesh.New(cfg.ComfyURL),     // 🧊 malha 3D (Hunyuan3D nativo) no MESMO ComfyUI — vazio na VPS = desligado
+			motion.New(cfg.RunningHub),                                                   // motion transfer via RunningHub (workflow curado; chave via env)
+			mesh.New(cfg.ComfyURL).WithMLX(cfg.MLX3DURL).WithNuvem(cfg.Tripo, cfg.Meshy), // 🧊 malha 3D: ComfyUI (Hunyuan3D) ou sidecar MLX opcional (MLX_3D_URL)
 		)
 	}
 	apiSrv := api.New(build, cfg.AdminToken)

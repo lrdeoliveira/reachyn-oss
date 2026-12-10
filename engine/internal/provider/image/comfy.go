@@ -1,10 +1,10 @@
-// comfy.go — geração de imagem via ComfyUI LOCAL (host da máquina, Metal/MPS no Mac M5).
+// comfy.go — geração de imagem via ComfyUI LOCAL (host da máquina, Metal/MPS no máquina local).
 // Plano: docs/ESTUDIO-3D.md. O ganho é CONTROLE, não preço: refino que preserva
 // identidade, inpaint com máscara e (futuro, com controle leve) pose exata via âncora de
 // ângulo — coisas que os provedores por API não deixam pedir.
 //
-// Topologia igual ao cli-bridge: o engine roda em container e o ComfyUI no host, alcançado
-// por COMFY_URL (host.docker.internal). O resultado volta em BYTES e o caller persiste via
+// Topologia igual ao cli-bridge: o engine roda em container e o ComfyUI no host ou em outra
+// máquina, alcançado por COMFY_URL. O resultado volta em BYTES e o caller persiste via
 // media.PersistBytes — o safe_fetch bloqueia IP privado de propósito (anti-SSRF), então URL
 // interna não serve. Fila: o ComfyUI processa UM job por vez por natureza (a serialização
 // que a §7 do plano exige) — aqui só se espera a vez chegar, por isso o teto de 600s.
@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,12 @@ import (
 func (c *Client) WithComfy(baseURL string) *Client {
 	c.comfyURL = strings.TrimRight(baseURL, "/")
 	return c
+}
+
+// ComfyAlvo — ponto de extensão para escolher o servidor ComfyUI pelo id do modelo. Nesta edição há um
+// único servidor (COMFY_URL): devolve o próprio client e o id inalterado.
+func (c *Client) ComfyAlvo(model string) (*Client, string, error) {
+	return c, model, nil
 }
 
 // negativo-BASE do SDXL — o mesmo validado no bench da Fase 0. Não é o negativo inteiro:
@@ -63,6 +70,49 @@ func comfySize(aspect string) (w, h int) {
 	default:
 		return 1024, 1024
 	}
+}
+
+// sd15Size — buckets nativos do SD 1.5 (~512², múltiplos de 64) por aspecto.
+func sd15Size(aspect string) (w, h int) {
+	switch aspect {
+	case "16:9":
+		return 768, 448
+	case "9:16":
+		return 448, 768
+	case "4:3":
+		return 640, 512
+	case "3:4":
+		return 512, 640
+	default:
+		return 512, 512
+	}
+}
+
+// comfyCkptRe — allowlist do nome de checkpoint que vem do catálogo (provider_model_id).
+// Só nome de arquivo simples: nada de "/", ".." ou espaço — vira ckpt_name no servidor.
+var comfyCkptRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(safetensors|ckpt)$`)
+
+// splitComfyCkpt — "sd15-t2i@dreamshaper_8.safetensors" → workflow + checkpoint. Permite
+// uma linha de catálogo por modelo instalado no ComfyUI (ex.: os do GPU pequena) sem rebuild:
+// basta cadastrar o provider_model_id com o arquivo. Só nos workflows de checkpoint
+// (sd15-t2i, sdxl-t2i); nos demais o "@" é erro, não é ignorado.
+// zimageWorkflow — workflows do Z-Image, onde o "@arquivo" troca o UNet (não o checkpoint).
+func zimageWorkflow(wf string) bool {
+	return wf == "zimage-t2i" || wf == "zimage-hires" || wf == "zimage-composicao"
+}
+
+func splitComfyCkpt(workflow string) (string, string, error) {
+	base, ckpt, ok := strings.Cut(workflow, "@")
+	if !ok {
+		return workflow, "", nil
+	}
+	if base != "sd15-t2i" && base != "sdxl-t2i" && !zimageWorkflow(base) {
+		return "", "", fmt.Errorf("comfy: arquivo por modelo só vale pra sd15-t2i/sdxl-t2i/zimage-*, veio %q", base)
+	}
+	if !comfyCkptRe.MatchString(ckpt) {
+		return "", "", fmt.Errorf("comfy: nome de checkpoint inválido %q", ckpt)
+	}
+	return base, ckpt, nil
 }
 
 // comfyGraph — monta o grafo do workflow pedido. É a ALLOWLIST: nome fora daqui = erro.
@@ -98,9 +148,9 @@ func comfyCkpt() string {
 }
 
 // Z-IMAGE TURBO (2026-07-31) — o modelo BOM do Estúdio Local: 6B (Tongyi), bf16 cabe
-// folgado na L4 de 24GB do Colab, 9 passos em ~20s e aderência de prompt em OUTRA LIGA do
+// folgado na L4 de 24GB do servidor remoto, 9 passos em ~20s e aderência de prompt em OUTRA LIGA do
 // SDXL ("está horrível" foi o veredito do operador sobre o SDXL). O trio de arquivos já
-// vive no Drive do Colab. Distilled: cfg 1.0 — o conditioning negativo é INERTE (mantido
+// vive no Drive do servidor remoto. Distilled: cfg 1.0 — o conditioning negativo é INERTE (mantido
 // no grafo por uniformidade). Trocar arquivo = env, mesmo espírito do COMFY_CKPT.
 func zimageArquivo(env, padrao string) string {
 	if v := strings.TrimSpace(os.Getenv(env)); v != "" {
@@ -159,13 +209,13 @@ func ComfyHealth(ctx context.Context) (ok bool, ckpt string, disponiveis []strin
 	if base == "" {
 		return false, ckpt, nil, loras, nil, false, false
 	}
-	// REMOTO = ComfyUI fora desta máquina (Colab por túnel, servidor de GPU). Muda o que a UI
-	// pode prometer: "sem internet" e "no seu Mac" deixam de ser verdade, e a latência da rede
+	// REMOTO = ComfyUI fora desta máquina (servidor remoto por proxy, servidor de GPU). Muda o que a UI
+	// pode prometer: "sem internet" e "no seu máquina local" deixam de ser verdade, e a latência da rede
 	// entra em cima do tempo de geração.
 	remoto = !strings.Contains(base, "host.docker.internal") &&
 		!strings.Contains(base, "localhost") && !strings.Contains(base, "127.0.0.1")
 
-	// 3s bastava pro localhost. Num túnel, o handshake TLS mais o salto até o Colab estouram
+	// 3s bastava pro localhost. Num proxy, o handshake TLS mais o salto até o servidor remoto estouram
 	// isso à toa e a luz apagava com o servidor de pé — pior que não ter luz, porque manda o
 	// usuário caçar um problema que não existe.
 	espera := 3 * time.Second
@@ -186,10 +236,13 @@ func ComfyHealth(ctx context.Context) (ok bool, ckpt string, disponiveis []strin
 	}
 	// Instalados (object_info dos loaders) — best-effort: falhou, a luz acende sem a lista.
 	disponiveis = comfyChoices(hctx, base, "CheckpointLoaderSimple", "ckpt_name")
+	for _, u := range comfyChoices(hctx, base, "UNETLoader", "unet_name") {
+		disponiveis = append(disponiveis, u)
+	}
 	lorasDisponiveis = comfyChoices(hctx, base, "LoraLoader", "lora_name")
 
 	// O CHECKPOINT CONFIGURADO EXISTE LÁ? Sem isto a luz acendia verde com o servidor de pé e a
-	// pasta de modelos VAZIA — o que acontece em todo Colab novo, onde os modelos vêm do Drive e
+	// pasta de modelos VAZIA — o que acontece em todo servidor remoto novo, onde os modelos vêm do Drive e
 	// ainda não foram montados. O usuário via "pronto", mandava gerar e só então descobria.
 	// Só afirma quando a lista foi lida: lista vazia por falha de leitura não vira acusação.
 	for _, d := range disponiveis {
@@ -197,6 +250,22 @@ func ComfyHealth(ctx context.Context) (ok bool, ckpt string, disponiveis []strin
 			ckptInstalado = true
 
 			break
+		}
+	}
+	// Quando COMFY_CKPT não foi forçado no env e o servidor usa UNET moderno (Z-Image Turbo / Qwen 2.1)
+	// em vez do SDXL legado, reconhece o modelo ativo instalado para não acusar falso negativo na UI.
+	if !ckptInstalado && strings.TrimSpace(os.Getenv("COMFY_CKPT")) == "" {
+		for _, moderno := range []string{"z_image_turbo_bf16.safetensors", "qwen_image_2.1_int8_convrot.safetensors"} {
+			for _, d := range disponiveis {
+				if d == moderno {
+					ckpt = moderno
+					ckptInstalado = true
+					break
+				}
+			}
+			if ckptInstalado {
+				break
+			}
 		}
 	}
 
@@ -238,6 +307,28 @@ func comfyChoices(ctx context.Context, base, node, field string) []string {
 }
 
 func comfyGraph(workflow, prompt, negative, aspect string, seed int64, refName, maskName string) (map[string]any, error) {
+	workflow, ckptOverride, err := splitComfyCkpt(workflow)
+	if err != nil {
+		return nil, err
+	}
+	if ckptOverride != "" {
+		g, err := comfyGraph(workflow, prompt, negative, aspect, seed, refName, maskName)
+		if err != nil {
+			return nil, err
+		}
+		if zimageWorkflow(workflow) {
+			// Z-Image: o "@" troca o arquivo do UNet (cada máquina tem o seu: int8 no GPU pequena,
+			// bf16 no servidor remoto), em todo UNETLoader do grafo.
+			for _, no := range g {
+				if n, ok := no.(map[string]any); ok && n["class_type"] == "UNETLoader" {
+					n["inputs"].(map[string]any)["unet_name"] = ckptOverride
+				}
+			}
+			return g, nil
+		}
+		g["4"].(map[string]any)["inputs"].(map[string]any)["ckpt_name"] = ckptOverride
+		return g, nil
+	}
 	w, h := comfySize(aspect)
 	// Negativo = guarda de sexo derivada do positivo + negativo do CALLER + base. A guarda vem
 	// PRIMEIRO: o CLIP corta em 77 tokens por chunk e os primeiros pesam mais — "male, sheath,
@@ -268,6 +359,99 @@ func comfyGraph(workflow, prompt, negative, aspect string, seed int64, refName, 
 		"seed": seed, "steps": 25, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal",
 	}
 	switch workflow {
+	case "h3-t2i":
+		// MiniMax H3 (comfy_h3.go). Retorna direto: a corrente de LoRA SDXL não fala com ele.
+		return h3T2IGraph(prompt, aspect, seed), nil
+	case "h3-edit":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige uma imagem de referência", workflow)
+		}
+		return h3EditGraph(prompt, refName, seed), nil
+	case "flux3-t2i":
+		// FLUX 3 Image Klein (comfy_flux3.go). Retorna direto, como o H3.
+		return flux3T2IGraph(prompt, aspect, seed), nil
+	case "flux3-edit":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige uma imagem de referência", workflow)
+		}
+		return flux3EditGraph(prompt, refName, seed), nil
+	case "qwen21-t2i":
+		// Qwen Image 2.1 INT8 (Comfy-Org) — geração de alta fidelidade/consistência que cabe
+		// nos 16 GB do máquina local. Se COMFY_QWEN_LORA estiver definida (ex: LoRA Turbo 4 steps),
+		// aplica LoraLoaderModelOnly e reduz para 4 steps.
+		steps := 25
+		modelRef := []any{"1", 0}
+		qg := map[string]any{
+			"1": map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{
+				"unet_name": zimageArquivo("COMFY_QWEN21_UNET", "qwen_image_2.1_int8_convrot.safetensors"), "weight_dtype": "default"}},
+			"3": map[string]any{"class_type": "CLIPLoader", "inputs": map[string]any{
+				"clip_name": zimageArquivo("COMFY_QWEN21_CLIP", "qwen3vl_8b_int8_convrot.safetensors"), "type": "qwen_image", "device": "default"}},
+			"4": map[string]any{"class_type": "VAELoader", "inputs": map[string]any{
+				"vae_name": zimageArquivo("COMFY_QWEN21_VAE", "qwen_image_2.1_vae_bf16.safetensors")}},
+			"5": map[string]any{"class_type": "EmptyLatentImage", "inputs": map[string]any{
+				"width": w, "height": h, "batch_size": 1}},
+			"6": map[string]any{"class_type": "TextEncodeQwenImage21", "inputs": map[string]any{
+				"prompt": prompt, "negative_prompt": negativo, "resolution": max(w, h), "clip": []any{"3", 0}}},
+			"8": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"7", 0}, "vae": []any{"4", 0}}},
+			"9": map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"8", 0}, "filename_prefix": "foxassets_comfy"}},
+		}
+		if qLora := strings.TrimSpace(os.Getenv("COMFY_QWEN_LORA")); qLora != "" {
+			qg["2"] = map[string]any{"class_type": "LoraLoaderModelOnly", "inputs": map[string]any{
+				"model": []any{"1", 0}, "lora_name": qLora, "strength_model": 1.0}}
+			modelRef = []any{"2", 0}
+			steps = 4
+		}
+		qg["7"] = map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+			"model": modelRef, "positive": []any{"6", 0}, "negative": []any{"6", 1},
+			"seed": seed, "steps": steps, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+			"denoise": 1.0, "latent_image": []any{"5", 0}}}
+		return qg, nil
+	case "qwen21-edit":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige uma imagem de referência", workflow)
+		}
+		steps := 25
+		modelRef := []any{"1", 0}
+		qg := map[string]any{
+			"1": map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{
+				"unet_name": zimageArquivo("COMFY_QWEN21_UNET", "qwen_image_2.1_int8_convrot.safetensors"), "weight_dtype": "default"}},
+			"3": map[string]any{"class_type": "CLIPLoader", "inputs": map[string]any{
+				"clip_name": zimageArquivo("COMFY_QWEN21_CLIP", "qwen3vl_8b_int8_convrot.safetensors"), "type": "qwen_image", "device": "default"}},
+			"4": map[string]any{"class_type": "VAELoader", "inputs": map[string]any{
+				"vae_name": zimageArquivo("COMFY_QWEN21_VAE", "qwen_image_2.1_vae_bf16.safetensors")}},
+			"11": map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": refName}},
+			"6": map[string]any{"class_type": "TextEncodeQwenImage21", "inputs": map[string]any{
+				"prompt": prompt, "negative_prompt": negativo, "resolution": 0,
+				"clip": []any{"3", 0}, "vae": []any{"4", 0}, "images.image_1": []any{"11", 0}}},
+			"8": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"7", 0}, "vae": []any{"4", 0}}},
+			"9": map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"8", 0}, "filename_prefix": "foxassets_comfy"}},
+		}
+		if qLora := strings.TrimSpace(os.Getenv("COMFY_QWEN_LORA")); qLora != "" {
+			qg["2"] = map[string]any{"class_type": "LoraLoaderModelOnly", "inputs": map[string]any{
+				"model": []any{"1", 0}, "lora_name": qLora, "strength_model": 1.0}}
+			modelRef = []any{"2", 0}
+			steps = 4
+		}
+		qg["7"] = map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+			"model": modelRef, "positive": []any{"6", 0}, "negative": []any{"6", 1},
+			"seed": seed, "steps": steps, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+			"denoise": 1.0, "latent_image": []any{"6", 2}}}
+		return qg, nil
+	case "zimage-hires":
+		// Z-Image em ALTA (workflow img-02 dos workflows locais do ComfyUI, 2026-12-05):
+		// o grafo do zimage-t2i + a imagem ampliada 1,5× em PIXELS (lanczos), de volta ao latente
+		// e um 2º passe com denoise 0,25. Ampliar o LATENTE direto mudava a expressão e escurecia
+		// as cores no teste; em pixels mantém a imagem e ganha detalhe (1536 px, ~145 s no GPU pequena).
+		g, _ := comfyGraph("zimage-t2i", prompt, negative, aspect, seed, refName, maskName)
+		g["d1"] = map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"3", 0}, "vae": []any{"v", 0}}}
+		g["px"] = map[string]any{"class_type": "ImageScaleBy", "inputs": map[string]any{"image": []any{"d1", 0}, "upscale_method": "lanczos", "scale_by": 1.5}}
+		g["e2"] = map[string]any{"class_type": "VAEEncode", "inputs": map[string]any{"pixels": []any{"px", 0}, "vae": []any{"v", 0}}}
+		g["4"] = map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+			"model": []any{"ms", 0}, "positive": []any{"pos", 0}, "negative": []any{"neg", 0},
+			"seed": seed, "steps": 9, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple",
+			"denoise": 0.25, "latent_image": []any{"e2", 0}}}
+		g["8"].(map[string]any)["inputs"].(map[string]any)["samples"] = []any{"4", 0}
+		return g, nil
 	case "zimage-t2i":
 		// Grafo PRÓPRIO do Z-Image (nada de checkpoint SDXL nem corrente de LoRA — LoRA
 		// SDXL não fala com esta arquitetura): UNET + Qwen3-4B (CLIPLoader type lumina2,
@@ -295,6 +479,21 @@ func comfyGraph(workflow, prompt, negative, aspect string, seed int64, refName, 
 			"8": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"3", 0}, "vae": []any{"v", 0}}},
 			"9": map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"8", 0}, "filename_prefix": "foxassets_comfy"}},
 		}, nil
+	case "sd15-t2i":
+		// SD 1.5 no GPU de 8 GB (ComfyUI, ~14 s em 512² com 20 passos).
+		// Checkpoint PRÓPRIO (COMFY_SD15_CKPT), nada do COMFY_CKPT/COMFY_LORA: esses são
+		// SDXL e não falam com esta arquitetura. Tamanho nos buckets NATIVOS do SD 1.5 (~512²);
+		// pedir 1024² aqui duplica corpos e estoura a memória do GPU pequena. Retorna direto, mesmo
+		// padrão do zimage-t2i, pra corrente de LoRA SDXL não vazar.
+		sw, sh := sd15Size(aspect)
+		g["4"] = map[string]any{"class_type": "CheckpointLoaderSimple", "inputs": map[string]any{
+			"ckpt_name": zimageArquivo("COMFY_SD15_CKPT", "v1-5-pruned-emaonly-fp16.safetensors")}}
+		g["5"] = map[string]any{"class_type": "EmptyLatentImage", "inputs": map[string]any{"width": sw, "height": sh, "batch_size": 1}}
+		sampler["latent_image"] = []any{"5", 0}
+		sampler["denoise"] = 1.0
+		sampler["steps"] = 20
+		g["3"] = map[string]any{"class_type": "KSampler", "inputs": sampler}
+		return g, nil
 	case "sdxl-t2i":
 		g["5"] = map[string]any{"class_type": "EmptyLatentImage", "inputs": map[string]any{"width": w, "height": h, "batch_size": 1}}
 		sampler["latent_image"] = []any{"5", 0}
@@ -356,11 +555,107 @@ func comfyGraph(workflow, prompt, negative, aspect string, seed int64, refName, 
 			return nil, fmt.Errorf("comfy: %s exige a textura diffuse como referência", workflow)
 		}
 		// Roughness por modelo dedicado (Marigold IID Appearance via custom node FoxMarigoldMaterial,
-		// scripts/comfy/foxassets_material.py — 5s quente no gate). Saída 0 = roughness.
+		// o script de preparo do servidor — 5s quente no gate). Saída 0 = roughness.
 		return map[string]any{
 			"10": map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": refName}},
 			"11": map[string]any{"class_type": "FoxMarigoldMaterial", "inputs": map[string]any{"image": []any{"10", 0}, "steps": 4}},
 			"9":  map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"11", 0}, "filename_prefix": "foxassets_comfy"}},
+		}, nil
+	case "zimage-composicao":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige a imagem de referência (a composição a copiar)", workflow)
+		}
+		// Z-Image + ControlNet Union por bordas Canny (workflow img-04 de comfy-workflows,
+		// 2026-12-05): copia a POSE e a COMPOSIÇÃO da referência e troca todo o resto pelo prompt.
+		// Receita do template oficial (res_multistep, 8 passos, negativo zerado). O tamanho segue
+		// a referência (lado maior 1024). ~80 s no GPU pequena.
+		return map[string]any{
+			"in": map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": refName}},
+			"sc": map[string]any{"class_type": "ImageScaleToMaxDimension", "inputs": map[string]any{"image": []any{"in", 0}, "upscale_method": "lanczos", "largest_size": 1024}},
+			"cn": map[string]any{"class_type": "Canny", "inputs": map[string]any{"image": []any{"sc", 0}, "low_threshold": 0.1, "high_threshold": 0.32}},
+			"sz": map[string]any{"class_type": "GetImageSize", "inputs": map[string]any{"image": []any{"cn", 0}}},
+			"u": map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{
+				"unet_name": zimageArquivo("COMFY_ZIMAGE_UNET", "z_image_turbo_bf16.safetensors"), "weight_dtype": "default"}},
+			"c": map[string]any{"class_type": "CLIPLoader", "inputs": map[string]any{
+				"clip_name": zimageArquivo("COMFY_ZIMAGE_CLIP", "qwen_3_4b.safetensors"), "type": "lumina2", "device": "default"}},
+			"v": map[string]any{"class_type": "VAELoader", "inputs": map[string]any{
+				"vae_name": zimageArquivo("COMFY_ZIMAGE_VAE", "z_image_ae.safetensors")}},
+			"mp": map[string]any{"class_type": "ModelPatchLoader", "inputs": map[string]any{"name": "Z-Image-Turbo-Fun-Controlnet-Union.safetensors"}},
+			"ctl": map[string]any{"class_type": "QwenImageDiffsynthControlnet", "inputs": map[string]any{
+				"model": []any{"u", 0}, "model_patch": []any{"mp", 0}, "vae": []any{"v", 0}, "image": []any{"cn", 0}, "strength": 0.8}},
+			"ms":  map[string]any{"class_type": "ModelSamplingAuraFlow", "inputs": map[string]any{"model": []any{"ctl", 0}, "shift": 3.0}},
+			"pos": map[string]any{"class_type": "CLIPTextEncode", "inputs": map[string]any{"clip": []any{"c", 0}, "text": prompt}},
+			"neg": map[string]any{"class_type": "ConditioningZeroOut", "inputs": map[string]any{"conditioning": []any{"pos", 0}}},
+			"lat": map[string]any{"class_type": "EmptySD3LatentImage", "inputs": map[string]any{"width": []any{"sz", 0}, "height": []any{"sz", 1}, "batch_size": 1}},
+			"ks": map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+				"model": []any{"ms", 0}, "positive": []any{"pos", 0}, "negative": []any{"neg", 0}, "latent_image": []any{"lat", 0},
+				"seed": seed, "steps": 8, "cfg": 1.0, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": 1.0}},
+			"dec": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"ks", 0}, "vae": []any{"v", 0}}},
+			"9":   map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"dec", 0}, "filename_prefix": "foxassets_comfy"}},
+		}, nil
+	case "rosto-mao":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige a imagem a corrigir como referência", workflow)
+		}
+		// Corrigir rosto e mãos (workflow img-05 dos workflows locais do ComfyUI,
+		// 2026-12-05) — o papel do FaceDetailer sem nó de terceiros: o SAM 3.1 acha "face" e
+		// "hand" por texto, a máscara cresce e é suavizada, o Z-Image refaz SÓ essa região
+		// (denoise 0,35) e o resto volta pixel a pixel do original. ~170 s no GPU pequena (1536 px).
+		pos := strings.TrimSpace(prompt + ", detailed natural face, realistic skin texture, anatomically correct hands with five fingers")
+		pos = strings.TrimPrefix(pos, ", ")
+		return map[string]any{
+			"in":  map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": refName}},
+			"sam": map[string]any{"class_type": "CheckpointLoaderSimple", "inputs": map[string]any{"ckpt_name": "sam3.1_multiplex_fp16.safetensors"}},
+			"tf":  map[string]any{"class_type": "CLIPTextEncode", "inputs": map[string]any{"clip": []any{"sam", 1}, "text": "face"}},
+			"th":  map[string]any{"class_type": "CLIPTextEncode", "inputs": map[string]any{"clip": []any{"sam", 1}, "text": "hand"}},
+			"df": map[string]any{"class_type": "SAM3_Detect", "inputs": map[string]any{"model": []any{"sam", 0}, "image": []any{"in", 0},
+				"conditioning": []any{"tf", 0}, "threshold": 0.5, "refine_iterations": 2, "individual_masks": false}},
+			"dh": map[string]any{"class_type": "SAM3_Detect", "inputs": map[string]any{"model": []any{"sam", 0}, "image": []any{"in", 0},
+				"conditioning": []any{"th", 0}, "threshold": 0.4, "refine_iterations": 2, "individual_masks": false}},
+			"mk": map[string]any{"class_type": "MaskComposite", "inputs": map[string]any{"destination": []any{"df", 0}, "source": []any{"dh", 0}, "x": 0, "y": 0, "operation": "add"}},
+			"gr": map[string]any{"class_type": "GrowMask", "inputs": map[string]any{"mask": []any{"mk", 0}, "expand": 24, "tapered_corners": true}},
+			"fe": map[string]any{"class_type": "FeatherMask", "inputs": map[string]any{"mask": []any{"gr", 0}, "left": 24, "top": 24, "right": 24, "bottom": 24}},
+			"u": map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{
+				"unet_name": zimageArquivo("COMFY_ZIMAGE_UNET", "z_image_turbo_bf16.safetensors"), "weight_dtype": "default"}},
+			"c": map[string]any{"class_type": "CLIPLoader", "inputs": map[string]any{
+				"clip_name": zimageArquivo("COMFY_ZIMAGE_CLIP", "qwen_3_4b.safetensors"), "type": "lumina2", "device": "default"}},
+			"v": map[string]any{"class_type": "VAELoader", "inputs": map[string]any{
+				"vae_name": zimageArquivo("COMFY_ZIMAGE_VAE", "z_image_ae.safetensors")}},
+			"pos": map[string]any{"class_type": "TextEncodeZImageOmni", "inputs": map[string]any{"clip": []any{"c", 0}, "prompt": pos, "auto_resize_images": true}},
+			"neg": map[string]any{"class_type": "TextEncodeZImageOmni", "inputs": map[string]any{"clip": []any{"c", 0}, "prompt": "deformed, extra fingers, fused fingers, blurry", "auto_resize_images": true}},
+			"ms":  map[string]any{"class_type": "ModelSamplingAuraFlow", "inputs": map[string]any{"model": []any{"u", 0}, "shift": 3.0}},
+			"enc": map[string]any{"class_type": "VAEEncode", "inputs": map[string]any{"pixels": []any{"in", 0}, "vae": []any{"v", 0}}},
+			"nm":  map[string]any{"class_type": "SetLatentNoiseMask", "inputs": map[string]any{"samples": []any{"enc", 0}, "mask": []any{"gr", 0}}},
+			"ks": map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+				"model": []any{"ms", 0}, "positive": []any{"pos", 0}, "negative": []any{"neg", 0}, "latent_image": []any{"nm", 0},
+				"seed": seed, "steps": 9, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 0.35}},
+			"dec": map[string]any{"class_type": "VAEDecode", "inputs": map[string]any{"samples": []any{"ks", 0}, "vae": []any{"v", 0}}},
+			"cmp": map[string]any{"class_type": "ImageCompositeMasked", "inputs": map[string]any{
+				"destination": []any{"in", 0}, "source": []any{"dec", 0}, "x": 0, "y": 0, "resize_source": false, "mask": []any{"fe", 0}}},
+			"9": map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"cmp", 0}, "filename_prefix": "foxassets_comfy"}},
+		}, nil
+	case "seedvr2-2x":
+		if refName == "" {
+			return nil, fmt.Errorf("comfy: %s exige a imagem a ampliar como referência", workflow)
+		}
+		// Ampliar 2× com SeedVR2 3B int8 (workflow img-03 dos workflows locais do ComfyUI,
+		// 2026-12-05): restaurador por difusão de 1 passo — recria poro, ruga e fio de cabelo em vez
+		// de esticar pixel (o ESRGAN do upscale-4x deixa cara de plástico). Cor casada em LAB com a
+		// original. ~4 min no GPU pequena para 1024 → 2048. Ladrilhado (512) para caber nos 8 GB.
+		return map[string]any{
+			"in":  map[string]any{"class_type": "LoadImage", "inputs": map[string]any{"image": refName}},
+			"rs":  map[string]any{"class_type": "ImageScaleBy", "inputs": map[string]any{"image": []any{"in", 0}, "upscale_method": "lanczos", "scale_by": 2.0}},
+			"pp":  map[string]any{"class_type": "SeedVR2Preprocess", "inputs": map[string]any{"resized_images": []any{"rs", 0}}},
+			"u":   map[string]any{"class_type": "UNETLoader", "inputs": map[string]any{"unet_name": "seedvr2_3b_int8_convrot.safetensors", "weight_dtype": "default"}},
+			"v":   map[string]any{"class_type": "VAELoader", "inputs": map[string]any{"vae_name": "seedvr2_ema_vae_fp16.safetensors"}},
+			"enc": map[string]any{"class_type": "VAEEncodeTiled", "inputs": map[string]any{"pixels": []any{"pp", 0}, "vae": []any{"v", 0}, "tile_size": 512, "overlap": 128, "temporal_size": 4096, "temporal_overlap": 8}},
+			"cnd": map[string]any{"class_type": "SeedVR2Conditioning", "inputs": map[string]any{"model": []any{"u", 0}, "vae_conditioning": []any{"enc", 0}}},
+			"ks": map[string]any{"class_type": "KSampler", "inputs": map[string]any{
+				"model": []any{"u", 0}, "positive": []any{"cnd", 0}, "negative": []any{"cnd", 1}, "latent_image": []any{"enc", 0},
+				"seed": seed, "steps": 1, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+			"dec":  map[string]any{"class_type": "VAEDecodeTiled", "inputs": map[string]any{"samples": []any{"ks", 0}, "vae": []any{"v", 0}, "tile_size": 512, "overlap": 128, "temporal_size": 4096, "temporal_overlap": 8}},
+			"post": map[string]any{"class_type": "SeedVR2PostProcessing", "inputs": map[string]any{"images": []any{"dec", 0}, "original_resized_images": []any{"rs", 0}, "color_correction_method": "lab"}},
+			"9":    map[string]any{"class_type": "SaveImage", "inputs": map[string]any{"images": []any{"post", 0}, "filename_prefix": "foxassets_comfy"}},
 		}, nil
 	case "upscale-4x":
 		if refName == "" {
@@ -391,7 +686,7 @@ func comfyGraph(workflow, prompt, negative, aspect string, seed int64, refName, 
 		sampler["latent_image"] = []any{"24", 0}
 		sampler["denoise"] = 0.6
 	default:
-		return nil, fmt.Errorf("comfy: workflow desconhecido %q (allowlist: zimage-t2i, sdxl-t2i, sdxl-refine, sdxl-pose, sdxl-inpaint, normal-map, depth-map, material-map, upscale-4x)", workflow)
+		return nil, fmt.Errorf("comfy: workflow desconhecido %q (allowlist: h3-t2i, h3-edit, flux3-t2i, flux3-edit, qwen21-t2i, qwen21-edit, zimage-t2i, zimage-hires, seedvr2-2x, rosto-mao, zimage-composicao, sd15-t2i, sdxl-t2i, sdxl-refine, sdxl-pose, sdxl-inpaint, normal-map, depth-map, material-map, upscale-4x)", workflow)
 	}
 	// Corrente de LoRAs (COMFY_LORA) — entra ENTRE o checkpoint e os consumidores: cada
 	// LoraLoader recebe model+clip do elo anterior e os dois text encodes + o sampler passam

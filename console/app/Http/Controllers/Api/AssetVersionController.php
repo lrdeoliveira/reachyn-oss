@@ -22,6 +22,11 @@ use Illuminate\Support\Facades\Log;
  */
 class AssetVersionController extends Controller
 {
+    /** Malha 3D por API paga: créditos debitados por geração (1 crédito = US$ 0,005).
+     *  Tripo ≈ 40 créditos do provedor (textura + PBR, US$ 0,40); Meshy = 30 créditos do plano Pro
+     *  (~US$ 0,60). Conferir na fatura do provedor e recalibrar aqui. */
+    public const MALHA_NUVEM_CREDITOS = ['tripo' => 80, 'meshy' => 120];
+
     private function tenantId(Request $r): int
     {
         $t = $r->user()->tenant;
@@ -138,8 +143,15 @@ class AssetVersionController extends Controller
             'tipo' => 'required|string|in:'.implode(',', array_keys(AssetVersion::DONOS)),
             'id' => 'required|integer',
             'imageUrl' => 'required|string',
+            // 'textura' = Pixal3D + TRELLIS.2 no máquina local (~20 min, GLB já texturizado); 'corpo' = SAM 3D Body no máquina local (~15 s, GLB + FBX riggado 127 ossos); padrão = forma crua (Hunyuan).
+            // 'tripo' / 'meshy' = API paga na nuvem (1–3 min, textura PBR, roda sem máquina local/GPU pequena ligados).
+            'qualidade' => 'nullable|string|in:forma,textura,corpo,tripo,meshy',
         ]);
         abort_unless($d['tipo'] !== 'scenario', 422, 'Cenário não tem malha.');
+        $qualidade = $d['qualidade'] ?? 'forma';
+        $nuvem = array_key_exists($qualidade, self::MALHA_NUVEM_CREDITOS);
+        $textura = $qualidade === 'textura';
+        $corpo = $qualidade === 'corpo';
         $dono = $this->dono($r, $d['tipo'], (int) $d['id']);
         $this->destravaMalha($dono);
 
@@ -160,6 +172,14 @@ class AssetVersionController extends Controller
         // FICHA DE MALHA (corpo inteiro, perfil, fundo branco, guarda de sexo do motor de
         // imagem) e a malha nasce dela. Elemento (objeto) segue direto da imagem, como antes.
         $payload = ['imageUrl' => $img];
+        // Forma crua (Hunyuan): roda no servidor ComfyUI configurado.
+        if ($nuvem) {
+            $payload['model'] = $qualidade;
+        } elseif ($textura) {
+            $payload['model'] = 'trellis2';
+        } elseif ($corpo) {
+            $payload['model'] = 'sam3dbody';
+        }
         if ($d['tipo'] === 'character') {
             $payload['lock'] = (string) ($dono->lock ?: $dono->description ?: '');
             $payload['style'] = (string) ($dono->style ?: '');
@@ -170,9 +190,12 @@ class AssetVersionController extends Controller
         // tela sempre prometeu "não gasta crédito" e isso não muda. O que a reserva faz aqui é
         // (a) o feature-gate por plano e (b) o registro de consumo, que é o teto contra pedir GPU
         // sem fim (baseline de segurança: cota de consumo em runtime).
+        // Nuvem custa dinheiro de verdade: debita o custo do provedor em créditos (estornado pelo
+        // job se a malha não vier). Local continua 0, como a tela sempre prometeu.
         $t = $r->user()->tenant;
         $weight = $usage->weightFor('image');
-        if (! $usage->tryConsume($t, 'image', $weight, 0)) {
+        $custo = $nuvem ? self::MALHA_NUVEM_CREDITOS[$qualidade] : 0;
+        if (! $usage->tryConsume($t, 'image', $weight, $custo)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração.'], 402);
         }
 
@@ -180,7 +203,7 @@ class AssetVersionController extends Controller
         // `mesh_msg` zera junto: o motivo é da rodada, não do asset — deixá-lo mostraria o erro
         // antigo colado na geração nova enquanto ela ainda está rodando.
         $dono->update(['mesh_status' => 'gerando', 'mesh_msg' => null]);
-        GenerateMeshJob::dispatch($d['tipo'], (int) $dono->id, (int) $t->id, $payload, $weight, 0);
+        GenerateMeshJob::dispatch($d['tipo'], (int) $dono->id, (int) $t->id, $payload, $weight, $custo);
 
         // Volta SEM `mesh_url` de propósito — é o sinal de "caiu no polling". O front acompanha
         // `mesh_status` ('gerando' → null com a malha | 'aviso' | 'erro') em /api/characters
@@ -191,12 +214,12 @@ class AssetVersionController extends Controller
     /**
      * Auto-heal de malha "presa": asset marcado como gerando mas parado há mais tempo que o pior
      * caso de uma geração (worker morreu sem limpar o estado). Sem isto o botão ficaria travado
-     * pra sempre e o usuário não teria saída. 30 min = folga larga sobre os ~5 min medidos.
+     * pra sempre e o usuário não teria saída. 40 min = folga sobre o pior caso (malha com textura: ~21 min medidos, 30 min de teto no engine).
      * Mesma régua do unstick() do CharacterController.
      */
     private function destravaMalha(object $dono): void
     {
-        if ((string) $dono->mesh_status === 'gerando' && $dono->updated_at && $dono->updated_at->lt(now()->subMinutes(30))) {
+        if ((string) $dono->mesh_status === 'gerando' && $dono->updated_at && $dono->updated_at->lt(now()->subMinutes(40))) {
             // Sem motivo do juiz: aqui o worker sumiu sem se explicar, e inventar uma causa seria
             // pior que dizer só que falhou. A frase genérica da tela cabe exatamente neste caso.
             $dono->update(['mesh_status' => 'erro', 'mesh_msg' => null]);
@@ -233,14 +256,24 @@ class AssetVersionController extends Controller
 
     /** GET /api/mesh-health — o gerador de malha está instalado no Estúdio? A aba 3D usa isto
      *  pra só mostrar o botão quando ele existe, em vez de falhar depois de minutos. */
-    public function meshHealth(): JsonResponse
+    public function meshHealth(Request $r): JsonResponse
     {
-        $res = EngineClient::make(30)->get('/v1/mesh/health');
+        $prefixo = self::prefixoDaMalha($r);
+        $res = EngineClient::make(30)->get('/v1/mesh/health', $prefixo ? ['model' => $prefixo.'hunyuan3d'] : []);
 
         // `ok` = GERADOR de malha (ComfyUI) · `render` = blender-bridge (turntable/direções).
         // São capacidades independentes: o bridge roda em container e funciona em produção,
         // o gerador exige COMFY_URL. Engine fora do ar = as duas desligadas.
-        return response()->json($res->successful() ? $res->json() : ['ok' => false, 'render' => false]);
+        $out = $res->successful() ? $res->json() : ['ok' => false, 'render' => false];
+        // `nuvem` = provedores pagos com chave configurada no engine (só config, sem chamar a API).
+        $out['nuvem'] = [];
+        foreach (array_keys(self::MALHA_NUVEM_CREDITOS) as $prov) {
+            if (EngineClient::make(15)->get('/v1/mesh/health', ['model' => $prov])->json('ok')) {
+                $out['nuvem'][] = $prov;
+            }
+        }
+
+        return response()->json($out);
     }
 
     /**
@@ -310,18 +343,18 @@ class AssetVersionController extends Controller
     public function meshRender(Request $r, string $tipo, string $id): JsonResponse
     {
         $d = $r->validate([
-            'receita' => 'required|string|in:turntable,direcoes,angulo',
+            'receita' => 'required|string|in:turntable,direcoes,angulo,previz',
             'params' => 'sometimes|array',
         ]);
         $dono = $this->dono($r, $tipo, (int) $id);
         $url = (string) ($dono->mesh_url ?? '');
-        abort_if($url === '', 422, 'Este asset não tem malha — suba um .glb primeiro.');
+        abort_if($url === '' && $d['receita'] !== 'previz', 422, 'Este asset não tem malha — suba um .glb primeiro.');
 
         // Params: só chaves conhecidas; os VALORES são allowlistados/clampados de novo no bridge
         // (defesa em profundidade — nenhum texto livre vira argumento do Blender).
         $params = array_intersect_key(
             (array) ($d['params'] ?? []),
-            array_flip(['size', 'frames', 'count', 'angulo', 'altura', 'enquadramento'])
+            array_flip(['size', 'frames', 'count', 'angulo', 'altura', 'enquadramento', 'camera_move', 'atores'])
         );
 
         $res = Http::baseUrl(rtrim((string) config('services.engine.url'), '/'))

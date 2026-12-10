@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Log;
  */
 class GenerateCarouselPlanJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     // Três chamadas encadeadas de até 200s cada (o engine bounda cada etapa). Damos margem

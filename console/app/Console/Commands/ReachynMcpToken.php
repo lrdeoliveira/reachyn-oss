@@ -41,7 +41,7 @@ class ReachynMcpToken extends Command
         $this->line($token);
         $this->newLine();
         $this->line('Registrar no Claude CLI:');
-        $this->line('claude mcp add --transport http reachyn https://app.reachyn.agency/api/mcp/reachyn --header "Authorization: Bearer '.$token.'"');
+        $this->line('claude mcp add --transport http reachyn https://app.example.com/api/mcp/reachyn --header "Authorization: Bearer '.$token.'"');
 
         return self::SUCCESS;
     }

@@ -3,7 +3,7 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
-// Remove o prefixo "RedFox AI · " dos display_name dos modelos de geração (branding — o Luciano
+// Remove o prefixo "RedFox AI · " dos display_name dos modelos de geração (branding — o dono
 // pediu pra tirar o nome "RedFox AI"). Fica só o nome curto: "Imagem", "Pro", "Rápido", etc.
 // Idempotente: só toca nos que ainda têm o prefixo. Os seeders já nascem sem ele. Cosmético,
 // sem impacto em roteamento/cobrança (o slug/provider não muda).

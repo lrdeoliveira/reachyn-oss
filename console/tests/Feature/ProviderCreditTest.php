@@ -61,20 +61,25 @@ class ProviderCreditTest extends TestCase
 
     public function test_operador_ve_o_saldo(): void
     {
-        config(['services.cli_bridge.url' => 'http://bridge.local']);
-        Http::fake(['bridge.local/*' => Http::response(['providers' => ['higgsfield' => ['credits' => 9959.87]]])]);
+        config(['services.elevenlabs.key' => 'chave-eleven']);
+        Http::fake(['api.elevenlabs.io/*' => Http::response([
+            'character_count' => 1000,
+            'character_limit' => 10000,
+            'next_character_count_reset_unix' => 1785340800,
+            'tier' => 'creator',
+        ])]);
 
         $this->actingAs($this->usuario('operator'))
             ->getJson('/api/provider-credit')
             ->assertOk()
-            ->assertJson(['ok' => true, 'provider' => 'Higgsfield', 'balance' => 9959.87]);
+            ->assertJson(['ok' => true, 'provider' => 'ElevenLabs', 'balance' => 9000]);
     }
 
     /** Provedor fora do ar não pode virar erro na sidebar — devolve ok:false e o componente some. */
     public function test_falha_do_provedor_devolve_ok_false_sem_quebrar(): void
     {
-        config(['services.cli_bridge.url' => 'http://bridge.local']);
-        Http::fake(['bridge.local/*' => Http::response(null, 500)]);
+        config(['services.elevenlabs.key' => 'chave-eleven']);
+        Http::fake(['api.elevenlabs.io/*' => Http::response(null, 500)]);
 
         $this->actingAs($this->usuario('operator'))
             ->getJson('/api/provider-credit')
@@ -108,15 +113,13 @@ class ProviderCreditTest extends TestCase
         Http::assertNothingSent();
     }
 
-    /** Um provedor fora do ar não pode apagar os outros: cada item carrega seu próprio ok/erro. */
+    /** Cada item carrega seu próprio ok/erro sem derrubar os outros. */
     public function test_painel_isola_falha_de_um_provedor(): void
     {
         config([
             'services.elevenlabs.key' => 'chave-eleven',
-            'services.cli_bridge.url' => 'http://bridge.local',
         ]);
         Http::fake([
-            'bridge.local/*' => Http::response(null, 502), // bridge caído
             'api.elevenlabs.io/*' => Http::response([
                 'tier' => 'creator',
                 'character_count' => 28079,
@@ -131,10 +134,6 @@ class ProviderCreditTest extends TestCase
             ->json('provedores');
 
         $por = collect($r)->keyBy('id');
-
-        // Higgsfield falhou — mas com erro próprio, sem derrubar os outros.
-        $this->assertFalse($por['higgsfield']['ok']);
-        $this->assertNotEmpty($por['higgsfield']['erro']);
 
         // ElevenLabs é cota de caracteres: o saldo é o que RESTA do limite.
         $this->assertTrue($por['elevenlabs']['ok']);
@@ -184,5 +183,50 @@ class ProviderCreditTest extends TestCase
             ->getContent();
 
         $this->assertStringNotContainsString('segredo-eleven-123', $bruto);
+    }
+
+    /** Higgsfield: a leitura vem do timer da VPS (comando provedor:higgsfield-saldo). */
+    public function test_higgsfield_mostra_a_leitura_gravada_pelo_timer(): void
+    {
+        $this->artisan('provedor:higgsfield-saldo', ['--creditos' => '1234', '--plano' => 'plus'])->assertSuccessful();
+
+        $hf = collect($this->actingAs($this->usuario('operator'))
+            ->getJson('/api/admin/provider-balances')->assertOk()->json('provedores'))->firstWhere('id', 'higgsfield');
+
+        $this->assertTrue($hf['ok']);
+        $this->assertEquals(1234, $hf['saldo']);
+        $this->assertSame('plus', $hf['plano']);
+        $this->assertSame('creditos', $hf['tipo']);
+    }
+
+    public function test_higgsfield_sem_leitura_ou_velha_vira_erro(): void
+    {
+        $semLeitura = collect($this->actingAs($this->usuario('operator'))
+            ->getJson('/api/admin/provider-balances')->json('provedores'))->firstWhere('id', 'higgsfield');
+        $this->assertFalse($semLeitura['ok']);
+        $this->assertNull($semLeitura['saldo']);
+
+        $this->artisan('provedor:higgsfield-saldo', ['--creditos' => '50'])->assertSuccessful();
+        $this->travel(30)->minutes();
+        Cache::forget('provider:balances:v2');
+
+        $velha = collect($this->getJson('/api/admin/provider-balances')->json('provedores'))->firstWhere('id', 'higgsfield');
+        $this->assertFalse($velha['ok']);
+        $this->assertStringContainsString('velha', $velha['erro']);
+    }
+
+    public function test_higgsfield_erro_da_cli_aparece(): void
+    {
+        $this->artisan('provedor:higgsfield-saldo', ['--erro' => 'CLI deslogada'])->assertSuccessful();
+
+        $hf = collect($this->actingAs($this->usuario('operator'))
+            ->getJson('/api/admin/provider-balances')->json('provedores'))->firstWhere('id', 'higgsfield');
+        $this->assertFalse($hf['ok']);
+        $this->assertSame('CLI deslogada', $hf['erro']);
+    }
+
+    public function test_comando_exige_creditos_ou_erro(): void
+    {
+        $this->artisan('provedor:higgsfield-saldo')->assertFailed();
     }
 }

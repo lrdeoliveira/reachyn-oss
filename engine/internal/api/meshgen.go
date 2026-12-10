@@ -27,11 +27,26 @@ func (s *Server) meshGenerate(w http.ResponseWriter, r *http.Request) {
 		Lock  string `json:"lock"`
 		Style string `json:"style"`
 		Seed  int64  `json:"seed"` // >0 repete a mesma malha; 0 = nova a cada chamada
+		// model: nome do modelo/workflow; vazio = o padrão (sidecar MLX ou ComfyUI).
+		Model string `json:"model"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	url, ficha, err := s.svc().Mesh(r.Context(), in.ImageURL, in.Lock, in.Style, in.Seed)
+	if strings.TrimSpace(in.Model) == "sam3dbody" {
+		url, fbxURL, err := s.svc().MeshCorpo(r.Context(), in.ImageURL)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		resp := map[string]any{"url": url}
+		if fbxURL != "" {
+			resp["fbxUrl"] = fbxURL
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	url, ficha, err := s.svc().Mesh(r.Context(), in.ImageURL, in.Lock, in.Style, in.Model, in.Seed)
 	if err != nil {
 		writeErr(w, err)
 
@@ -41,7 +56,7 @@ func (s *Server) meshGenerate(w http.ResponseWriter, r *http.Request) {
 	// personagem é o gabarito; renders sem textura são a evidência). Reprovou = entrega COM
 	// o veredito no aviso — regenerar é decisão do operador no botão, não do servidor: um
 	// clique custa no máximo 3 fichas + UMA malha de GPU (a 1ª versão re-gerava a malha
-	// sozinha e o Colab ficava "gerando sem parar", 2026-07-31).
+	// sozinha e o servidor remoto ficava "gerando sem parar", 2026-07-31).
 	aviso := ""
 	if strings.TrimSpace(in.Lock) != "" {
 		url = s.meshLimpaOuCrua(r.Context(), url)
@@ -113,7 +128,7 @@ func (s *Server) julgarMalha(ctx context.Context, meshURL, lock string) (bool, s
 
 // meshGenHealth — o gerador de malha está PRONTO? É outra pergunta que "o servidor respondeu":
 // o ComfyUI pode estar de pé sem o TRELLIS instalado — o estado normal de toda sessão nova do
-// Colab antes do colab_trellis.py. A UI usa isto pra não oferecer um botão que só falharia
+// servidor remoto antes do o script de preparo do servidor. A UI usa isto pra não oferecer um botão que só falharia
 // depois de minutos de espera.
 //
 // DUAS capacidades, DUAS respostas (2026-08-01): `ok` responde pelo GERADOR de malha (ComfyUI) e
@@ -122,8 +137,9 @@ func (s *Server) julgarMalha(ctx context.Context, meshURL, lock string) (bool, s
 // gerador segue exigindo COMFY_URL. Enquanto havia só `ok`, a UI gateava os botões de RENDER
 // pelo estado do GERADOR: com o bridge no ar e o gerador ausente, um recurso que funciona ficava
 // desabilitado. Campo separado pra cada pergunta.
+// ?model=… reporta o alvo que o pedido usaria; sem parâmetro, o alvo padrão.
 func (s *Server) meshGenHealth(w http.ResponseWriter, r *http.Request) {
-	nos, err := s.svc().MeshNos(r.Context())
+	nos, err := s.svc().MeshNos(r.Context(), r.URL.Query().Get("model"))
 	resp := map[string]any{"ok": err == nil && len(nos) > 0, "nodes": nos}
 	if err != nil {
 		resp["erro"] = err.Error()

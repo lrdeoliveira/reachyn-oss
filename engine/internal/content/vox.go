@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -103,7 +104,7 @@ func voxBeatSystemBase(count, secs, words, maxChars int, idioma, orient, frame, 
 REGRAS DO FORMATO:
 1. A NARRAÇÃO CONDUZ. Não há apresentador. O conjunto dos "script" tem de se ler como UM raciocínio contínuo. Nada de saudação, nada de "neste vídeo você vai ver", nada de call-to-action.
    A ORDEM DOS BEATS É OBRIGATÓRIA e cada posição tem uma função fixa:
-   • beat 1 — ABERTURA: um fato concreto ou número que desconcerta. Ele NÃO pode depender de nada dito antes: proibido começar com "a mesma", "isso", "por isso", "hoje ela" ou qualquer referência a algo que o espectador ainda não ouviu.
+   • beat 1 — ABERTURA: um fato concreto ou número que desconcerta (havendo MATERIAL, retirado dele com o mesmo valor; sem dado no material, a ideia central em uma frase, sem inventar número). Ele NÃO pode depender de nada dito antes: proibido começar com "a mesma", "isso", "por isso", "hoje ela" ou qualquer referência a algo que o espectador ainda não ouviu.
    • beats do meio — MECANISMO: explicam COMO e POR QUE, um passo por beat, cada um continuando o anterior. É aqui, e só aqui, que entram as limitações e os contrapontos ("mas ela erra…").
    • ÚLTIMO beat — CONCLUSÃO: entrega o que a peça queria dizer, e fecha. É PROIBIDO terminar num problema, numa limitação, num "mas" ou numa ressalva — quem assiste sai com a última frase na cabeça, e terminar no defeito joga fora o argumento inteiro.
    Se o material que você recebeu mencionar a conclusão no meio do texto, MOVA-A para o último beat; a ordem do texto de entrada não manda na ordem dos beats.
@@ -128,21 +129,11 @@ com EXATAMENTE %d beats.`, orient, count, secs, pos, maxChars, words, idioma, se
 // MOTORES — escolhidos por TESTE, no mesmo quadro e com o mesmo prompt (2026-08-03).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-// VoxImageModel — GPT Image 2, agora pela conta de ASSINATURA (adapter dinâmico do bridge).
-// Com a saída do agregador em 2026-08-03 o modelo NÃO mudou: é o mesmo GPT Image 2, por outra
-// conta. Isso importa porque a escolha abaixo foi feita por TESTE — trocar o modelo aqui
-// quebraria as leis do formato, então valia mais reapontar a conta do que aceitar outro motor.
-//
-// Comparado com nano-banana-pro e flux-2 pro na mesma
-// frase ("as prateleiras esvaziaram"):
-//   - GPT Image 2: colagem LITERAL (prateleiras vazias com exatamente uma lata esquecida), sangra
-//     de borda a borda, paleta fechada. Acerta as leis 2 e 3. ✅
-//   - nano-banana-pro: colagem bonita mas ABSTRATA (as prateleiras viram tiras de papel) e
-//     flutuando sobre fundo branco com margem — inútil pra vídeo, que precisa sangrar.
-//   - flux-2 pro: ignorou "não fotorrealista" e devolveu fotografia em perspectiva.
-//
-// ⚠️ O aspecto tem de ir junto: sem ele a imagem volta em 3:2 mesmo com aspect="9:16" pedido.
-const VoxImageModel = "higgsfield:gpt_image_2"
+// VoxImageModel — MiniMax H3 Image via bridge (2K, formato livre). Desde 2026-12-06 é o mesmo
+// padrão de imagem do resto do produto (GenModel::DEFAULT_T2I = img-mmx-h3): o image-01 ("mmx")
+// saiu do padrão em 2026-12-05 por gerar imagem deformada, e o Vox tinha ficado para trás.
+// O bridge devolve os bytes, persistidos direto no Scality.
+const VoxImageModel = "mmx-h3-image"
 
 // voxMotionPrompt — a direção de movimento do preset.
 //
@@ -155,7 +146,7 @@ func voxMotionPrompt(directionExtra string) string {
 	}
 	return voxMotionPromptBase
 }
-//
+
 // 🎞️ A CORREÇÃO DE 2026-08-04, e ela inverte a versão anterior. O prompt antigo PROIBIA movimento
 // ("NOTHING is destroyed... the ONLY motion is a very subtle breathing sway... extremely
 // restrained"). O resultado era honesto com o texto e errado com o formato: colagem parada, que o
@@ -285,21 +276,31 @@ func (s *Service) voxImagemUma(ctx context.Context, prompt, aspect, styleExtra s
 // outro request, e URL de provider expira.
 func (s *Service) GenerateVoxScene(ctx context.Context, imagePrompt string, opt VideoOptions) (string, error) {
 	imagePrompt = strings.TrimSpace(imagePrompt)
-	if imagePrompt == "" {
-		return "", fmt.Errorf("cena sem image_prompt — gere o storyboard antes")
-	}
-	// Mesmo retry do fluxo monolítico: geração de imagem é instável sob carga.
-	img, err := retry(ctx, 3, 2*time.Second, func() (string, error) {
-		return s.voxImagem(ctx, imagePrompt, opt.Aspect, opt.VoxStyleExtra)
-	})
-	if err != nil {
-		return "", err
-	}
+	// 🖼️ QUADRO JÁ APROVADO (checkpoint do Vídeo): se o console manda a imagem da cena, o clipe
+	// anima ESSA imagem — não se gera outra por baixo. É o que faz "animar só com o quadro
+	// aprovado" ser verdade no motor, não só na tela.
+	img := strings.TrimSpace(opt.ImageURL)
 	if img == "" {
-		return "", fmt.Errorf("a imagem da cena não saiu")
+		if imagePrompt == "" {
+			return "", fmt.Errorf("cena sem image_prompt — gere o storyboard antes")
+		}
+		// Mesmo retry do fluxo monolítico: geração de imagem é instável sob carga.
+		var err error
+		img, err = retry(ctx, 3, 2*time.Second, func() (string, error) {
+			return s.voxImagem(ctx, imagePrompt, opt.Aspect, opt.VoxStyleExtra)
+		})
+		if err != nil {
+			return "", err
+		}
+		if img == "" {
+			return "", fmt.Errorf("a imagem da cena não saiu")
+		}
 	}
-	clipURL, err := s.clipModelOrdered(ctx, opt.VideoProvider, opt.VideoModel, opt.VideoFallback,
-		[]string{img}, voxMotionPrompt(opt.VoxDirectionExtra), opt.Duration, opt.Aspect, opt.VideoMagnific)
+	// EndImageURL (opcional): o clipe termina neste quadro nos motores que aceitam (H3). O Vox do
+	// console não manda — o formato é de câmera travada e 2 artes —, mas o motor da cena avulsa
+	// fica igual ao do resto do roteador.
+	clipURL, err := s.clipModelOrderedEnd(ctx, opt.VideoProvider, opt.VideoModel, opt.VideoFallback,
+		[]string{img}, opt.EndImageURL, voxMotionPrompt(opt.VoxDirectionExtra), opt.Duration, opt.Aspect, opt.VideoMagnific, opt.VideoKie)
 	if err != nil {
 		return "", err
 	}
@@ -308,6 +309,55 @@ func (s *Service) GenerateVoxScene(ctx context.Context, imagePrompt string, opt 
 	}
 
 	return s.media.Persist(ctx, clipURL, "clip", "mp4"), nil
+}
+
+// GenerateVoxImage — gera SÓ o quadro (arte em colagem) de uma cena do preset, sem animar. É a
+// etapa Storyboard do Vídeo: o quadro é revisado e aprovado ANTES de pagar o clipe. Mesmo motor,
+// mesma diretiva e mesmo resgate de política do voxImagem usado pelo filme — uma verdade só.
+// Retorna a URL durável da imagem.
+func (s *Service) GenerateVoxImage(ctx context.Context, imagePrompt, aspect, styleExtra string) (string, error) {
+	return s.voxQuadro(ctx, imagePrompt, aspect, styleExtra)
+}
+
+// GenerateVoxImages — o quadro da cena e a 2ª arte (a que narra a 2ª metade da frase), em
+// paralelo. A 2ª é tolerante como no filme completo: se não sair, a cena fica com uma arte só.
+func (s *Service) GenerateVoxImages(ctx context.Context, promptA, promptB, aspect, styleExtra string) (string, string, error) {
+	var imgB string
+	var wg sync.WaitGroup
+	if strings.TrimSpace(promptB) != "" && voxSegundoPlano {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			imgB, _ = retry(ctx, 2, 2*time.Second, func() (string, error) {
+				return s.voxImagem(ctx, strings.TrimSpace(promptB), aspect, styleExtra)
+			})
+		}()
+	}
+	imgA, err := s.voxQuadro(ctx, promptA, aspect, styleExtra)
+	wg.Wait()
+	if err != nil {
+		return "", "", err
+	}
+
+	return imgA, imgB, nil
+}
+
+func (s *Service) voxQuadro(ctx context.Context, imagePrompt, aspect, styleExtra string) (string, error) {
+	imagePrompt = strings.TrimSpace(imagePrompt)
+	if imagePrompt == "" {
+		return "", fmt.Errorf("cena sem image_prompt — gere o storyboard antes")
+	}
+	img, err := retry(ctx, 3, 2*time.Second, func() (string, error) {
+		return s.voxImagem(ctx, imagePrompt, aspect, styleExtra)
+	})
+	if err != nil {
+		return "", err
+	}
+	if img == "" {
+		return "", fmt.Errorf("a imagem da cena não saiu")
+	}
+
+	return img, nil
 }
 
 // voxReescritaSystem — instrução da reescrita de prompt bloqueado.

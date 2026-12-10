@@ -63,7 +63,7 @@ func (s *Service) GenerateOrbitAngles(ctx context.Context, identity, baseImageUR
 
 // AnglesSheet — orquestra a prancha de ÂNGULOS inteira: tenta o caminho normal (i2i ancorado,
 // 1 shot por vista, igual às outras pranchas) e só troca pro turnaround por órbita se ele estiver
-// indisponível (a MESMA detecção que já existe pra fallback ancorado — ver minimaxImageAnchored).
+// indisponível (a MESMA detecção que já existe pra fallback ancorado — ver mmxImageAnchored).
 // Isso preserva o caminho de MAIOR qualidade (i2i por vista) quando ele está de pé; a órbita entra só na
 // contingência, onde a alternativa seria 10 shots de subject_reference sem conformidade de
 // ângulo nenhuma. `shots` = os prompts POR VISTA de sempre (caminho i2i); `identity` =
@@ -139,9 +139,6 @@ func (s *Service) AnglesSheet(ctx context.Context, identity, baseImageURL, aspec
 	for i := n; i < len(shots); i++ {
 		fora := fmt.Errorf("turnaround: fora do alcance da órbita")
 		u, aerr := s.mmxImageAnchored(ctx, fora, shots[i].Prompt, aspect, style, []string{baseImageURL}, nonHumanSubject)
-		if aerr != nil {
-			u, aerr = s.minimaxImageAnchored(ctx, fora, shots[i].Prompt, aspect, style, []string{baseImageURL}, nonHumanSubject)
-		}
 		if aerr == nil {
 			urls[i] = u
 		}

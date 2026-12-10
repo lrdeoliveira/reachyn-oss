@@ -14,6 +14,7 @@
 // Cena SEM plano continua valendo: vira um plano só na Montagem, como era antes.
 
 import { useEffect, useState } from "react";
+import { Modelo, modeloEscolhido } from "@/components/Modelo";
 
 /** Rótulos dos AJUSTES rápidos do quadro. Espelha as chaves de ShotController::AJUSTES — a FRASE
  *  que vai ao modelo vive no servidor (é ela que precisa ser concreta); aqui é só o nome que a
@@ -34,6 +35,8 @@ import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { ChevronUp, ChevronDown, Trash2, Plus, Clapperboard, Box } from "lucide-react";
 import { renderMalha } from "@/lib/renderMalha";
+import { SEL_SM } from "@/components/ui/Etapas";
+import { confirmar } from "@/components/ui/Dialogo";
 
 export type Shot = {
   id: number; ordem: number; funcao?: string | null;
@@ -62,10 +65,7 @@ const CAMPOS: { chave: keyof Shot & string; titulo: string }[] = [
 // uma requisição por cartão aberto (uma escaleta de 12 cenas fazia 12 chamadas iguais).
 let cacheVocab: Vocabulario | null = null;
 
-const sel: React.CSSProperties = {
-  background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)",
-  borderRadius: 8, padding: "5px 7px", fontSize: ".74rem", fontFamily: "inherit", maxWidth: 150,
-};
+const sel: React.CSSProperties = { ...SEL_SM, width: "auto", maxWidth: 170 };
 
 export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChange }: {
   sceneId: number; shots: Shot[];
@@ -122,6 +122,7 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
   }
 
   async function excluir(id: number) {
+    if (!(await confirmar("Excluir este plano?\n\nO quadro gerado para ele também sai da cena.", { perigo: true, confirmar: "Excluir" }))) return;
     const antes = shots;
     onChange(shots.filter((s) => s.id !== id));
     try {
@@ -143,7 +144,7 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
   async function decupar() {
     setDecupando(true);
     try {
-      const r = await sfetch(`/api/scenes/${sceneId}/decupar`, { method: "POST", body: JSON.stringify({ planos: 4 }) });
+      const r = await sfetch(`/api/scenes/${sceneId}/decupar`, { method: "POST", body: JSON.stringify({ planos: 4, textModel: modeloEscolhido("text") || undefined }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d?.ok) { toast.err(d?.error || "Não foi possível decupar."); return; }
       onChange(d.shots ?? []);
@@ -233,14 +234,15 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
         <span style={{ fontSize: ".74rem", color: "var(--muted)" }}>
           🎬 Planos {shots.length > 0 && <>· {shots.length} · {totalSeg}s</>}
         </span>
-        <button type="button" className="btn edit" onClick={novo} disabled={busy}
+        <button type="button" className="btn edit xs" onClick={novo} disabled={busy}
           title="Um plano a mais nesta cena — você escolhe o enquadramento e o ângulo"
-          style={{ flex: "none", padding: "4px 9px", fontSize: ".72rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
+         >
           <Plus size={12} /> Plano
         </button>
-        <button type="button" className="btn edit" onClick={decupar} disabled={decupando}
+        <Modelo kind="text" />
+        <button type="button" className="btn edit xs" onClick={decupar} disabled={decupando}
           title="A IA cobre a cena em planos (abre, aproxima, fecha no que importa) — acrescenta aos que já existem"
-          style={{ flex: "none", padding: "4px 9px", fontSize: ".72rem", display: "inline-flex", alignItems: "center", gap: 4 }}>
+         >
           <Clapperboard size={12} /> {decupando ? "decupando…" : "Decupar com IA"}
         </button>
         {shots.length === 0 && (

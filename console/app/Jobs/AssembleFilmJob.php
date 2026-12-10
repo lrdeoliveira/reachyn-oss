@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Jobs\Concerns\RetriesTransientEngineErrors;
 use App\Models\Draft;
 use App\Models\Tenant;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\Log;
  */
 class AssembleFilmJob implements ShouldQueue
 {
+    use CancelavelPeloUsuario;
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // Folgado de propósito: 5 min de filme com narração e legenda passam de 6 minutos de CPU.
@@ -45,6 +47,9 @@ class AssembleFilmJob implements ShouldQueue
         // FilmController::assemble já usa pra montagem — este é só outro caminho até o mesmo job.
         public ?int $tenantId = null,
         public int $effectCost = 0,
+        // Quadros das cenas (mesma ordem dos clipes): só servem pra carimbar no filme o modelo de
+        // imagem. Fora do payload porque o engine não usa.
+        public array $imageUrls = [],
     ) {}
 
     public function handle(): void
@@ -76,6 +81,7 @@ class AssembleFilmJob implements ShouldQueue
                 // Sem `scene`: este é o filme, não um trecho.
                 $media[] = array_merge(
                     ['id' => Draft::mediaId(), 'kind' => 'video', 'url' => $url, 'style' => 'filme', 'platforms' => []],
+                    Draft::carimboDoFilme((int) $d->tenant_id, (array) ($this->payload['clipUrls'] ?? []), $this->imageUrls),
                     Draft::probeMeta($url),
                 );
                 $upd['media'] = $media;

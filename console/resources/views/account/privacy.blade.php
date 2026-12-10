@@ -47,7 +47,7 @@
   <div class="card">
     <h2>Exercer outros direitos</h2>
     <p>Para acesso, correção, anonimização, oposição ou dúvidas sobre o tratamento dos seus dados, fale com nosso Encarregado de Dados (DPO):</p>
-    <p><a href="mailto:contato@redfoxcode.com.br">contato@redfoxcode.com.br</a> · você também pode peticionar à ANPD.</p>
+    <p><a href="mailto:contato@example.com">contato@example.com</a> · você também pode peticionar à ANPD.</p>
   </div>
 
   <div class="card danger">

@@ -12,7 +12,7 @@ import type { SceneData } from "@/lib/roteiro";
 import { ASPECTS, DURATIONS, avisoFala } from "@/lib/roteiro";
 import { styleOptions } from "@/lib/imageStyles";
 import { CAM_MOVE_KEYS, MOVE_OPTIONS } from "@/lib/shots";
-import { cartaoBadge, cartaoBox, cartaoBtn, cartaoField, cartaoIconBtn, CARTAO_MIDIA_H } from "@/components/roteiro/cartaoCena";
+import { cartaoBadge, cartaoBox, cartaoField, cartaoIconBtn, CARTAO_MIDIA_H } from "@/components/roteiro/cartaoCena";
 
 /** Movimentos oferecidos pela CÂMERA PROGRAMADA: o cruzamento de MOVE_OPTIONS (rótulos em PT) com
  *  CAM_MOVE_KEYS (o que o /camclip reproduz de verdade via zoompan). Cruzar em vez de digitar uma
@@ -111,7 +111,6 @@ const box: React.CSSProperties = {
 };
 const field = cartaoField;
 const iconBtn = cartaoIconBtn;
-const btn = cartaoBtn;
 const badge = cartaoBadge;
 
 const STATUS_LABEL: Record<string, string> = {
@@ -162,7 +161,7 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
         {(d.charIds ?? []).map((cid) => {
           const p = a?.elenco?.find((e) => e.id === cid);
           // A biblioteca pode não ter chegado ainda (a lista vem do servidor). Sem nome, "…" diz
-          // "carregando"; "#14" parecia dado corrompido — foi o que o Luciano viu como quebrado.
+          // "carregando"; "#14" parecia dado corrompido — foi o que o dono viu como quebrado.
           const rotulo = p?.name ?? (a?.elenco?.length ? `#${cid}` : "…");
           return (
             <span key={cid} title={p?.base_url ? "âncora de identidade ativa" : "sem imagem-base — só o lock textual"}
@@ -347,17 +346,17 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
             rótulo muda pra "Editar" quando já existe algo pra corrigir; sem isso o botão parecia
             "gerar de novo do zero" em vez de "corrigir o que saiu errado". */}
         <div style={{ display: "flex", gap: 6 }}>
-          <button className="nodrag" style={btn} disabled={busy || !d.prompt.trim()} onClick={() => a?.genImage(id)}
+          <button className="btn edit xs nodrag" style={{ flex: 1 }} disabled={busy || !d.prompt.trim()} onClick={() => a?.genImage(id)}
             title={d.imageUrl ? "Regera o quadro com o prompt atual — substitui a imagem" : "Gera o quadro da cena"}>
             <ImageIcon size={13} /> {d.imageUrl ? "Editar imagem" : "Imagem"}
           </button>
-          <button className="nodrag" style={btn} disabled={busy || !d.narracao.trim()} onClick={() => a?.genNarracao(id)}
+          <button className="btn edit xs nodrag" style={{ flex: 1 }} disabled={busy || !d.narracao.trim()} onClick={() => a?.genNarracao(id)}
             title={d.audioUrl ? "Regera a narração com o texto atual — substitui o áudio" : "Narra o texto da cena"}>
             <Mic size={13} /> {d.audioUrl ? "Editar narração" : "Narrar"}
           </button>
           {/* Na câmera programada o que manda é o QUADRO (não o prompt): sem imagem não há o que
               animar, então o botão fica travado até ela existir. */}
-          <button className="nodrag" style={btn}
+          <button className="btn edit xs nodrag" style={{ flex: 1 }}
             disabled={busy || (d.motion === "camera" ? !d.imageUrl : !d.prompt.trim())}
             onClick={() => a?.genClip(id)}
             title={d.motion === "camera"

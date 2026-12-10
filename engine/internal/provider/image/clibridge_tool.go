@@ -22,19 +22,16 @@ import (
 	"github.com/redfoxcode/reachyn/engine/internal/provider/bridgealvo"
 )
 
-// CliTool — roda uma ferramenta do catálogo dinâmico sobre uma imagem de origem.
+// CliTool — roda uma ferramenta sobre uma imagem de origem.
 //
-// `jobType` é o job_type puro ("nano_banana_2_relight"); o prefixo "higgsfield:" é acrescentado
-// aqui para que o chamador não precise conhecer o contrato do bridge. `params` são os campos
-// próprios da ferramenta: o bridge descarta em silêncio o que o modelo não publica ou não
-// aceita, então valor inventado não vira crédito gasto num erro do outro lado.
+// `model` é o modelo do provedor. `params` são os campos próprios da ferramenta.
 //
 // `srcURL` PRECISA apontar para o storage próprio (s3.example.com): o bridge tem allowlist
 // de host anti-SSRF e recusa qualquer outro domínio. Devolve os BYTES + a extensão real (o
 // bridge farejou os magic bytes), no mesmo contrato do CliImage — o caller persiste com
 // media.PersistBytes.
-func (c *Client) CliTool(ctx context.Context, jobType, srcURL string, params map[string]string) ([]byte, string, error) {
-	alvo, _ := bridgealvo.Resolve("higgsfield",
+func (c *Client) CliTool(ctx context.Context, model, srcURL string, params map[string]string) ([]byte, string, error) {
+	alvo, _ := bridgealvo.Resolve(model,
 		bridgealvo.Alvo{URL: c.bridgeURL, Token: c.bridgeToken}, c.bridgeMac)
 	if !alvo.Configurado() {
 		return nil, "", fmt.Errorf("cli-bridge: não configurado (CLI_BRIDGE_URL)")
@@ -43,7 +40,7 @@ func (c *Client) CliTool(ctx context.Context, jobType, srcURL string, params map
 		return nil, "", fmt.Errorf("cli-bridge: ferramenta sem imagem de origem")
 	}
 	payload := map[string]any{
-		"provider": "higgsfield:" + jobType,
+		"provider": model,
 		"ref_urls": []string{srcURL},
 	}
 	if len(params) > 0 {

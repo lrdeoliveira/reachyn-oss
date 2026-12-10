@@ -28,7 +28,7 @@ export function PromptPicker({ onPick, onClose }: { onPick: (content: string, p:
       <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 14, padding: 18, width: "min(720px,95vw)", maxHeight: "85vh", overflow: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 10 }}>
           <strong style={{ fontSize: "1.05rem", color: "var(--peach)" }}>Carregar dos Prompts</strong>
-          <a href="/prompts" className="btn edit" style={{ flex: "none", padding: "6px 12px", textDecoration: "none" }}>Gerenciar →</a>
+          <a href="/prompts" className="btn edit sm">Gerenciar →</a>
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Buscar…" style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 10, padding: "9px 12px", width: "100%", marginBottom: 12 }} />
         {loading ? (
@@ -46,7 +46,7 @@ export function PromptPicker({ onPick, onClose }: { onPick: (content: string, p:
           </div>
         )}
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-          <button className="btn edit" style={{ flex: "none", padding: "7px 14px" }} onClick={onClose}>Fechar</button>
+          <button className="btn edit sm" onClick={onClose}>Fechar</button>
         </div>
       </div>
     </div>
