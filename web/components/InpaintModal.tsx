@@ -3,6 +3,7 @@
 import { sfetch } from "@/lib/api";
 import { useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 /**
  * 🩹 CONSERTO POR MÁSCARA (Fase 2.2 do docs/ESTUDIO-3D.md): pinta-se a área a mudar e o motor
@@ -20,6 +21,7 @@ export function InpaintModal({ url, draftId, onClose, onQueued }: {
   /** Chamado quando o conserto entra na fila — o dono decide como avisar/recarregar. */
   onQueued: () => void;
 }) {
+  useFecharComEsc(onClose);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const desenhando = useRef(false);
@@ -131,7 +133,7 @@ export function InpaintModal({ url, draftId, onClose, onQueued }: {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", color: "#fff", maxWidth: "min(92vw, 960px)", width: "100%" }}>
         <strong style={{ fontSize: ".9rem" }}>🩹 Corrigir um detalhe</strong>
         <span style={{ fontSize: ".78rem", opacity: .75 }}>pinte a área a mudar e descreva o que entra no lugar — só ela é redesenhada</span>
-        <button type="button" onClick={onClose} title="Fechar" style={{ marginLeft: "auto", background: "none", border: "none", color: "#fff", cursor: "pointer", padding: 6, lineHeight: 0 }}>
+        <button className="fechar claro" type="button" onClick={onClose} title="Fechar" style={{ marginLeft: "auto" }}>
           <X size={20} />
         </button>
       </div>

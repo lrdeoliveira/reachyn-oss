@@ -143,6 +143,8 @@ Abas: **Imagem**, **GIF**, **Logo** e **Carrossel**.
 - Logo: logotipo a partir do texto.
 - **Carrossel**: a IA propõe o plano dos slides, você revisa e depois gera as imagens.
 
+Se você não escolher modelo, a imagem usa o padrão do catálogo (Nano Banana 3); o vídeo usa o motor padrão do catálogo. A escolha automática de modelo (quando a tela não manda um) ignora os modelos de máquina local, que só rodam quando você os escolhe.
+
 Cada imagem tem ações de 1 clique: melhorar, remover fundo, reiluminar, novo fundo e "vestir com a marca" (título, logo e CTA conforme o Brand Kit).
 
 ### Vídeo (`/video`)
@@ -170,7 +172,7 @@ Trabalha em vídeos que já existem: **Redimensionar** (o mesmo vídeo em outro 
 
 ### Jogos e 3D
 
-**Sprites** (`/sprite`), **3D** (`/3d`) e **Animação** (`/animacao`). Dependem de provedores específicos (sprites hospedados, malha 3D por API ou servidor ComfyUI). Sem a chave ou o servidor configurado, a geração correspondente não funciona.
+**Sprites** (`/sprite`), **3D** (`/3d`) e **Animação** (`/animacao`). Dependem de provedores específicos (sprites hospedados, malha 3D por API ou servidor ComfyUI). Sem a chave ou o servidor configurado, a geração correspondente não funciona. Em **Sprites** o fluxo é em etapas numeradas, e a âncora do 3D usa a mesma grade de campos (ângulo, altura da câmera, enquadramento, formato).
 
 ### Galeria (`/galeria`)
 
@@ -209,6 +211,8 @@ Para cancelar:
 1. Abra o sino.
 2. Clique em **Cancelar a tarefa em andamento** (ou **Cancelar as N tarefas**, quando há várias) ou no botão da tarefa que quer parar.
 3. Confirme. O que está na fila não começa; o que já está gerando é descartado, e a cota usada volta.
+
+As janelas do Studio (modais, galeria, refinar, editar com texto) fecham com a tecla **Esc**.
 
 Gerar de novo depois do cancelamento funciona normalmente. Algumas gerações de provedor externo não podem ser interrompidas no fornecedor: nesses casos o resultado é descartado no Reachyn.
 

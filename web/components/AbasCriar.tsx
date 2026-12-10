@@ -32,9 +32,8 @@ export function AbasCriar<M extends string>({ abas, aba, onTrocar }: { abas: Aba
   return (
     <div role="tablist" style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 3, border: "1px solid var(--line2)", borderRadius: 10, background: "var(--bg2)", marginBottom: 14 }}>
       {abas.map((a) => (
-        <button key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => onTrocar(a.id)} title={a.dica}
-          style={{ padding: "6px 14px", borderRadius: 8, border: "none", cursor: "pointer", font: "inherit", fontSize: ".84rem",
-            background: aba === a.id ? "var(--panel2)" : "transparent", color: aba === a.id ? "var(--text)" : "var(--muted)", fontWeight: aba === a.id ? 700 : 400 }}>
+        <button className={aba === a.id ? "aba on" : "aba"} key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => onTrocar(a.id)} title={a.dica}
+>
           {a.rotulo}
         </button>
       ))}

@@ -115,13 +115,13 @@ export function EscolherImagem({ aberto, onFechar, onEscolher, titulo = "Escolhe
           ) : (
             <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fill, minmax(min(150px, 100%), 1fr))" }}>
               {itens.map((it) => (
-                <button
+                <button className="miniatura"
                   key={it.url}
                   type="button"
                   onClick={() => { onEscolher(it.url); onFechar(); }}
                   title={it.titulo}
-                  style={{ padding: 0, border: "1px solid var(--line2)", borderRadius: 10, overflow: "hidden", background: "var(--bg2)", cursor: "pointer", aspectRatio: "1 / 1" }}
-                >
+                  style={{ aspectRatio: "1 / 1" }}
+>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={it.url} alt={it.titulo} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 </button>

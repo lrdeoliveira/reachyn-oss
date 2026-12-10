@@ -15,9 +15,9 @@ import { useToast } from "@/components/ui/Toast";
 import { sfetch, Console } from "@/lib/api";
 import { renderMalha } from "@/lib/renderMalha";
 import { Viewer3D } from "@/components/Viewer3D";
-import { Box, Upload, Camera, Users, Package, RotateCw, Compass, Trash2, PersonStanding } from "lucide-react";
+import { Box, Camera, Compass, Package, PersonStanding, Ratio, RotateCw, Scan, Trash2, Upload, Users } from "lucide-react";
 import { confirmar } from "@/components/ui/Dialogo";
-import { SEL } from "@/components/ui/Etapas";
+import { Campo, GRADE, SEL } from "@/components/ui/Etapas";
 
 type Asset = {
   tipo: "character" | "element";
@@ -336,22 +336,12 @@ export default function TresDPage() {
       {/* ACERVO — cards; quem tem malha vem primeiro */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 12, marginBottom: 20 }}>
         {assets.map((a) => (
-          <button
+          <button className={sel?.tipo === a.tipo && sel?.id === a.id ? "miniatura on" : "miniatura"}
             key={`${a.tipo}-${a.id}`}
             type="button"
             onClick={() => { setSel(a); setAncora(null); }}
-            style={{
-              textAlign: "left",
-              padding: 10,
-              borderRadius: 12,
-              cursor: "pointer",
-              border: `1px solid ${sel?.tipo === a.tipo && sel?.id === a.id ? "var(--red)" : "var(--line2)"}`,
-              background: "var(--panel)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-            }}
-          >
+            style={{ textAlign: "left", padding: 10, borderRadius: 12, background: "var(--panel)", display: "flex", flexDirection: "column", gap: 8 }}
+>
             {a.thumb ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img src={a.thumb} alt={a.nome} style={{ width: "100%", aspectRatio: "1", objectFit: "cover", borderRadius: 8, background: "var(--bg2)" }} />
@@ -496,39 +486,45 @@ export default function TresDPage() {
                 <Viewer3D meshPath={`${sel.tipo}/${sel.id}`} />
                 <span style={capText}>Arraste pra orbitar · scroll pra zoom · botão direito pra transladar.</span>
 
-                {/* Âncora de ângulo — mesma língua da decupagem (camera3d) */}
-                <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", borderTop: "1px solid var(--line2)", paddingTop: 12 }}>
-                  <label style={fieldLabel}>
-                    <span style={capText}>Ângulo</span>
-                    <select value={angulo} onChange={(e) => setAngulo(e.target.value)} style={selectStyle}>
-                      {ANGULOS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </label>
-                  <label style={fieldLabel}>
-                    <span style={capText}>Altura da câmera</span>
-                    <select value={altura} onChange={(e) => setAltura(e.target.value)} style={selectStyle}>
-                      {ALTURAS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </label>
-                  <label style={fieldLabel}>
-                    <span style={capText}>Enquadramento</span>
-                    <select value={enq} onChange={(e) => setEnq(e.target.value)} style={selectStyle}>
-                      {ENQUADRAMENTOS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select>
-                  </label>
-                  <label style={fieldLabel}>
-                    <span style={capText}>Formato</span>
-                    <select value={aspect} onChange={(e) => setAspect(e.target.value)} style={selectStyle}>
-                      <option value="1:1">1:1</option>
-                      <option value="16:9">16:9</option>
-                      <option value="9:16">9:16</option>
-                    </select>
-                  </label>
-                  <button type="button" className="btn ok" onClick={gerarAncora} disabled={rendendo}
-                   >
-                    {rendendo ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Camera size={15} />}
-                    Âncora de ângulo → Galeria
-                  </button>
+                {/* Âncora de ângulo — mesma língua da decupagem (camera3d). Campos na grade padrão
+                    (rótulo em cima, 40px) e o botão no rodapé, como nos cards de Vídeo e Imagem. */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 12, borderTop: "1px solid var(--line2)", paddingTop: 14 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <Camera size={15} style={{ color: "var(--peach)" }} />
+                    <strong style={{ fontSize: ".86rem" }}>Âncora de ângulo</strong>
+                    <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem" }}>· Uma imagem do modelo visto deste ângulo, para usar como referência</span>
+                  </div>
+                  <div style={GRADE}>
+                    <Campo icone={Compass} rotulo="Ângulo">
+                      <select value={angulo} onChange={(e) => setAngulo(e.target.value)} style={SEL}>
+                        {ANGULOS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </Campo>
+                    <Campo icone={Camera} rotulo="Altura da câmera">
+                      <select value={altura} onChange={(e) => setAltura(e.target.value)} style={SEL}>
+                        {ALTURAS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </Campo>
+                    <Campo icone={Scan} rotulo="Enquadramento">
+                      <select value={enq} onChange={(e) => setEnq(e.target.value)} style={SEL}>
+                        {ENQUADRAMENTOS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </Campo>
+                    <Campo icone={Ratio} rotulo="Formato">
+                      <select value={aspect} onChange={(e) => setAspect(e.target.value)} style={SEL}>
+                        <option value="1:1">1:1</option>
+                        <option value="16:9">16:9</option>
+                        <option value="9:16">9:16</option>
+                      </select>
+                    </Campo>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <button type="button" className="btn ok auto" onClick={gerarAncora} disabled={rendendo}>
+                      {rendendo ? <span className="spinner" style={{ width: 14, height: 14 }} /> : <Camera size={15} />}
+                      Gerar âncora
+                    </button>
+                    <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>A imagem vai para a Galeria.</span>
+                  </div>
                 </div>
 
                 {ancora && (

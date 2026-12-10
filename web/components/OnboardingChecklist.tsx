@@ -37,11 +37,11 @@ export function OnboardingChecklist() {
       <div className="body">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
           <span className="title">🦊 Primeiros passos no Reachyn — {done}/{ITEMS.length}</span>
-          <button
+          <button className="fechar"
             aria-label="Dispensar checklist"
             onClick={() => { setHidden(true); window.localStorage.setItem(LS_KEY, "1"); }}
-            style={{ background: "none", border: 0, color: "var(--muted)", cursor: "pointer", fontSize: "1rem" }}
-          >×</button>
+            style={{ fontSize: "1rem" }}
+>×</button>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(220px,100%),1fr))", gap: 10, marginTop: 8 }}>
           {ITEMS.map((it, i) => (

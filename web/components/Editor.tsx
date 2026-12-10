@@ -197,10 +197,9 @@ export function Editor() {
           const locked = !isConn && !on;
           if (locked) {
             return (
-              <button key={p} title={`Conecte o ${NET[p].name} em Conexões para gerar conteúdo pra ele`}
+              <button className="rede travada" key={p} title={`Conecte o ${NET[p].name} em Conexões para gerar conteúdo pra ele`}
                 onClick={() => go("/conexoes")}
-                style={{ padding: "5px 12px", borderRadius: 16, fontSize: ".8rem", cursor: "pointer", fontWeight: 400,
-                  border: "1px dashed var(--line)", background: "var(--bg2)", color: "var(--muted)", opacity: 0.6 }}>
+>
                 🔒 {NET[p].name}
               </button>
             );
@@ -214,10 +213,9 @@ export function Editor() {
               <input type="checkbox" checked={on} onChange={() => alternarRede(p)}
                 title={on ? `Tirar o ${NET[p].name} do post` : `Incluir o ${NET[p].name} no post`}
                 style={{ accentColor: NET[p].color, width: 14, height: 14, cursor: "pointer" }} />
-              <button title={on ? "Editar " + NET[p].name : "Escrever pra " + NET[p].name}
+              <button className="aba" title={on ? "Editar " + NET[p].name : "Escrever pra " + NET[p].name}
                 onClick={() => { if (!on) setPlatforms((a) => [...a, p]); setActiveNet(p); }}
-                style={{ padding: "5px 10px 5px 2px", border: 0, background: "transparent", fontSize: ".8rem", cursor: "pointer",
-                  fontWeight: active ? 700 : 400, color: active ? "#fff" : on ? "var(--text)" : "var(--muted)" }}>
+                style={{ padding: "5px 10px 5px 2px", fontSize: ".8rem", background: "transparent", fontWeight: active ? 700 : 400, color: active ? "#fff" : on ? "var(--text)" : "var(--muted)" }}>
                 {hasText ? "● " : ""}{NET[p].name}
               </button>
             </span>

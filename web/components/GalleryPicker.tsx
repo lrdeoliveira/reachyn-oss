@@ -4,6 +4,7 @@ import { sfetch } from "@/lib/api";
 // Só itens com URL do nosso storage carregam (igual à página Galeria).
 import { isOwnMedia } from "@/lib/media";
 import { useEffect, useState } from "react";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 // Item da galeria cross-rascunho (GET /api/media/list) — mesmo shape da página Galeria.
 type GalleryItem = { id: string; kind: string; url: string; style?: string | null; scene?: number | null; draft_id?: number; keyword?: string | null; date?: string };
@@ -15,6 +16,7 @@ type GalleryItem = { id: string; kind: string; url: string; style?: string | nul
 // peça pode ser imagem OU vídeo, e o picker abria travado em imagem — os vídeos do Vox
 // simplesmente não apareciam, sem nada na tela explicando por quê (relato de 2026-08-04).
 export function GalleryPicker({ onPick, onClose, kind = "image" }: { onPick: (url: string) => void; onClose: () => void; kind?: "image" | "video" | "all" }) {
+  useFecharComEsc(onClose);
   // No modo "all" o filtro é escolha do usuário; começa em imagem (o caso mais comum).
   const [aba, setAba] = useState<"image" | "video">(kind === "video" ? "video" : "image");
   const tipo = kind === "all" ? aba : kind;
@@ -60,8 +62,8 @@ export function GalleryPicker({ onPick, onClose, kind = "image" }: { onPick: (ur
         ) : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(130px, 100%), 1fr))", gap: 10 }}>
             {usable.map((it) => (
-              <button key={`${it.draft_id}-${it.id}`} type="button" onClick={() => onPick(it.url)} title={it.keyword || tipo}
-                style={{ padding: 0, border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden", cursor: "pointer", background: "var(--bg2)", aspectRatio: "1 / 1" }}>
+              <button className="miniatura" key={`${it.draft_id}-${it.id}`} type="button" onClick={() => onPick(it.url)} title={it.keyword || tipo}
+                style={{ aspectRatio: "1 / 1" }}>
                 {tipo === "video" ? (
                   <video src={it.url} muted preload="metadata" onMouseEnter={(e) => void e.currentTarget.play().catch(() => {})} onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 ) : (

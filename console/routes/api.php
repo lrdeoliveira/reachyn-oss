@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\GenerateController;
 use App\Http\Controllers\Api\GenerationKeyController;
 use App\Http\Controllers\Api\GenLinesController;
 use App\Http\Controllers\Api\GenModelController;
+use App\Http\Controllers\Api\GeracaoController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\PromptController;
 use App\Http\Controllers\Api\ProviderCreditController;
@@ -27,6 +28,7 @@ use App\Http\Controllers\Api\StudioController;
 use App\Http\Controllers\Api\StudioTemplateController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\ZernioKeyController;
+use App\Http\Middleware\SoTokenDoApp;
 use App\Models\AnimationProject;
 use App\Models\Connection;
 use App\Models\Draft;
@@ -41,7 +43,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\PersonalAccessToken;
-
 
 // SSO one-time code → token efêmero (AUD-011). Pública por design: a credencial é o code
 // de uso único (Cache::pull = get+forget atômico), não a sessão. Sem code válido → 401.
@@ -62,7 +63,7 @@ Route::post('/studio/sso-exchange', function (Request $request) {
 // ⚠️ throttle SEMPRE com PREFIXO (3º arg): sem ele, o Laravel usa a MESMA chave (sha1 do user id)
 // pra TODAS as rotas — o polling do app esgotava o balde compartilhado e rotas de limite baixo
 // (retry 10/min, variações 6/min) respondiam 429 na PRIMEIRA tentativa. Incidente 2026-07-08.
-Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function () {
+Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base'])->group(function () {
     // Fase 2: 'tenant' = marca ATIVA (selecionada); 'organization' = billing; 'brands' = marcas da org.
     Route::get('/me', function (Request $request) {
         $user = $request->user();
@@ -309,7 +310,7 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/studio/submit', [StudioController::class, 'submit']);
     Route::post('/studio/schedule', [StudioController::class, 'schedule'])->middleware('throttle:30,1,studio-schedule'); // 🗓️ agenda a publicação
     // ⛔ Central de tarefas: cancela a geração em andamento de um rascunho (ou de todos os pedidos, nas máquinas locais).
-    Route::post('/generation/cancel', [\App\Http\Controllers\Api\GeracaoController::class, 'cancelar'])->middleware('throttle:30,1,generation-cancel');
+    Route::post('/generation/cancel', [GeracaoController::class, 'cancelar'])->middleware('throttle:30,1,generation-cancel');
     Route::post('/studio/unschedule', [StudioController::class, 'unschedule'])->middleware('throttle:30,1,studio-unschedule'); // cancela o agendamento
     Route::get('/studio/publish-status', [StudioController::class, 'publishStatus']);
     // 🧭 Esteira: rascunhos da marca com a etapa (derivada) e o próximo passo de cada um.
@@ -472,7 +473,6 @@ Route::middleware(['auth:sanctum', 'throttle:120,1,api-base'])->group(function (
     Route::post('/admin/zernio-keys', [ZernioKeyController::class, 'store'])->middleware('throttle:10,1,zernio-keys');
     Route::patch('/admin/zernio-keys/{zernioKey}', [ZernioKeyController::class, 'update']);
     Route::delete('/admin/zernio-keys/{zernioKey}', [ZernioKeyController::class, 'destroy']);
-
 
     // ── 🎬 ESTÚDIO (fusão FoxAssets, 2026-08-01): PROJETOS/ESCALETA/PLANOS/CENÁRIOS-ELEMENTOS/
     // VERSÕES-DE-ASSET/SPRITE. Ver AGENTS.md do FoxAssets pro desenho completo do pipeline. ──

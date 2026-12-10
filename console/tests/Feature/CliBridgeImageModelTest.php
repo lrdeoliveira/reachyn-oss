@@ -211,10 +211,10 @@ class CliBridgeImageModelTest extends TestCase
         ])->assertOk();
 
         // O slug pedido não resolve pro plano → cai no t2i padrão SEM erro. Desde 2026-12-09 o
-        // padrão é o gerador do Google (img-google-nano2): o MiniMax saiu do Reachyn.
+        // padrão é o gerador do Google; desde 2026-12-10, o Nano Banana 3 (img-google-nb3).
         Http::assertSent(fn ($req) => str_ends_with($req->url(), '/v1/image')
             && $req['provider'] === 'google'
-            && $req['model'] === 'gemini-2.5-flash-image');
+            && $req['model'] === 'gemini-nano-banana-3');
     }
 
     public function test_falha_do_engine_estorna_credito(): void

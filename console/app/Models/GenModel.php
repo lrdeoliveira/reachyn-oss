@@ -40,7 +40,9 @@ class GenModel extends Model
     // Desde 2026-12-07 é o img-api-h3: o MESMO MiniMax-H3-Image, mas pela API oficial (chave paga do
     // engine) em vez da CLI mmx (assinatura pessoal do operador) — não depende do bridge nem da cota
     // da assinatura. Os modelos de CLI seguem no catálogo, para o operador.
-    public const DEFAULT_T2I = 'img-google-nano2';
+    // Desde 2026-12-10 (decisão do dono: "deixa por padrão o Nano Banana 3") é o img-google-nb3.
+    // O Nano Banana 1 (img-google-nano2) segue no seletor.
+    public const DEFAULT_T2I = 'img-google-nb3';
 
     // Modelo de vídeo PADRÃO — o que responde quando o cliente não escolheu (ex.: MCP
     // reachyn_generate_video sem `model`). Sem isto o pedido ia sem gen_lines e o engine recusava

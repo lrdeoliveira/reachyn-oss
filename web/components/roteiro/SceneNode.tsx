@@ -138,13 +138,13 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
         />
         <span style={badge(d.status)}>{STATUS_LABEL[d.status ?? "idle"] ?? d.status}</span>
         {a?.duplicar && (
-          <button className="nodrag" title="Duplicar cena (copia prompt, narração, âncoras e cenário)" onClick={() => a.duplicar?.(id)}
-            style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", padding: 2 }}>
+          <button className="fechar nodrag" title="Duplicar cena (copia prompt, narração, âncoras e cenário)" onClick={() => a.duplicar?.(id)}
+>
             <Copy size={14} />
           </button>
         )}
-        <button className="nodrag" title="Remover cena" onClick={() => a?.remover(id)}
-          style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", padding: 2 }}>
+        <button className="fechar nodrag" title="Remover cena" onClick={() => a?.remover(id)}
+>
           <Trash2 size={14} />
         </button>
       </div>
@@ -167,8 +167,8 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
             <span key={cid} title={p?.base_url ? "âncora de identidade ativa" : "sem imagem-base — só o lock textual"}
               style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--panel2)", color: p?.base_url ? "var(--green, #3fb950)" : "var(--muted)" }}>
               {rotulo}
-              <button onClick={() => a?.delChar?.(id, cid)} title="Tirar da cena"
-                style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontSize: 11, lineHeight: 1 }}>✕</button>
+              <button className="fechar herda" onClick={() => a?.delChar?.(id, cid)} title="Tirar da cena"
+>✕</button>
             </span>
           );
         })}
@@ -196,8 +196,8 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
             <span title={sc.image_url ? "cenário anexado — imagem em uso como âncora" : "cenário anexado — sem imagem, só o nome"}
               style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 10, padding: "1px 6px", borderRadius: 999, background: "var(--panel2)", color: sc.image_url ? "var(--green, #3fb950)" : "var(--muted)" }}>
               📍 {sc.name}
-              <button onClick={() => a?.delScenario?.(id)} title="Tirar o cenário da cena"
-                style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontSize: 11, lineHeight: 1 }}>✕</button>
+              <button className="fechar herda" onClick={() => a?.delScenario?.(id)} title="Tirar o cenário da cena"
+>✕</button>
             </span>
           );
         })()}
@@ -238,27 +238,27 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
         <div className="nodrag" style={{ position: "absolute", right: 6, top: 6, display: "flex", gap: 4 }}>
           {d.imageUrl && (
             <>
-              <button onClick={() => a?.ampliar?.(d.imageUrl!, "image")} title="Ampliar quadro" style={iconBtn}>
+              <button className="sobre-midia q" onClick={() => a?.ampliar?.(d.imageUrl!, "image")} title="Ampliar quadro">
                 <Maximize2 size={13} />
               </button>
               {/* Salva o QUADRO GERADO como Cenário reutilizável na biblioteca (F5) — sem isso, um
                   fundo bom saído aqui morria na cena e nunca dava pra reaproveitar em outro plano. */}
               {a?.salvarCenario && !d.scenarioId && (
-                <button onClick={() => a.salvarCenario?.(id)} title="Salvar este quadro como Cenário reutilizável na biblioteca" style={iconBtn}>
+                <button className="sobre-midia q" onClick={() => a.salvarCenario?.(id)} title="Salvar este quadro como Cenário reutilizável na biblioteca">
                   <MapPinPlus size={13} />
                 </button>
               )}
-              <button onClick={() => set({ imageUrl: undefined })} title="Excluir o quadro (a cena e o texto ficam)" style={iconBtn}>
+              <button className="sobre-midia q" onClick={() => set({ imageUrl: undefined })} title="Excluir o quadro (a cena e o texto ficam)">
                 <ImageOff size={13} />
               </button>
             </>
           )}
           {d.clipUrl && (
             <>
-              <button onClick={() => a?.ampliar?.(d.clipUrl!, "video")} title="Ver o clipe grande" style={iconBtn}>
+              <button className="sobre-midia q" onClick={() => a?.ampliar?.(d.clipUrl!, "video")} title="Ver o clipe grande">
                 <Maximize2 size={13} />
               </button>
-              <button onClick={() => set({ clipUrl: undefined })} title="Excluir o clipe (a cena fica)" style={iconBtn}>
+              <button className="sobre-midia q" onClick={() => set({ clipUrl: undefined })} title="Excluir o clipe (a cena fica)">
                 <VideoOff size={13} />
               </button>
             </>
@@ -335,7 +335,7 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
         {d.audioUrl && (
           <div className="nodrag" style={{ display: "flex", alignItems: "center", gap: 4 }}>
             <audio controls src={d.audioUrl} style={{ flex: 1, height: 30 }} />
-            <button onClick={() => set({ audioUrl: undefined })} title="Excluir a narração (a cena e o texto ficam)" style={iconBtn}>
+            <button className="sobre-midia q" onClick={() => set({ audioUrl: undefined })} title="Excluir a narração (a cena e o texto ficam)">
               <VolumeX size={13} />
             </button>
           </div>

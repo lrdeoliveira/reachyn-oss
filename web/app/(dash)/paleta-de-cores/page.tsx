@@ -73,8 +73,8 @@ function Cartao({ p, onCopiarCor, onCopiarTudo }: {
 
         <div style={{ display: "flex", borderRadius: 8, overflow: "hidden", height: 44 }}>
           {p.colors.map((hex) => (
-            <button key={hex} type="button" onClick={() => onCopiarCor(hex)} title={`Copiar ${hex}`}
-              style={{ flex: 1, background: hex, border: 0, cursor: "pointer" }} />
+            <button className="cor" key={hex} type="button" onClick={() => onCopiarCor(hex)} title={`Copiar ${hex}`}
+              style={{ flex: 1, background: hex }} />
           ))}
         </div>
 

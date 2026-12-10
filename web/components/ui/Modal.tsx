@@ -73,3 +73,18 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
     </div>
   );
 }
+
+/**
+ * Esc fecha. Para as janelas que ainda têm chassi próprio (lightbox, seletor da galeria, editores
+ * sobre a imagem): `aberto` liga e desliga a escuta, e o `onClose` mais recente é sempre o usado.
+ */
+export function useFecharComEsc(onClose: () => void, aberto: boolean = true) {
+  const fechar = useRef(onClose);
+  fechar.current = onClose;
+  useEffect(() => {
+    if (!aberto) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") fechar.current(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [aberto]);
+}

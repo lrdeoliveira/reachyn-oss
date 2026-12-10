@@ -477,8 +477,8 @@ export function EscaletaPanel() {
                     <Stethoscope size={15} style={{ color: "var(--peach)" }} />
                     <b style={{ fontSize: ".9rem" }}>Doutor de Roteiro</b>
                     <span style={{ color: "var(--muted)", fontSize: ".76rem" }}>aponta; quem corrige é você</span>
-                    <button type="button" onClick={() => setDiag(null)} title="Fechar o diagnóstico"
-                      style={{ marginLeft: "auto", background: "none", border: "none", color: "var(--muted)", cursor: "pointer", padding: 2, lineHeight: 0 }}>
+                    <button className="fechar" type="button" onClick={() => setDiag(null)} title="Fechar o diagnóstico"
+                      style={{ marginLeft: "auto" }}>
                       <X size={15} />
                     </button>
                   </div>

@@ -11,7 +11,6 @@ use App\Models\Draft;
 use App\Models\GenModel;
 use App\Models\Prompt;
 use App\Services\UsageService;
-use App\Support\Audit;
 use App\Support\EstiloCatalogo;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
@@ -611,7 +610,21 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public static function maisBaratoComRefs(string $kind, bool $comAncora): ?GenModel
     {
-        $q = GenModel::query()->active()->kind($kind)->orderBy('cost_credits')->orderBy('id');
+        // Escolha AUTOMÁTICA nunca cai nas máquinas locais (2026-12-10): elas custam 0 crédito e por
+        // isso ganhavam sempre o "mais barato", mas ficam desligadas ou lentas, e quem não escolheu
+        // modelo esperava até 20 min. Máquina local só por escolha explícita. No empate de custo
+        // vale a ordem do catálogo (sort_order), que é onde o operador define o padrão.
+        // O padrão declarado ganha de "o mais barato": quem não escolhe modelo recebe o mesmo motor
+        // em todas as telas (GenModel::DEFAULT_T2I / DEFAULT_VIDEO), desde que ele atenda o pedido.
+        $padrao = GenModel::query()->active()->kind($kind)
+            ->where('slug', $kind === 'image' ? GenModel::DEFAULT_T2I : GenModel::DEFAULT_VIDEO)->first();
+        if ($padrao && (! $comAncora || $padrao->refsMax() > 0)) {
+            return $padrao;
+        }
+
+        $q = GenModel::query()->active()->kind($kind)
+            ->whereNotIn('provider', GenModel::PROVEDORES_LOCAIS)
+            ->orderBy('cost_credits')->orderBy('sort_order')->orderBy('id');
         if (! $comAncora) {
             return $q->first();
         }

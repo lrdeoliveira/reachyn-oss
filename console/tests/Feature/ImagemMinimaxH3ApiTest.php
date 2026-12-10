@@ -15,7 +15,7 @@ class ImagemMinimaxH3ApiTest extends TestCase
     {
         // Os modelos H3 continuam no catálogo, mas DESLIGADOS desde 2026-12-09 (o MiniMax saiu do
         // Reachyn); o padrão de imagem passou a ser o gerador do Google.
-        $this->assertSame('img-google-nano2', GenModel::DEFAULT_T2I);
+        $this->assertSame('img-google-nb3', GenModel::DEFAULT_T2I);
         $padrao = GenModel::where('slug', GenModel::DEFAULT_T2I)->firstOrFail();
         $this->assertSame('google', $padrao->provider);
         $this->assertTrue($padrao->is_active);

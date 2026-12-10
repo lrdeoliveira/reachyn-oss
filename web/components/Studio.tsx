@@ -65,6 +65,7 @@ import { MOTION_STRUCTURES, MOTION_DUR_MIN, MOTION_DUR_MAX, parseFrases, telaEst
 import { GRADE_OPTIONS } from "@/lib/effects";
 import { EASYAPPS, easyAppDe, easyAppParams } from "@/lib/easyapps";
 import { emOrdem } from "@/lib/ordem";
+import { useFecharComEsc } from "@/components/ui/Modal";
 // Papéis da referência i2i — o que APROVEITAR de cada imagem. Espelha StudioController::REF_ROLES.
 type RefRole = "identidade" | "composicao" | "estilo";
 const REF_ROLES: [RefRole, string, string][] = [
@@ -205,6 +206,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
   }, []);
   // Compositor de posts (next/og): veste a imagem crua com a identidade da marca.
   const [composeSrc, setComposeSrc] = useState<Media | null>(null);
+  useFecharComEsc(() => { if (!composing) setComposeSrc(null); }, !!composeSrc);
   const [composing, setComposing] = useState(false);
   const [cForm, setCForm] = useState({ format: "feed", kicker: "", titulo: "", subtitulo: "", cta: "" });
   const [cCarousel, setCCarousel] = useState(false); // modo carrossel: cada linha do título = 1 slide
@@ -1488,7 +1490,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
                       {refsExtra.map((rf, i) => (
                         <span key={rf.url} style={{ display: "inline-flex", flexDirection: "column", gap: 4, alignItems: "center", position: "relative" }}>
                           <img src={rf.url} alt={`referência ${i + 2}`} style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
-                          <button type="button" onClick={() => setRefsExtra((c) => c.filter((x) => x.url !== rf.url))} title="Remover" style={{ position: "absolute", top: -5, right: -5, width: 18, height: 18, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.75)", color: "#fff", cursor: "pointer", fontSize: ".62rem", lineHeight: "18px", padding: 0 }}>✕</button>
+                          <button className="sobre-midia sm" type="button" onClick={() => setRefsExtra((c) => c.filter((x) => x.url !== rf.url))} title="Remover" style={{ position: "absolute", top: -5, right: -5 }}>✕</button>
                           <select value={rf.role} onChange={(e) => setRefsExtra((c) => c.map((x) => x.url === rf.url ? { ...x, role: e.target.value as RefRole } : x))} style={{ ...sel, width: "auto", height: 26, padding: "0 22px 0 7px", fontSize: ".68rem", backgroundPosition: "right 6px center" }} title={REF_ROLES.find(([v]) => v === rf.role)?.[2]}>
                             {REF_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                           </select>
@@ -2241,8 +2243,8 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
                   <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                     <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>Na fila ({motionFila.length}):</span>
                     {motionFila.map((u, i) => (
-                      <button key={u + i} type="button" onClick={() => setMotionFila((f) => f.filter((_, j) => j !== i))}
-                        title="Tirar da fila" style={{ padding: 0, border: "1px solid var(--line2)", borderRadius: 6, background: "none", cursor: "pointer" }}>
+                      <button className="miniatura" key={u + i} type="button" onClick={() => setMotionFila((f) => f.filter((_, j) => j !== i))}
+                        title="Tirar da fila" style={{ borderRadius: 6 }}>
                         <img src={u} alt="" style={{ height: 44, display: "block", borderRadius: 5 }} />
                       </button>
                     ))}
@@ -2375,7 +2377,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
             {media.length === 0 && <span className="txt" style={{ gridColumn: "1 / -1", color: "var(--muted)" }}>Nenhuma mídia. Gere com IA acima, ou use &quot;+ Arquivar&quot; pra subir um arquivo pronto.</span>}
             {media.filter((m) => tipoDaSecao(secao, m.kind)).filter((m) => { if (!galleryFilter) return true; const ns = mediaNetsOf(m); return ns.length === 0 || ns.includes(galleryFilter); }).map((m) => (
               <div key={m.id} style={{ ...card, padding: 8, position: "relative" }}>
-                <button onClick={() => excluirMidia(m.id)} title="Excluir" style={{ position: "absolute", top: 6, right: 6, width: 26, height: 26, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.6)", color: "#fff", cursor: "pointer", fontWeight: 700, zIndex: 5 }}>✕</button>
+                <button className="sobre-midia" onClick={() => excluirMidia(m.id)} title="Excluir" style={{ position: "absolute", top: 6, right: 6, zIndex: 5 }}>✕</button>
                 {m.kind === "image" ? <img src={m.url} alt="" style={{ width: "100%", borderRadius: 8, display: "block" }} /> : m.kind === "audio" ? <audio src={m.url} controls style={{ width: "100%", marginTop: 26 }} /> : <video src={m.url} controls preload="metadata" style={{ width: "100%", borderRadius: 8 }} />}
                 {m.style && <div style={{ textAlign: "center", fontSize: ".72rem", color: "var(--muted)", marginTop: 5 }}>{STYLE_LABELS[m.style] || imageStyleLabel(m.style)}</div>}
                 {/* Badge de destino: redes a que esta mídia se destina (ou "todas") */}
@@ -2517,11 +2519,8 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
                       const active = p === cur;
                       const hasText = !!(texts[p] && texts[p].trim());
                       return (
-                        <button key={p} onClick={() => setPreviewNet(p)} title={"Editar " + p}
-                          style={{ padding: "5px 12px", borderRadius: 16, fontSize: ".8rem", cursor: "pointer", textTransform: "capitalize", fontWeight: active ? 700 : 400,
-                            border: "1px solid " + (NET[p]?.color || "var(--line)"),
-                            background: active ? (NET[p]?.color || "var(--line)") : (NET[p]?.color || "var(--line)") + "22",
-                            color: active ? "#fff" : "var(--text)" }}>
+                        <button className={active ? "rede on" : "rede"} key={p} onClick={() => setPreviewNet(p)} title={"Editar " + p}
+                          style={{ ["--rede" as string]: NET[p]?.color || "var(--line)" }}>
                           {hasText ? "● " : ""}{p}
                         </button>
                       );

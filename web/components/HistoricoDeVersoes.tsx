@@ -74,8 +74,8 @@ export function HistoricoDeVersoes({ tipo, id, campo, onRestaurado }: {
             title={`Voltar pra esta versão${v.model ? ` (${v.model})` : ""}`}
             style={{ width: 46, height: 46, objectFit: "cover", borderRadius: 6, cursor: busy ? "wait" : "pointer", border: "1px solid var(--line2)", display: "block" }} />
           <RotateCcw size={11} style={{ position: "absolute", bottom: 2, left: 2, color: "#fff", filter: "drop-shadow(0 1px 2px rgba(0,0,0,.9))", pointerEvents: "none" }} />
-          <button type="button" onClick={() => void esquecer(v)} title="Tirar do histórico (o arquivo continua no storage)"
-            style={{ position: "absolute", top: -5, right: -5, width: 16, height: 16, borderRadius: "50%", border: "none", background: "var(--bg2)", color: "var(--muted)", cursor: "pointer", display: "grid", placeItems: "center", padding: 0 }}>
+          <button className="sobre-midia sm" type="button" onClick={() => void esquecer(v)} title="Tirar do histórico (o arquivo continua no storage)"
+            style={{ position: "absolute", top: -5, right: -5 }}>
             <X size={9} />
           </button>
         </span>

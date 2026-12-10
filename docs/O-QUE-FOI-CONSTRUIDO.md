@@ -70,6 +70,7 @@ Cancelar:
 - A cota usada pela tarefa cancelada volta.
 - Para o operador, o cancelamento também manda o engine interromper o servidor ComfyUI configurado em `COMFY_URL` (`POST /v1/comfy/interrupt`), se houver um.
 - Uma geração nova enviada depois do cancelamento roda normalmente.
+- Todos os modais fecham com Esc (`useFecharComEsc`, em `web/components/ui/Modal.tsx`).
 
 ## 6. Multi-tenant e isolamento (RLS)
 
@@ -93,6 +94,7 @@ A publicação usa um conector social externo (Zernio). Veja `docs/PUBLICACAO-ZE
 
 - `/api` exige token (Sanctum). O engine não publica porta; só o console o chama, na rede interna do compose.
 - Chaves de provedores ficam cifradas no banco (`provider_keys`) ou no `.env`. O compose falha ao subir se faltarem `POSTGRES_PASSWORD`, `S3_KEY`, `S3_SECRET`, `FFMPEG_SERVICE_TOKEN` e `CAPTION_SERVICE_TOKEN`.
+- O token de integração (permissão `mcp`) só vale nas ferramentas MCP: `/api/*` recusa token pessoal sem a permissão `studio` (middleware `SoTokenDoApp`).
 - Limites de taxa nas rotas sensíveis (autenticação, cancelamento, publicação, conexão).
 - Não há senha ou usuário padrão. O primeiro operador só é criado se você definir `SEED_OPERATOR_EMAIL` e `SEED_OPERATOR_PASSWORD`.
 
@@ -102,6 +104,7 @@ A publicação usa um conector social externo (Zernio). Veja `docs/PUBLICACAO-ZE
 |---|---|---|
 | Console | `cd console && php artisan test` | Feature e unit (PHPUnit): isolamento de tenant, cota, publicação, cancelamento, catálogo de modelos, conexões. |
 | Engine | `cd engine && go test ./...` | Roteamento por provedor, parsing de respostas, jobs de mídia, chaves. |
+| Console (jornada) | `php artisan test --filter=JornadaGerarVideoTest` | Pede um vídeo sem escolher modelo e confere que o clipe chega ao rascunho e à galeria. |
 | Web | `cd web && npx tsc --noEmit && npx vitest run` | Tipos e testes de componentes, hooks, bibliotecas e o padrão de interface. |
 | ffmpeg-service | `media/ffmpeg-service/test_server.py` | Servidor de montagem. |
 

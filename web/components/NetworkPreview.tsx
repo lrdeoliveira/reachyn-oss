@@ -114,8 +114,8 @@ export function NetworkPreview({ platform, text, medias = [], videoMeta = false 
                 : <video src={cur.url} controls style={{ width: "100%", borderRadius: 8, display: "block" }} />}
             {medias.length > 1 && (
               <>
-                <button type="button" onClick={() => setIdx(pos - 1)} aria-label="Mídia anterior" style={{ position: "absolute", top: "50%", left: 6, transform: "translateY(-50%)", width: 30, height: 30, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.55)", color: "#fff", cursor: "pointer", fontSize: "1.1rem", lineHeight: 1 }}>‹</button>
-                <button type="button" onClick={() => setIdx(pos + 1)} aria-label="Próxima mídia" style={{ position: "absolute", top: "50%", right: 6, transform: "translateY(-50%)", width: 30, height: 30, borderRadius: "50%", border: 0, background: "rgba(0,0,0,.55)", color: "#fff", cursor: "pointer", fontSize: "1.1rem", lineHeight: 1 }}>›</button>
+                <button className="sobre-midia" type="button" onClick={() => setIdx(pos - 1)} aria-label="Mídia anterior" style={{ position: "absolute", top: "50%", left: 6, transform: "translateY(-50%)", fontSize: "1.1rem" }}>‹</button>
+                <button className="sobre-midia" type="button" onClick={() => setIdx(pos + 1)} aria-label="Próxima mídia" style={{ position: "absolute", top: "50%", right: 6, transform: "translateY(-50%)", fontSize: "1.1rem" }}>›</button>
                 <span style={{ position: "absolute", bottom: 8, right: 8, background: "rgba(0,0,0,.6)", color: "#fff", fontSize: ".7rem", padding: "2px 7px", borderRadius: 10 }}>{pos + 1}/{medias.length}</span>
               </>
             )}
@@ -147,11 +147,8 @@ export function NetworkPreviewTabs({
           const on = cur === p;
           const hasText = !!(texts[p] && texts[p].trim());
           return (
-            <button key={p} onClick={() => onActive(p)}
-              style={{ padding: "5px 12px", borderRadius: 16, fontSize: ".8rem", cursor: "pointer", textTransform: "capitalize", fontWeight: on ? 700 : 400,
-                border: "1px solid " + (NET[p]?.color ?? "var(--line)"),
-                background: on ? (NET[p]?.color ?? "var(--line)") : (NET[p]?.color ?? "var(--line)") + "22",
-                color: on ? "#fff" : "var(--text)" }}>
+            <button className={on ? "rede on" : "rede"} key={p} onClick={() => onActive(p)}
+              style={{ ["--rede" as string]: NET[p]?.color ?? "var(--line)" }}>
               {hasText ? "● " : ""}{netName(p)}
             </button>
           );
