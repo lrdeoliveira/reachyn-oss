@@ -328,8 +328,8 @@ export default function TresDPage() {
 
       {assets.length === 0 && (
         <p style={capText}>
-          Nenhum personagem ou elemento ainda — crie em <a href="/personagens" style={{ color: "var(--text)" }}>Personagens</a>{" "}
-          ou <a href="/elementos" style={{ color: "var(--text)" }}>Elementos</a> e volte aqui pra dar corpo 3D a eles. 🧊
+          Nenhum personagem ou elemento ainda — crie em <a href="/biblioteca?sec=personagens" style={{ color: "var(--text)" }}>Personagens</a>{" "}
+          ou <a href="/biblioteca?sec=elementos" style={{ color: "var(--text)" }}>Elementos</a> e volte aqui pra dar corpo 3D a eles. 🧊
         </p>
       )}
 

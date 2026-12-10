@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Storage;
  * @property array<array-key,mixed>|null $story
  * @property array<array-key,mixed>|null $film
  * @property array<array-key,mixed>|null $carousel
+ * @property array<array-key,mixed>|null $pacote
  * @property Carbon|null $scheduled_at
  * @property Carbon|null $arquivado_em
  */
@@ -36,7 +37,7 @@ class Draft extends Model
     protected $fillable = [
         'tenant_id', 'keyword', 'research', 'texts', 'texts_meta', 'media',
         'image_url', 'video_url', 'image_prompt', 'status', 'publish', 'story', 'film', 'carousel',
-        'scheduled_at', 'arquivado_em',
+        'scheduled_at', 'arquivado_em', 'pacote',
     ];
 
     protected function casts(): array
@@ -50,6 +51,7 @@ class Draft extends Model
             'story' => 'array',
             'film' => 'array',
             'carousel' => 'array',
+            'pacote' => 'array', // 📦 pacote de publicação editado (ver App\Support\PacotePublicacao)
             'scheduled_at' => 'datetime',
             'arquivado_em' => 'datetime',
         ];

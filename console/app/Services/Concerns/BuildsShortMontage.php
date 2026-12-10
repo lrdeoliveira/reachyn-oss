@@ -2,11 +2,16 @@
 
 namespace App\Services\Concerns;
 
+use App\Http\Controllers\Api\PronunciaController;
 use App\Http\Controllers\Api\StudioController;
 use App\Models\GenModel;
+use App\Models\Profile;
+use App\Models\Pronuncia;
 use App\Models\Tenant;
 use App\Support\GenPayload;
 use App\Support\Networks;
+use App\Support\TextoFalado;
+use App\Support\VelocidadeNarracao;
 use Illuminate\Http\Request;
 
 /**
@@ -69,7 +74,13 @@ trait BuildsShortMontage
      * Monta o payload COMPLETO do /v1/storyvideo a partir dos beats já construídos (cada beat:
      * video_url|image_url + script [+ sfx/vfx]) e do request (efeitos, legenda, sync, música…).
      * Retorna [payload, fxCount (efeitos COBRÁVEIS — o caller reserva no bucket 'effect'),
-     * platforms (redes-alvo do item da galeria)].
+     * platforms (redes-alvo do item da galeria), avisosVoz (o que conferir no texto falado)].
+     *
+     * 🗣️ VOZ DO CANAL (live do Antares, 2026-12-10): cada beat leva, além do `script` (legenda e
+     * post, grafia original), o `say` (o que a voz fala: dicionário de pronúncia do perfil +
+     * números por extenso) e o `say_map` (pares [exibido, falado]) — o serviço de mídia usa os
+     * pares para pôr a grafia original na legenda no tempo exato em que a voz falou o trecho.
+     * E `ttsSpeed` = velocidade por formato (curto 1,15× / longo 1,0×, ajustável por perfil).
      */
     private function buildShortMontage(Request $r, Tenant $t, array $beats, string $lang, ?string $aspectDefault = null, string $voiceFallback = ''): array
     {
@@ -85,6 +96,9 @@ trait BuildsShortMontage
         foreach ($beats as $i => $b) { // transição de saída viaja NO beat (engine repassa ao serviço)
             $beats[$i]['transition'] = $transPayload['transitionCuts'][$i] ?? '';
         }
+        $aspect = $r->filled('aspect') ? ($r->input('aspect') === '16:9' ? '16:9' : '9:16') : ($aspectDefault ?: '9:16');
+        $perfil = $this->perfilDaVoz($r, $t);
+        [$beats, $avisosVoz] = TextoFalado::nosBeats($beats, Pronuncia::dicionario($t->id, $perfil?->id), $lang);
         // Redes-alvo do Short — gravadas no item da galeria para o publish seletivo por rede.
         $platforms = Networks::only($r->input('platforms', []));
         // Modelo/qualidade da NARRAÇÃO (tier `audioQuality` do request): mesmo catálogo do preview
@@ -98,7 +112,8 @@ trait BuildsShortMontage
             'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
             'musicPrompt' => mb_substr((string) $r->input('musicPrompt', ''), 0, 300), // estilo da trilha (vazio = default)
             'sungNarration' => filter_var($r->input('sungNarration', false), FILTER_VALIDATE_BOOLEAN), // a voz CANTA o roteiro (letra = script)
-            'aspect' => $r->filled('aspect') ? ($r->input('aspect') === '16:9' ? '16:9' : '9:16') : ($aspectDefault ?: '9:16'),
+            'aspect' => $aspect,
+            'ttsSpeed' => VelocidadeNarracao::para($aspect, $perfil), // short mais rápido que o longo
             // Sincronismo (ajustes finos, clamps server-side): atraso da narração dentro de cada
             // cena (0..2s) + deslocamento extra da legenda relativo ao áudio (-1..+1s).
             'audioDelay' => min(max((float) $r->input('audioDelay', 0), 0.0), 2.0),
@@ -116,6 +131,14 @@ trait BuildsShortMontage
             'transitionDur' => $transPayload['transitionDur'],
         ], $this->ttsParams($r, $am, $aq), StudioController::subtitleStyleFrom($r)); // estilo da legenda (allowlist + clamps)
 
-        return [$payload, $fxCount, $platforms];
+        return [$payload, $fxCount, $platforms, $avisosVoz];
+    }
+
+    /** Perfil cuja voz vale (request `profileId` da marca; senão o perfil padrão da marca). */
+    private function perfilDaVoz(Request $r, Tenant $t): ?Profile
+    {
+        $id = (int) $r->input('profileId');
+
+        return ($id > 0 ? Profile::where('tenant_id', $t->id)->find($id) : null) ?? PronunciaController::perfilPadrao($t);
     }
 }

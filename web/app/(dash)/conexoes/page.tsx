@@ -3,6 +3,7 @@
 import { sfetch } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
+import { CanalDoPerfil } from "@/components/CanalDoPerfil";
 
 // A seção "Blog & outros" (conexão por chave — só WordPress) saiu em 2026-07-29: o produto não
 // publica mais em blog, não havia nenhuma conexão salva, e o formulário guardava credencial sem
@@ -204,6 +205,8 @@ export default function ConexoesPage() {
           ) : (
             <div><button className="btn edit sm" style={{ width: "auto", display: "inline-block" }} onClick={() => { setAddNet(prof.id); setNetSel(""); }}>+ Adicionar rede</button></div>
           )}
+          {/* 📺 Arquivo do canal: link da descrição, horários do lote, regras da checagem e backlog de temas. */}
+          <CanalDoPerfil profileId={prof.id} />
         </section>
       ))}
 

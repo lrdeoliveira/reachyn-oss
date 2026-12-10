@@ -21,6 +21,7 @@ use App\Support\Networks;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * 🎬 ESTÚDIO DE ANIMAÇÃO — API do wizard "roteiro → desenho pronto" (aba /animacao do web).
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\DB;
  */
 class AnimationController extends Controller
 {
+    use Concerns\CobraTextoDeIA;
     use ResolvesTextModel;
 
     public function __construct(private UsageService $usage, private AnimationFlow $flow) {}
@@ -673,18 +675,22 @@ class AnimationController extends Controller
         // Aqui o projeto ainda não existe (estrutura vem ANTES do create), então o modelo sai do
         // request + plano do tenant — mesma fonte usada nos outros call sites de texto.
         $tm = $this->textModelFor($r, $t->plan);
-        $res = EngineClient::make(120)
-            ->post('/v1/storystructure', [
-                'theme' => $theme,
-                'lang' => $lang,
-                'persona' => StudioController::textPersona($r, $t),
-                'gen_lines' => $this->textGenLines($tm),
-            ]);
-        if (! $res->successful()) {
-            return response()->json(['ok' => false, 'error' => 'não foi possível montar a estrutura agora'], 502);
-        }
 
-        return response()->json(['ok' => true, 'structure' => StudioController::sanitizeStructure($res->json())]);
+        return $this->cobrandoTexto($t, 'padrao', $tm, function () use ($r, $t, $tm, $theme, $lang) {
+            $res = EngineClient::make(120)
+                ->post('/v1/storystructure', [
+                    'theme' => $theme,
+                    'lang' => $lang,
+                    'persona' => StudioController::textPersona($r, $t),
+                    'gen_lines' => $this->textGenLines($tm),
+                ]);
+            if (! $res->successful()) {
+                return response()->json(['ok' => false, 'error' => 'não foi possível montar a estrutura agora'], 502);
+            }
+            $this->ajustaSeReserva($t, $tm, $res);
+
+            return response()->json(['ok' => true, 'structure' => StudioController::sanitizeStructure($res->json())]);
+        });
     }
 
     /** POST /api/animation/{id}/frame-variations { index, count? } — 🎲 N candidatas do keyframe
@@ -787,18 +793,23 @@ class AnimationController extends Controller
         }
         // Idem: `gen_lines` é aceito em /v1/storyreview e nunca era enviado — o script doctor
         // rodava no modelo default do engine, à revelia do seletor de texto.
-        $res = EngineClient::make(120)
-            ->post('/v1/storyreview', [
-                'theme' => $p->title !== '' ? $p->title : mb_substr($p->script, 0, 200),
-                'lang' => $p->lang,
-                'scenes' => $scenes,
-                'gen_lines' => $this->textGenLines($this->textModelFor($r, $t->plan)),
-            ]);
-        if (! $res->successful()) {
-            return response()->json(['ok' => false, 'error' => 'não foi possível revisar agora'], 502);
-        }
+        $tm = $this->textModelFor($r, $t->plan);
 
-        return response()->json(['ok' => true, 'overall' => (string) $res->json('overall'), 'notes' => (array) $res->json('notes')]);
+        return $this->cobrandoTexto($t, 'padrao', $tm, function () use ($t, $tm, $p, $scenes) {
+            $res = EngineClient::make(120)
+                ->post('/v1/storyreview', [
+                    'theme' => $p->title !== '' ? $p->title : mb_substr($p->script, 0, 200),
+                    'lang' => $p->lang,
+                    'scenes' => $scenes,
+                    'gen_lines' => $this->textGenLines($tm),
+                ]);
+            if (! $res->successful()) {
+                return response()->json(['ok' => false, 'error' => 'não foi possível revisar agora'], 502);
+            }
+            $this->ajustaSeReserva($t, $tm, $res);
+
+            return response()->json(['ok' => true, 'overall' => (string) $res->json('overall'), 'notes' => (array) $res->json('notes')]);
+        });
     }
 
     /** Seções regeneráveis do plano (paridade com o Filme; espelha filmSectionField do engine):
@@ -1114,8 +1125,8 @@ class AnimationController extends Controller
             }
         }
 
-        $cleanNarration = implode("\n\n", array_map(fn($sc) => trim((string) ($sc['voiceover'] ?? '')), $storyboard));
-        $musicPrompt = $p->music_prompt ?: "cinematic historical documentary soundtrack, slow dramatic tension, orchestral strings, solemn brass, atmospheric, no lyrics";
+        $cleanNarration = implode("\n\n", array_map(fn ($sc) => trim((string) ($sc['voiceover'] ?? '')), $storyboard));
+        $musicPrompt = $p->music_prompt ?: 'cinematic historical documentary soundtrack, slow dramatic tension, orchestral strings, solemn brass, atmospheric, no lyrics';
 
         return response()->json([
             'ok' => true,
@@ -1133,7 +1144,7 @@ class AnimationController extends Controller
                 'flow_agent_step_1' => 'Cole o bloco de imagens no Agente do Google Flow para gerar todas as imagens em lote.',
                 'flow_agent_step_2' => 'Cole o bloco de vídeos no Agente para animar todas as imagens com Omni Flash (10s).',
                 'flow_agent_step_3' => 'Crie uma coleção com o nome do projeto no Flow e baixe o arquivo .zip.',
-                'reachyn_step_4' => 'Faça o upload do .zip no Reachyn em POST /api/animation/' . $p->id . '/import-collection para vincular todos os clipes de uma vez.',
+                'reachyn_step_4' => 'Faça o upload do .zip no Reachyn em POST /api/animation/'.$p->id.'/import-collection para vincular todos os clipes de uma vez.',
             ],
         ]);
     }
@@ -1162,7 +1173,7 @@ class AnimationController extends Controller
         $importedImages = [];
 
         if ($ext === 'zip' || $file->getClientOriginalExtension() === 'zip') {
-            $zip = new \ZipArchive();
+            $zip = new \ZipArchive;
             $res = $zip->open($file->getRealPath());
             if ($res !== true) {
                 return response()->json(['ok' => false, 'error' => 'Não foi possível descompactar o arquivo .zip.'], 422);
@@ -1197,7 +1208,7 @@ class AnimationController extends Controller
             // Ordenação natural pelo nome do arquivo (001.mp4, 002.mp4, etc.)
             natcasesort($entradas);
 
-            $disco = \Illuminate\Support\Facades\Storage::disk('media');
+            $disco = Storage::disk('media');
             foreach ($entradas as $i => $nome) {
                 $fExt = strtolower(pathinfo($nome, PATHINFO_EXTENSION));
                 $ehVideo = in_array($fExt, ['mp4', 'mov', 'webm'], true);
@@ -1205,7 +1216,7 @@ class AnimationController extends Controller
                 if (! is_resource($fluxo)) {
                     continue;
                 }
-                $name = 'reachyn/uploads/' . ($ehVideo ? 'video_' : 'image_') . (int) (microtime(true) * 1000) . '-' . bin2hex(random_bytes(3)) . '.' . $fExt;
+                $name = 'reachyn/uploads/'.($ehVideo ? 'video_' : 'image_').(int) (microtime(true) * 1000).'-'.bin2hex(random_bytes(3)).'.'.$fExt;
                 $disco->put($name, $fluxo, 'public');
                 if (is_resource($fluxo)) {
                     fclose($fluxo);

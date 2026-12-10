@@ -151,7 +151,7 @@ class GenerateModelSheetJob implements ShouldQueue
                 app(Notifier::class)->send(
                     $org,
                     'generation_ready',
-                    new GenerationReady('O model sheet de "'.mb_substr($c->name, 0, 60).'"', rtrim((string) config('services.studio.url'), '/').'/personagens'),
+                    new GenerationReady('O model sheet de "'.mb_substr($c->name, 0, 60).'"', rtrim((string) config('services.studio.url'), '/').'/biblioteca?sec=personagens'),
                     'generation_ready:sheet:'.$c->id,
                     86400,
                 );

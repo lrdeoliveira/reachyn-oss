@@ -2,13 +2,16 @@
 
 namespace App\Jobs;
 
+use App\Http\Controllers\Api\PronunciaController;
 use App\Http\Controllers\Api\StudioController;
 use App\Jobs\Concerns\CancelavelPeloUsuario;
 use App\Models\Draft;
+use App\Models\Pronuncia;
 use App\Models\Tenant;
 use App\Services\UsageService;
 use App\Support\Composer;
 use App\Support\EngineClient;
+use App\Support\TextoFalado;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -82,6 +85,9 @@ class GenerateCarouselVideoJob implements ShouldQueue
 
             return;
         }
+
+        // 🗣️ Voz do canal: a fala recebe dicionário + números por extenso; o slide segue com o texto.
+        [$beats] = TextoFalado::nosBeats($beats, Pronuncia::dicionario($t->id, PronunciaController::perfilPadrao($t)?->id), (string) ($this->montagem['lang'] ?? 'pt-BR'));
 
         $payload = array_merge($this->montagem, [
             'beats' => $beats,

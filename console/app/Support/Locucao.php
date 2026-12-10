@@ -30,8 +30,13 @@ class Locucao
     /** Folga aceita antes de considerar que a fala não cabe (segundos). */
     public const FOLGA = 0.5;
 
-    /** Segundos que esta narração leva falada. 0 quando não há texto. */
-    public static function segundos(string $texto): float
+    /**
+     * Segundos que esta narração leva falada. 0 quando não há texto.
+     *
+     * `$velocidade` = a da voz (VelocidadeNarracao; 1,15× no short): a régua foi medida a 1,0×,
+     * então a fala dura `régua / velocidade`. 1,0 (padrão) mantém a conta histórica.
+     */
+    public static function segundos(string $texto, float $velocidade = 1.0): float
     {
         $t = trim($texto);
         if ($t === '') {
@@ -42,13 +47,13 @@ class Locucao
         return max(
             mb_strlen($t) / self::CHARS_POR_SEGUNDO,
             $palavras / self::PALAVRAS_POR_SEGUNDO,
-        );
+        ) / ($velocidade > 0 ? $velocidade : 1.0);
     }
 
     /** A fala cabe num clipe de `$duracao` segundos? Sem texto = cabe. */
-    public static function cabe(string $texto, float $duracao): bool
+    public static function cabe(string $texto, float $duracao, float $velocidade = 1.0): bool
     {
-        $fala = self::segundos($texto);
+        $fala = self::segundos($texto, $velocidade);
 
         return $fala <= 0 || $duracao <= 0 || $fala <= $duracao + self::FOLGA;
     }
@@ -60,12 +65,12 @@ class Locucao
      * Havendo uma que comporte a fala, o aviso aponta ELA; não havendo, diz quantas palavras
      * cabem, porque aí a saída é editar o texto ou quebrar a cena em duas.
      */
-    public static function aviso(string $texto, float $duracao, array $duracoes = [5, 10]): string
+    public static function aviso(string $texto, float $duracao, array $duracoes = [5, 10], float $velocidade = 1.0): string
     {
-        if (self::cabe($texto, $duracao)) {
+        if (self::cabe($texto, $duracao, $velocidade)) {
             return '';
         }
-        $fala = self::segundos($texto);
+        $fala = self::segundos($texto, $velocidade);
         $maiores = array_values(array_filter($duracoes, fn ($d) => (float) $d > $duracao && $fala <= (float) $d + self::FOLGA));
         sort($maiores);
         $seg = (int) round($fala);
@@ -74,6 +79,6 @@ class Locucao
         return $maiores !== []
             ? "Fala de ~{$seg}s num clipe de {$dur}s — use {$maiores[0]}s, ou a cena vai esticar."
             : "Fala de ~{$seg}s num clipe de {$dur}s: a cena estica e o fim congela. Corte para ~"
-                .(int) round($duracao * self::PALAVRAS_POR_SEGUNDO).' palavras ou divida em duas cenas.';
+                .(int) round($duracao * self::PALAVRAS_POR_SEGUNDO * $velocidade).' palavras ou divida em duas cenas.';
     }
 }

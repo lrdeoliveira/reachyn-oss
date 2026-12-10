@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useJobs } from "@/lib/jobs";
 import { EstiloLegenda, useEstiloLegenda, legendaPayload } from "@/components/EstiloLegenda";
+import { GalleryPicker } from "@/components/GalleryPicker";
 import { DRAFT_KEY, dropzone, lbl, parseSRT, rotuloVoz, sel, ta, tetoChars, type Voz } from "@/components/video/VideoStudio";
 
 export function MontadorClipes() {
@@ -44,6 +45,13 @@ export function MontadorClipes() {
   const [montLegenda, setMontLegenda] = useState(false);
   // Roteiro colado de uma vez, distribuído por cena (TXT linha a linha ou SRT).
   const [montRoteiro, setMontRoteiro] = useState("");
+  // 🖼️ CAPA nos primeiros quadros (2026-12-10): a imagem escolhida ocupa os ~5 primeiros quadros
+  // do arquivo final — é o que Instagram e WhatsApp mostram como miniatura. Áudio e legenda não
+  // se mexem. `capaQuadros` null = padrão do formato (ligada no 9:16, desligada no 16:9).
+  const [capaUrl, setCapaUrl] = useState("");
+  const [capaQuadros, setCapaQuadros] = useState<boolean | null>(null);
+  const [escolhendoCapa, setEscolhendoCapa] = useState(false);
+  const capaLigada = capaQuadros ?? montAspect === "9:16";
   // 🖐️ DRAG-AND-DROP (V2): índice do clipe sendo arrastado. HTML5 drag events puros — o projeto
   // não usa lib de DnD e uma dependência pra reordenar uma lista curta não se paga. Os botões
   // ↑/↓ continuam como fallback de acessibilidade (drag não funciona por teclado).
@@ -172,6 +180,7 @@ export function MontadorClipes() {
                 ...(montLegenda ? { subtitles: true, ...legendaPayload(estiloLegenda) } : {}),
               }
             : {}),
+          ...(capaUrl ? { coverUrl: capaUrl, coverFirstFrames: capaLigada } : {}),
         }),
       });
       const d = await r.json();
@@ -304,6 +313,32 @@ export function MontadorClipes() {
           {montando ? "Montando…" : "🎬 Montar"}
         </button>
       </div>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        {capaUrl
+          // eslint-disable-next-line @next/next/no-img-element -- miniatura do nosso storage, sem otimizador
+          ? <img src={capaUrl} alt="Capa escolhida" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 6, border: "1px solid var(--line)" }} />
+          : null}
+        <button className="btn edit sm" type="button" disabled={anyBusy} onClick={() => setEscolhendoCapa(true)}
+          title="Imagem da Galeria que vira a miniatura do vídeo no Instagram e no WhatsApp.">
+          {capaUrl ? "🖼️ Trocar capa" : "🖼️ Escolher capa"}
+        </button>
+        {capaUrl && (
+          <>
+            <label className="txt" title="Coloca a capa nos ~5 primeiros quadros do vídeo (0,2 s). O áudio e a legenda não se mexem."
+              style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer" }}>
+              <input type="checkbox" checked={capaLigada} onChange={(e) => setCapaQuadros(e.target.checked)} /> Capa nos primeiros quadros
+            </label>
+            <button className="btn no xs" type="button" disabled={anyBusy} onClick={() => { setCapaUrl(""); setCapaQuadros(null); }}>Tirar capa</button>
+          </>
+        )}
+        {!capaUrl && (
+          <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>Sem capa, o vídeo sai como está.</span>
+        )}
+      </div>
+      {escolhendoCapa && (
+        <GalleryPicker kind="image" onClose={() => setEscolhendoCapa(false)}
+          onPick={(url) => { setCapaUrl(url); setEscolhendoCapa(false); }} />
+      )}
       {montNarracao && vozes.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <label className="txt" style={lbl}>Narrador</label>

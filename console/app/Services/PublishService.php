@@ -771,9 +771,13 @@ class PublishService
 
                 continue;
             }
-            // 🎯 Título do YouTube: o escolhido no envio; vazio = a palavra-chave, como sempre foi.
+            // 🎯 Título do YouTube: o escolhido no envio; vazio = o escolhido no pacote de
+            // publicação (ver PacotePublicacao); vazio também = a palavra-chave, como sempre foi.
             $title = $platform === 'youtube'
-                ? TituloScore::paraYoutube((string) ($d->publish['youtube_title'] ?? ''), (string) $d->keyword)
+                ? TituloScore::paraYoutube(
+                    trim((string) ($d->publish['youtube_title'] ?? '')) ?: (string) ($d->pacote['titulo_escolhido'] ?? ''),
+                    (string) $d->keyword,
+                )
                 : null;
             // 👽 REDDIT: alvo (comunidade r/ ou perfil u/), título e formato do post. Ver
             // redditPlatformData — é lá que mora o porquê de `forceSelf`. O snapshot guarda o

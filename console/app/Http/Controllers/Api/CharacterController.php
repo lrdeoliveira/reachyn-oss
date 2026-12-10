@@ -33,6 +33,7 @@ use Illuminate\Support\Facades\Http;
  */
 class CharacterController extends Controller implements HasMiddleware
 {
+    use Concerns\CobraTextoDeIA;
     use ResolvesTextModel;
 
     // Modelo (gen_models.slug) FIXO por operação no personagem — a base é t2i, sheet/edit são i2i.
@@ -229,22 +230,27 @@ class CharacterController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => "Persona '{$data['persona']}' não encontrada na aba Prompts."], 404);
         }
 
-        $res = $this->engine()->timeout(150)->post('/v1/chat', [
-            'system' => (string) $persona->content,
-            'message' => trim($data['message']),
-            'json' => (bool) ($data['json'] ?? false),
-            // 4000, não o default 2000: a ficha do Arquiteto (desejo/conflito/antagonista/físico/
-            // psicológico/arco) passa folgado dos 2000 e voltava CORTADA — JSON truncado não
-            // parseia, e o botão dizia "respondeu fora do formato" sem que o modelo tivesse errado.
-            'maxTokens' => 4000,
-            'gen_lines' => $this->textGenLines($this->textModelFor($r, $t->plan ?? null)),
-        ]);
-        $text = trim((string) $res->json('text'));
-        if (! $res->successful() || $text === '') {
-            return response()->json(['ok' => false, 'error' => 'A persona não respondeu.'], 502);
-        }
+        $tm = $this->textModelFor($r, $t->plan ?? null);
 
-        return response()->json(['ok' => true, 'text' => $text, 'persona' => $persona->title]);
+        return $this->cobrandoTexto($t, 'padrao', $tm, function () use ($t, $tm, $persona, $data) {
+            $res = $this->engine()->timeout(150)->post('/v1/chat', [
+                'system' => (string) $persona->content,
+                'message' => trim($data['message']),
+                'json' => (bool) ($data['json'] ?? false),
+                // 4000, não o default 2000: a ficha do Arquiteto (desejo/conflito/antagonista/físico/
+                // psicológico/arco) passa folgado dos 2000 e voltava CORTADA — JSON truncado não
+                // parseia, e o botão dizia "respondeu fora do formato" sem que o modelo tivesse errado.
+                'maxTokens' => 4000,
+                'gen_lines' => $this->textGenLines($tm),
+            ]);
+            $text = trim((string) $res->json('text'));
+            if (! $res->successful() || $text === '') {
+                return response()->json(['ok' => false, 'error' => 'A persona não respondeu.'], 502);
+            }
+            $this->ajustaSeReserva($t, $tm, $res);
+
+            return response()->json(['ok' => true, 'text' => $text, 'persona' => $persona->title]);
+        });
     }
 
     /**

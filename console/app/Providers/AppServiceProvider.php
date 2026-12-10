@@ -9,9 +9,12 @@ use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
@@ -22,7 +25,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        // Pós-login do painel cliente → Studio (/pesquisar), não o painel Filament /app.
+        // Pós-login do painel cliente → Studio (raiz /, a Pesquisa), não o painel Filament /app.
         $this->app->bind(
             \Filament\Auth\Http\Responses\Contracts\LoginResponse::class,
             LoginResponse::class,
@@ -37,6 +40,21 @@ class AppServiceProvider extends ServiceProvider
         // Carimbo de envio em todo job: é o que deixa o cancelamento de geração atingir só o que foi
         // enviado ANTES do clique em cancelar (App\Support\CancelaGeracao).
         Queue::createPayloadUsing(fn () => ['enviadoEm' => microtime(true)]);
+
+        // Limite COMPARTILHADO das rotas de texto por IA (`throttle:texto-ia`), além do limite
+        // próprio de cada rota: sem ele, somar 20 rotas a 30/min dava 600 chamadas pagas por minuto.
+        // Por minuto conta o usuário; por hora conta a organização inteira (todas as marcas).
+        // As chaves levam prefixo próprio: duas regras com a mesma chave dividiriam o contador.
+        RateLimiter::for('texto-ia', function (Request $request) {
+            $user = $request->user();
+            $quem = $user ? 'u'.$user->getKey() : 'ip'.$request->ip();
+            $org = $user?->organization_id ? 'o'.$user->organization_id : $quem;
+
+            return [
+                Limit::perMinute(max(1, (int) config('texto_ia.limite.por_minuto', 40)))->by('min:'.$quem),
+                Limit::perHour(max(1, (int) config('texto_ia.limite.por_hora', 600)))->by('hora:'.$org),
+            ];
+        });
 
         // Atrás do Traefik (TLS no proxy): força https em TODAS as URLs geradas
         // (asset/url/route), senão assets como o favicon saem em http → mixed-content.

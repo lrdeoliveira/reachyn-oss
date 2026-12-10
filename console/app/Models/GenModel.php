@@ -53,6 +53,10 @@ class GenModel extends Model
     // Vídeo padrão de quem NÃO é operador: a ponte de CLIs. Mesmo valor do padrão nesta edição.
     public const DEFAULT_VIDEO_NUVEM = 'vid-grok';
 
+    // Vídeo PREMIUM com áudio nativo (o botão ⭐ do Estúdio e o POST /api/studio/veo). Entra
+    // INATIVO; o premium só aparece e só cobra depois que o operador o liga.
+    public const PREMIUM_VIDEO = 'vid-google-omni';
+
     protected $fillable = [
         'slug', 'display_name', 'kind', 'subtype',
         'provider', 'provider_model_id', 'provider_endpoint',
@@ -330,6 +334,12 @@ class GenModel extends Model
         }
 
         return $q;
+    }
+
+    /** O modelo premium de vídeo, se estiver ATIVO e liberado para o plano; senão null. */
+    public static function premiumVideo(?string $plan): ?self
+    {
+        return self::resolveSelectable(self::PREMIUM_VIDEO, 'video', $plan);
     }
 
     public static function resolveSelectable(mixed $slug, string $kind, ?string $plan): ?self

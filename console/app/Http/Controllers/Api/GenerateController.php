@@ -33,6 +33,7 @@ use Illuminate\Validation\Rule;
  */
 class GenerateController extends Controller implements HasMiddleware
 {
+    use Concerns\CobraTextoDeIA;
     use Concerns\ResolvesTextModel;
 
     // RBK-002: gate de assinatura nas rotas que gastam crédito de IA. EXCEÇÃO freemium:
@@ -54,7 +55,14 @@ class GenerateController extends Controller implements HasMiddleware
     // Pesquisa/resumo: liberados no trial, com cota DIÁRIA (anti denial-of-wallet).
     public function research(Request $r): JsonResponse
     {
-        return $this->researchGated($r, '/v1/research', $r->only('keyword', 'sources'));
+        // Conta paga paga a busca (texto_ia.custos.pesquisa); a de teste segue só na cota diária.
+        $t = $r->user()?->tenant;
+        $pago = $t && ! ($t->inTrial() && ! $t->hasActivePlan());
+        if (! $pago) {
+            return $this->researchGated($r, '/v1/research', $r->only('keyword', 'sources'));
+        }
+
+        return $this->cobrandoTexto($t, 'pesquisa', null, fn () => $this->researchGated($r, '/v1/research', $r->only('keyword', 'sources')));
     }
 
     public function summarize(Request $r): JsonResponse

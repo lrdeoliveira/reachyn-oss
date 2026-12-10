@@ -74,6 +74,10 @@ type ShortBeat struct {
 	ImageURL string `json:"image_url,omitempty"` // slideshow: imagem vira clipe (zoom suave) no ffmpeg-service
 	Caption  string `json:"caption"`
 	Script   string `json:"script"`
+	// 🗣️ Texto FALADO (vazio = a voz fala o Script) e os pares [exibido, falado] que devolvem a
+	// grafia original à legenda word-level (ver media/ffmpeg-service/pronuncia.py).
+	Say    string      `json:"say,omitempty"`
+	SayMap [][2]string `json:"say_map,omitempty"`
 	// Duração (s) DESTE slide quando não há narração. 0 = usa o image_duration global do serviço.
 	// Slideshow de texto não tolera duração uniforme: no carrossel editorial a capa tem ≤12
 	// palavras e um slide interno chega a 32 — com o mesmo tempo, ou a capa se arrasta ou o
@@ -122,6 +126,33 @@ type FinishOpts struct {
 	// nas BORDAS de cada segmento, com pico no corte. Duração preservada, concat intacto — é o
 	// que faz os cortes lerem como um fluxo único em vez de uma sequência de slides.
 	CutSting bool
+	// 🎵🖼️ Faixa pronta e capa (comuns ao Filme — ver CoverMusicOpts).
+	CoverMusic CoverMusicOpts
+}
+
+// CoverMusicOpts — opções de acabamento comuns às duas montagens (/shortform e /concat-clips).
+//   - MusicURL: faixa PRONTA do nosso storage no lugar da trilha gerada (sem chamada paga). O
+//     serviço casa o FIM da música com o fim do vídeo (corta o início; se for curta, repete).
+//   - CoverURL: imagem da capa do nosso storage, sobreposta nos ~5 primeiros quadros do arquivo
+//     final (vira a miniatura no Instagram/WhatsApp). Vazio = não faz nada.
+//   - CoverFirstFrames: nil = padrão do serviço (ligada no 9:16, desligada no 16:9).
+type CoverMusicOpts struct {
+	MusicURL         string
+	CoverURL         string
+	CoverFirstFrames *bool
+}
+
+// apply — põe no body só o que foi informado: sem nenhum campo o payload fica idêntico ao antigo.
+func (o CoverMusicOpts) apply(body map[string]any) {
+	if o.MusicURL != "" {
+		body["music_url"] = o.MusicURL
+	}
+	if o.CoverURL != "" {
+		body["cover_url"] = o.CoverURL
+	}
+	if o.CoverFirstFrames != nil {
+		body["cover_first_frames"] = *o.CoverFirstFrames
+	}
 }
 
 // TransitionOpts — transições entre cenas/trechos (Estúdio de Efeitos F1). Default aplica em todo
@@ -178,6 +209,9 @@ type NarrationOpts struct {
 	Style     string  // preset de entrega da voz (vazio = neutro)
 	Delay     float64 // atraso (s) da narração dentro de cada cena (0..2)
 	SubOffset float64 // deslocamento (s) extra da legenda relativo ao áudio (-1..+1)
+	// Velocidade da voz (0.7..1.2; 0 = padrão do motor). Short mais rápido que o longo — quem
+	// decide é o console (VelocidadeNarracao); o serviço de mídia prende ao limite do motor.
+	Speed float64
 	// ⚠️ Flags NEGATIVAS de propósito: o zero value tem de continuar sendo o comportamento
 	// histórico (narração falada + legenda ligadas). Uma flag positiva `Narration bool` faria
 	// todo chamador existente que passa NarrationOpts{} virar um vídeo MUDO em silêncio.
@@ -223,6 +257,7 @@ func (c *Client) Shortform(ctx context.Context, beats []ShortBeat, voiceID strin
 		"tts_style":       nar.Style,     // preset de entrega da voz (vazio = neutro/histórico)
 		"audio_delay":     nar.Delay,     // atraso (s) da narração dentro de cada cena (0 = histórico)
 		"subtitle_offset": nar.SubOffset, // deslocamento (s) da legenda relativo ao áudio (0 = alinhada)
+		"tts_speed":       nar.Speed,     // velocidade da voz (0 = padrão do motor)
 		// Estilo da legenda (vide SubtitleStyle): vazio/0 = default no ffmpeg-service.
 		"subtitle_pos":          sub.Pos,
 		"subtitle_size":         sub.Size,
@@ -267,6 +302,7 @@ func (c *Client) Shortform(ctx context.Context, beats []ShortBeat, voiceID strin
 	if tb := trans.body(); tb != nil {
 		body["transitions"] = tb // 🎬 F1 (o serviço degrada xfade→fadeblack no shortform)
 	}
+	fin.CoverMusic.apply(body)
 	if err := c.post(ctx, "/shortform", body, &out); err != nil {
 		return "", err
 	}
@@ -400,10 +436,11 @@ type FilmMixOpts struct {
 	// legenda entram DEPOIS da montagem). Zero value = corte seco (comportamento histórico).
 	Transitions TransitionOpts
 	// 🎇 Estúdio de Efeitos (F2/F4) — opcionais:
-	GradeStrength int      // 1..99 = blend do color grade com o original (0/100 = look cheio)
-	Vfx           []string // efeito visual POR TRECHO (alinhado aos clipes; "" = sem)
-	Sfx           []string // efeito sonoro POR TRECHO (prompt curto; "" = sem)
-	OverlayURLs   []string // overlay de partículas POR TRECHO (nosso S3; "" = sem)
+	GradeStrength int            // 1..99 = blend do color grade com o original (0/100 = look cheio)
+	Vfx           []string       // efeito visual POR TRECHO (alinhado aos clipes; "" = sem)
+	Sfx           []string       // efeito sonoro POR TRECHO (prompt curto; "" = sem)
+	OverlayURLs   []string       // overlay de partículas POR TRECHO (nosso S3; "" = sem)
+	CoverMusic    CoverMusicOpts // 🎵🖼️ faixa pronta casada com o fim + capa nos primeiros quadros
 }
 
 // ConcatClips — MONTAGEM do filme contínuo (ffmpeg-service /concat-clips): concatena os clipes
@@ -466,6 +503,7 @@ func (c *Client) ConcatClips(ctx context.Context, clipURLs []string, o FilmMixOp
 	if len(o.OverlayURLs) > 0 {
 		body["overlay_urls"] = o.OverlayURLs // F4: overlay de partículas por trecho
 	}
+	o.CoverMusic.apply(body)
 	if err := c.post(ctx, "/concat-clips", body, &out); err != nil {
 		return "", err
 	}

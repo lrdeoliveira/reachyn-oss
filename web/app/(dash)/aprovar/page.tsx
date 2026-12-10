@@ -1,2 +1,17 @@
 import { Studio } from "@/components/Studio";
-export default function Page() { return <Studio step="approve" />; }
+import { FilaAprovacao } from "@/components/aprovacao/FilaAprovacao";
+import { PacotePublicacao } from "@/components/publicar/PacotePublicacao";
+
+// ✅ APROVAR — a única tela de aprovação (2026-12-10). Em cima, a revisão do rascunho aberto:
+// texto por rede, mídia por rede, rejeitar/descartar e o caminho para /publicar. Logo abaixo, o
+// 📦 pacote de publicação do mesmo rascunho (títulos, descrição, capítulos, créditos). No fim, a
+// fila de peças que chegaram por automação (era /aprovacoes, que agora redireciona para cá).
+export default function Page() {
+  return (
+    <>
+      <Studio step="approve" />
+      <PacotePublicacao />
+      <FilaAprovacao />
+    </>
+  );
+}

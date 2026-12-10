@@ -5,6 +5,8 @@
 // perderam). Agora como componente próprio, com duas melhorias sobre o original:
 //   1. PERSISTÊNCIA: o estilo escolhido fica no localStorage — configura uma vez, vale sempre.
 //   2. Reutilizável: qualquer tela com legenda (Vídeo hoje, Montagem amanhã) usa o mesmo painel.
+//      Desde 2026-12-10 o Estúdio (card de Vídeo) também usa esta peça, em vez de uma cópia dela;
+//      a linha de animação da legenda, que só existe lá, entra pelo `children`.
 //
 // A prévia mostra SÓ a legenda (desde 2026-12-10, sem o quadro que imitava o vídeo), com a fonte na
 // MESMA régua da legenda queimada no ffmpeg-service (FontSize sobre PlayRes 288).
@@ -70,12 +72,14 @@ export function legendaPayload(e: EstiloLegendaState) {
 
 const mut: React.CSSProperties = { color: "var(--muted)" };
 
-export function EstiloLegenda({ estilo, onChange, disabled }: {
+export function EstiloLegenda({ estilo, onChange, disabled, children }: {
   estilo: EstiloLegendaState;
   onChange: (patch: Partial<EstiloLegendaState>) => void;
   /** Proporção do vídeo. Ditava a moldura da prévia, que saiu em 2026-12-10; segue na assinatura para não mexer nos 4 chamadores. */
   aspect: string;
   disabled?: boolean;
+  /** Controles extras da tela que usa o painel, entre a posição e a grade de fonte (ex.: a animação da legenda no Estúdio). */
+  children?: React.ReactNode;
 }) {
   const e = estilo;
   return (
@@ -94,6 +98,8 @@ export function EstiloLegenda({ estilo, onChange, disabled }: {
           })}
         </div>
       </div>
+
+      {children}
 
       {/* fonte · tamanho · cor · contorno (+cor) · transparência */}
       <div className="leg-grade">

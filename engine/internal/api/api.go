@@ -1060,6 +1060,7 @@ func (s *Server) storyvideo(w http.ResponseWriter, r *http.Request) {
 		TTSModel            string              `json:"ttsModel"`            // modelo de síntese da narração (catálogo; vazio = default)
 		TTSFormat           string              `json:"ttsFormat"`           // formato/bitrate do MP3 da narração (vazio = default)
 		TTSStyle            string              `json:"ttsStyle"`            // preset de entrega da voz (vazio = neutro)
+		TTSSpeed            float64             `json:"ttsSpeed"`            // velocidade da voz por formato (0 = padrão)
 		MusicPrompt         string              `json:"musicPrompt"`         // estilo da trilha (vazio = default histórico)
 		AudioDelay          float64             `json:"audioDelay"`          // atraso (s) da narração dentro de cada cena (0..2)
 		SubtitleOffset      float64             `json:"subtitleOffset"`      // deslocamento (s) da legenda relativo ao áudio (-1..+1)
@@ -1099,7 +1100,7 @@ func (s *Server) storyvideo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	url, err := s.svc().GenerateStoryVideo(r.Context(), in.Beats, in.VoiceID, in.Lang, media.NarrationOpts{
-		Model: in.TTSModel, Format: in.TTSFormat, Style: in.TTSStyle,
+		Model: in.TTSModel, Format: in.TTSFormat, Style: in.TTSStyle, Speed: in.TTSSpeed,
 		Delay: in.AudioDelay, SubOffset: in.SubtitleOffset,
 		Muted: in.Muted, NoSubtitles: in.NoSubtitles,
 	}, in.Music, in.MusicPrompt, in.SungNarration, in.Aspect, media.SubtitleStyle{
@@ -1282,6 +1283,9 @@ func (s *Server) filmassemble(w http.ResponseWriter, r *http.Request) {
 		Vfx                 []string `json:"vfx"`                 // F4: efeito visual por trecho (alinhado aos clipes)
 		Sfx                 []string `json:"sfx"`                 // F4: efeito sonoro por trecho (prompt curto)
 		OverlayURLs         []string `json:"overlayUrls"`         // F4: overlay de partículas por trecho (nosso S3)
+		MusicURL            string   `json:"musicUrl"`            // 🎵 faixa pronta (nosso storage) casada com o fim do filme
+		CoverURL            string   `json:"coverUrl"`            // 🖼️ capa (nosso storage) nos ~5 primeiros quadros
+		CoverFirstFrames    *bool    `json:"coverFirstFrames"`    // nil = padrão do formato (ligada no 9:16)
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1304,6 +1308,7 @@ func (s *Server) filmassemble(w http.ResponseWriter, r *http.Request) {
 		AmbiencePrompt: in.AmbiencePrompt, ColorMatch: in.ColorMatch, PadFit: in.PadFit, Smooth: in.Smooth,
 		Transitions:   media.TransitionOpts{Default: in.TransitionDefault, Dur: in.TransitionDur, Cuts: in.TransitionCuts},
 		GradeStrength: in.GradeStrength, Vfx: in.Vfx, Sfx: in.Sfx, OverlayURLs: in.OverlayURLs,
+		CoverMusic: media.CoverMusicOpts{MusicURL: in.MusicURL, CoverURL: in.CoverURL, CoverFirstFrames: in.CoverFirstFrames},
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -1324,6 +1329,10 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 		Subtitles   bool                    `json:"subtitles"`
 		Music       bool                    `json:"music"`
 		MusicPrompt string                  `json:"musicPrompt"`
+		// 🎵🖼️ faixa pronta casada com o fim + capa nos primeiros quadros (nil = padrão do formato)
+		MusicURL         string `json:"musicUrl"`
+		CoverURL         string `json:"coverUrl"`
+		CoverFirstFrames *bool  `json:"coverFirstFrames"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1335,6 +1344,7 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 	url, err := s.svc().AssembleVox(r.Context(), in.Cenas, in.MusicPrompt, content.VideoOptions{
 		Aspect: in.Aspect, Lang: in.Lang, Narration: in.Narration, VoiceID: in.VoiceID,
 		Subtitles: in.Subtitles, Music: in.Music,
+		CoverMusic: media.CoverMusicOpts{MusicURL: in.MusicURL, CoverURL: in.CoverURL, CoverFirstFrames: in.CoverFirstFrames},
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -1511,6 +1521,8 @@ func (s *Server) veo(w http.ResponseWriter, r *http.Request) {
 		Lang      string `json:"lang"`      // opcional: idioma da fala "pt-BR"|"en-US" (default pt-BR)
 		Narration bool   `json:"narration"` // true = Veo MUDO + narração própria (voz do tenant) + legenda
 		VoiceID   string `json:"voiceId"`   // voz do tenant (usada quando narration)
+		Model     string `json:"model"`     // provider_model_id do catálogo; vazio = Gemini Omni
+		Duration  int    `json:"duration"`  // segundos (3 a 15); 0 = padrão do motor
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1520,9 +1532,9 @@ func (s *Server) veo(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	if in.Narration {
-		url, err = s.svc().GenerateVeoNarrated(r.Context(), in.Keyword, in.Brief, in.Style, in.Lang, in.VoiceID)
+		url, err = s.svc().GenerateVeoNarrated(r.Context(), in.Keyword, in.Brief, in.Style, in.Lang, in.VoiceID, in.Model, in.Duration)
 	} else {
-		url, err = s.svc().GenerateVeoShort(r.Context(), in.Keyword, in.Brief, in.Style, in.Lang)
+		url, err = s.svc().GenerateVeoShort(r.Context(), in.Keyword, in.Brief, in.Style, in.Lang, in.Model, in.Duration)
 	}
 	if err != nil {
 		writeErr(w, err)

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { redirecionamentos } from "./lib/rotasAntigas";
 
 // AUD-010: security headers na camada do app (defesa em profundidade junto ao Traefik).
 // CSP em modo ENFORCE. O HTML é dinâmico (force-dynamic), mas o bootstrap RSC ainda
@@ -47,6 +48,10 @@ const nextConfig: NextConfig = {
   // ser estático (force-dynamic no layout).
   experimental: {
     staleTimes: { dynamic: 0, static: 30 },
+  },
+  // Rotas antigas (lib/rotasAntigas.ts): o endereço velho vai para a tela onde a função mora hoje.
+  async redirects() {
+    return redirecionamentos();
   },
   async headers() {
     return [

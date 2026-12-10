@@ -14,6 +14,7 @@ import { daMaquina, useMaquina } from "@/lib/maquina";
 import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
 import { gruposDeModelo } from "@/lib/gruposModelo";
 import { emOrdem } from "@/lib/ordem";
+import { padraoVideoCatalogo } from "@/lib/premium";
 import { SEL, SEL_SM } from "@/components/ui/Etapas";
 
 export type KindModelo = "text" | "image" | "video" | "audio";
@@ -27,14 +28,26 @@ export type ModeloInfo = {
 const cache: Partial<Record<KindModelo, Promise<ModeloInfo[]>>> = {};
 const cacheLigadas: Partial<Record<KindModelo, string>> = {};
 
+/** Limpa o cache do catálogo (para tentar de novo após falha ou em testes). */
+export function limparCacheCatalogo(kind?: KindModelo) {
+  if (kind) { delete cache[kind]; delete cacheLigadas[kind]; }
+  else {
+    (Object.keys(cache) as KindModelo[]).forEach((k) => { delete cache[k]; });
+    (Object.keys(cacheLigadas) as KindModelo[]).forEach((k) => { delete cacheLigadas[k]; });
+  }
+}
+
 /** Catálogo do tipo (uma busca por sessão, compartilhada entre as telas). */
 export function catalogo(kind: KindModelo, ligadas = ""): Promise<ModeloInfo[]> {
   // A lista muda quando uma máquina do estúdio liga ou desliga: o cache é por estado.
   if (cacheLigadas[kind] !== ligadas) { delete cache[kind]; cacheLigadas[kind] = ligadas; }
   cache[kind] ??= sfetch(`/api/gen-models?kind=${kind}`)
-    .then((r) => r.json())
+    .then((r) => {
+      if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
     .then((j) => (Array.isArray(j) ? j : j?.data ?? []) as ModeloInfo[])
-    .catch(() => { delete cache[kind]; return []; });
+    .catch((err) => { delete cache[kind]; throw err; });
   return cache[kind]!;
 }
 
@@ -50,8 +63,10 @@ function guardar(kind: KindModelo, comRef: boolean | undefined, slug: string) {
 }
 
 /** Padrão quando nada foi escolhido: nunca um modelo instável (o servidor só degrada sozinho
- *  quando o cliente NÃO escolhe; pré-selecionar um instável anularia isso). */
+ *  quando o cliente NÃO escolhe; pré-selecionar um instável anularia isso). Em vídeo, também não
+ *  promove modelos premium a padrão automático — ficam só por escolha explícita. */
 function padrao(kind: KindModelo, lista: ModeloInfo[]): ModeloInfo | undefined {
+  if (kind === "video") return padraoVideoCatalogo(lista);
   const estaveis = lista.filter((m) => !m.is_unstable);
   if (kind === "text") return estaveis.find((m) => m.slug === "txt-equilibrado") ?? estaveis[0];
   return estaveis[0] ?? lista[0];
@@ -76,11 +91,25 @@ export function Modelo({ kind, value, onChange, comRef, label, title, style, fil
 }) {
   const { ligadas, ligadasChave } = useMaquina();
   const [todos, setTodos] = useState<ModeloInfo[]>([]);
+  const [status, setStatus] = useState<"carregando" | "pronto" | "erro">("carregando");
+  const [tentativa, setTentativa] = useState(0);
   const [proprio, setProprio] = useState("");
   const controlado = onChange !== undefined;
   const atual = controlado ? value ?? "" : proprio;
 
-  useEffect(() => { let vivo = true; catalogo(kind, ligadasChave).then((l) => { if (vivo) setTodos(l); }); return () => { vivo = false; }; }, [kind, ligadasChave]);
+  useEffect(() => {
+    let vivo = true;
+    setStatus("carregando");
+    catalogo(kind, ligadasChave)
+      .then((l) => { if (vivo) { setTodos(l); setStatus("pronto"); } })
+      .catch(() => { if (vivo) { setTodos([]); setStatus("erro"); } });
+    return () => { vivo = false; };
+  }, [kind, ligadasChave, tentativa]);
+
+  function tentarDeNovo() {
+    limparCacheCatalogo(kind);
+    setTentativa((t) => t + 1);
+  }
 
   const lista = useMemo(() => {
     let l = kind === "image" || kind === "video" ? daMaquina(todos, ligadas) : todos;
@@ -109,10 +138,18 @@ export function Modelo({ kind, value, onChange, comRef, label, title, style, fil
   const tipBase = title || "Modelo que vai gerar. ☁️ nuvem · 🏠 GPU pequena · 💻 máquina local.";
   const tip = escolhido?.is_unstable ? `${tipBase}\n\n⚠️ ${escolhido.unstable_reason || "Instável agora: pode falhar."}` : tipBase;
 
+  const textoVazio = status === "carregando"
+    ? "Carregando modelos…"
+    : status === "erro"
+      ? "Erro ao carregar modelos"
+      : todos.length
+        ? "Nenhum modelo para esta máquina"
+        : "Nenhum modelo disponível";
+
   const select = (
     <select value={atual} onChange={(e) => trocar(e.target.value)} title={tip} disabled={disabled || lista.length < 2}
       style={compacto ? SEL_SM : cheio || label ? SEL : { ...SEL_SM, width: "auto", maxWidth: "100%" }}>
-      {lista.length === 0 && <option value="">{todos.length ? "Nenhum modelo para esta máquina" : "Carregando modelos…"}</option>}
+      {lista.length === 0 && <option value="">{textoVazio}</option>}
       {kind === "image" || kind === "video"
         // Imagem e vídeo separados por onde rodam, como no Personagem (lib/gruposModelo.ts).
         ? gruposDeModelo(lista, nomeModelo).map(([grupo, itens]) => (
@@ -132,18 +169,29 @@ export function Modelo({ kind, value, onChange, comRef, label, title, style, fil
     </select>
   );
 
-  if (compacto) return select;
+  const tentarBtn = status === "erro" ? (
+    <button type="button" className="linkbtn" style={{ fontSize: ".76rem", whiteSpace: "nowrap" }} onClick={tentarDeNovo}>
+      Tentar de novo
+    </button>
+  ) : null;
+
+  if (compacto) {
+    return tentarBtn ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>{select}{tentarBtn}</span> : select;
+  }
   if (label) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 5, ...style }}>
         <label className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>{label}</label>
-        {select}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {select}
+          {tentarBtn}
+        </div>
       </div>
     );
   }
   return (
     <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".78rem", color: "var(--muted)", ...style }} title={tip}>
-      Modelo {select}
+      Modelo {select} {tentarBtn}
     </label>
   );
 }

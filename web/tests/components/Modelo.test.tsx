@@ -63,13 +63,30 @@ describe("Modelo (seletor único)", () => {
     expect(screen.getByText("Modelo do vídeo")).toBeInTheDocument();
   });
 
-  it("catálogo que falha não trava a tela nem fica preso no cache", async () => {
-    vi.mocked(sfetch).mockRejectedValueOnce(new Error("rede"));
-    const { unmount } = render(<Modelo kind="video" />);
-    await waitFor(() => expect(screen.getByRole("option")).toHaveTextContent("Carregando modelos…"));
-    unmount();
-    estado.chave = `t${++n}`;
+  it("catálogo vazio mostra 'Nenhum modelo disponível' em vez de ficar em 'Carregando modelos…'", async () => {
+    estado.modelos = [];
     render(<Modelo kind="video" />);
+    await waitFor(() => expect(screen.getByRole("option")).toHaveTextContent("Nenhum modelo disponível"));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+  });
+
+  it("catálogo que falha mostra erro com botão 'Tentar de novo' e recupera ao clicar", async () => {
+    vi.mocked(sfetch).mockRejectedValueOnce(new Error("rede"));
+    render(<Modelo kind="video" />);
+    await waitFor(() => expect(screen.getByRole("option")).toHaveTextContent("Erro ao carregar modelos"));
+    const tentar = screen.getByRole("button", { name: "Tentar de novo" });
+    await userEvent.click(tentar);
     await waitFor(() => expect(opcoes()).toContain("vid-grok"));
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).not.toBeInTheDocument();
+  });
+
+  it("em vídeo, modelos premium (vid-premium e vid-google-omni) não viram padrão automático", async () => {
+    estado.modelos = [
+      { slug: "vid-google-omni", display_name: "Gemini Omni", cost_credits: 120, premium: true },
+      { slug: "vid-premium", display_name: "Veo 3.1", cost_credits: 120, premium: true },
+      VIDEO[0],
+    ];
+    render(<Modelo kind="video" />);
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveValue("vid-grok"));
   });
 });

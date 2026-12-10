@@ -29,10 +29,11 @@ type Resposta = { ok: boolean; provedores?: Item[] };
  * Recarrega ao focar a aba e a cada 5min (o backend cacheia pelo mesmo tempo, então bater
  * mais que isso só gastaria requisição sem trazer número novo).
  */
-export function ProviderCredit() {
+export function ProviderCredit({ operador = false }: { operador?: boolean }) {
   const [saldos, setSaldos] = useState<Item[]>([]);
 
   useEffect(() => {
+    if (!operador) { setSaldos([]); return; }
     let vivo = true;
     const load = () =>
       sfetch("/api/provider-credit")
@@ -51,7 +52,9 @@ export function ProviderCredit() {
       clearInterval(iv);
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [operador]);
+
+  if (!operador) return null;
 
   const linhas: Item[] = saldos;
   if (!linhas.length) return null;

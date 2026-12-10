@@ -467,7 +467,7 @@ export function Personagens() {
       if (!r.ok || !d?.ok) { upsert({ ...c, status: "" }); setMsg("❌ " + (d?.error || d?.message || "não foi possível gerar")); return null; }
       upsert(d.character as Character); // status confirmado pelo servidor
       // Central de Tarefas: o acompanhamento segue mesmo se o usuário sair da página (S1).
-      jobs.registerJob({ type: "character", charId: c.id, href: "/personagens", label: `🧍 ${c.name} — ${path === "sheet" ? "model sheet" : "imagem-base"}` });
+      jobs.registerJob({ type: "character", charId: c.id, href: "/biblioteca?sec=personagens", label: `🧍 ${c.name} — ${path === "sheet" ? "model sheet" : "imagem-base"}` });
       const done = await poll(c.id);
       // Sucesso REAL = artefato produzido, não só o status esvaziado (um job que falha também limpa o
       // status). Base: base_url novo (diferente do anterior). Model sheet: pelo menos 1 prancha gerada.

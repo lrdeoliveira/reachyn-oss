@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# e2e (Playwright): capturas para conferência visual, resultados e relatório — gerados a cada rodada
+/e2e/__capturas__/
+/e2e/__resultados__/
+/e2e/__relatorio__/
+/blob-report/
+/playwright/.cache/
