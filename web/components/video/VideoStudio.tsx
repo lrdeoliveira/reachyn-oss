@@ -40,6 +40,7 @@ import { emOrdem } from "@/lib/ordem";
 import { AudioLines, Captions, Clapperboard, Clock, Cpu, Film, Gem, Image as ImageIcon, ImagePlus, Languages, Link2, Mic, Music, Palette, PenLine, Ratio, Sparkles, UserRound } from "lucide-react";
 import { Campo, Etapa, GRADE, ICONE_CARD, SEL, INP } from "@/components/ui/Etapas";
 import { gruposDeModelo } from "@/lib/gruposModelo";
+import { padraoVideoCatalogo } from "@/lib/premium";
 import { NarradorSeletor } from "@/components/NarradorSeletor";
 import { CameraLenteCampos } from "@/components/CameraLenteCampos";
 import { CAMERA_LENTE_VAZIA, textoCameraLente, type CameraLente } from "@/lib/cameraLente";
@@ -308,14 +309,12 @@ export function VideoStudio() {
   useEffect(() => {
     Console.videoModels()
       .then((r) => {
-        const list = (r.data ?? []).sort((a, b) => {
-          if (a.slug === "vid-premium") return -1;
-          if (b.slug === "vid-premium") return 1;
-          return 0;
-        });
+        // Mantém a ordem do catálogo do servidor (vid-grok primeiro). Modelos premium (vid-premium
+        // / vid-google-omni) ficam disponíveis só por escolha explícita, nunca como padrão automático.
+        const list = r.data ?? [];
         setModels(list);
-        const padrao = list.find((m) => m.slug === "vid-premium") ?? list[0];
-        if (padrao) setModel(padrao.slug);
+        const padrao = padraoVideoCatalogo(list);
+        if (padrao) setModel((cur) => cur || padrao.slug);
       })
       .catch(() => {});
     sfetch("/api/prompts?kind=video").then((r) => r.json())

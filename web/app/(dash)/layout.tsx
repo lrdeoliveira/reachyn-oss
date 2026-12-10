@@ -17,6 +17,7 @@ import { sfetch, loginUrl, consumeSsoCode, type Brand, getActiveTenant, setActiv
 export default function DashLayout({ children }: { children: React.ReactNode }) {
   const path = usePathname() ?? "";
   const [email, setEmail] = useState("");
+  const [role, setRole] = useState("");
   const [brands, setBrands] = useState<Brand[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -54,6 +55,7 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
       .then((d) => {
         if (d?.email) {
           setEmail(d.email);
+          setRole(String(d.role ?? ""));
           setBrands(d.brands ?? []);
           setActiveId(d.active_tenant_id ?? null);
           // 1ª carga sem marca escolhida → fixa a default que o servidor resolveu (p/ o X-Tenant-Id).
@@ -91,11 +93,11 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
                 constante — no rodapé, embaixo da lista de navegação, ficava fora da dobra e o
                 usuário só descobria o fim dos créditos quando a geração falhava. */}
             <CreditBalance />
-            {/* Saldo do PROVEDOR (só operador; o componente não renderiza pros demais). Fica
-                logo abaixo da cota do plano porque são coisas diferentes que se confundem
-                fácil: acima é o crédito do cliente, aqui é o dinheiro na conta do agregador. */}
-            <ProviderCredit />
-            <SideNav />
+            {/* Saldo do PROVEDOR (só operador; nunca consulta /api/provider-credit para cliente). */}
+            <ProviderCredit operador={role === "operator" || role === "admin"} />
+            <div className="side-nav">
+              <SideNav />
+            </div>
             <div className="foot">
               <div style={{ marginBottom: 8, color: "var(--muted)", fontSize: ".78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{email}</div>
               <button type="button" onClick={handleLogout} className="logout"><LogOut size={15} /> Sair</button>

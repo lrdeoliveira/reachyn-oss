@@ -1,7 +1,8 @@
 // Package video — geração de vídeo. Clipes via sidecar de CLIs no host (ver clibridge.go),
 // Magnific (API schema-driven, ver magnific.go), MiniMax Hailuo direto (conta pré-paga, ver
 // minimax.go) e ComfyUI local (prévia de movimento, ver comfy.go); Veo premium via operação
-// longa do Google Gemini (ver google.go).
+// longa do Google Gemini (ver google.go, desligado pelo Google em 22/10/2026) e o substituto,
+// Gemini Omni, pela Interactions API (ver omni.go).
 // Timeouts longos e explícitos (jobs de vídeo levam minutos) — lição River JobTimeout.
 package video
 
@@ -16,7 +17,9 @@ import (
 )
 
 type Client struct {
-	googleKey    string              // chave do provedor de vídeo premium (Veo) — ver google.go
+	googleKey    string              // chave do Google: vídeo premium (Omni, ver omni.go; Veo legado em google.go)
+	googleBase   string              // base da API do Google; vazio = oficial (WithGoogleBase, testes)
+	omniHTTP     *http.Client        // client do Omni (geração síncrona de minutos); nil = timeout próprio
 	magnificKey  string              // chave do Magnific (API HTTP: clipe + fala sincronizada — ver magnific.go)
 	magnificHTTP *http.Client        // client do Magnific: timeout maior que o do pacote (ver WithMagnific)
 	heygenKey    string              // chave do HeyGen (API HTTP v3: heygen-video-1 e avatar/lip-sync — ver heygen.go)

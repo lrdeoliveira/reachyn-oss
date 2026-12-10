@@ -5,11 +5,13 @@ Escuta em 0.0.0.0:7788 (precisa ser alcançável pelo engine na rede docker),
 MAS todo POST exige o header X-Service-Token == env FFMPEG_SERVICE_TOKEN
 (comparação constant-time). GET /health fica livre. Sem o token → 401.
 """
-import subprocess, json, os, time, hmac, re, ipaddress, socket, ssl, base64, threading
+import subprocess, json, os, time, hmac, re, ipaddress, socket, ssl, base64, threading, math
 import http.client
 from urllib.parse import urlparse
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import mixagem as mx  # mixagem por camadas, trilha casada com o fim, capa nos primeiros quadros
 from PIL import Image, ImageDraw, ImageFont  # composição do model sheet (grid + rótulos + paleta)
+from pronuncia import texto_para_voz, com_velocidade, legenda_original  # voz do canal (2026-12-10)
 
 MEDIA_BASE = "/srv/reachyn-media"
 PUBLIC_BASE = "https://media.example.com/media"
@@ -307,7 +309,9 @@ def build_finish_filters(body, out_w, out_h):
                          build_grain_filter(body), build_fps_delay_filter(body)) if f]
     return parts
 
-LOUDNORM = "loudnorm=I=-14:TP=-1.5:LRA=11"  # Sprint B.2 — padrão de plataformas, sempre que há mix de áudio real
+# Sprint B.2 — padrão de plataformas. A fonte única do alvo é mixagem.ALVO_FINAL (os dois mixes
+# finais usam a versão em duas passagens, mx.mixar_duas_passagens); esta é a passagem única.
+LOUDNORM = mx.loudnorm_aplicar({})
 
 # ───────── Auth do serviço (AUD-008) ─────────
 SERVICE_TOKEN = os.environ.get("FFMPEG_SERVICE_TOKEN", "")
@@ -655,6 +659,33 @@ def _dur_of(path):
         return float(json.loads(r.stdout)["format"]["duration"])
     except Exception:
         return 5.0
+
+def capa_nos_primeiros_quadros(body, out_filename, ts, out_w, out_h, prefixo):
+    """🖼️ Capa nos primeiros quadros (Antares, 2026-12-10): a imagem de capa ocupa os ~5
+    primeiros quadros do arquivo final, que é o que Instagram e WhatsApp mostram como miniatura.
+    Só o vídeo é refeito — áudio copiado bit a bit e legenda (já queimada) no mesmo tempo.
+    Sem cover_url não faz nada; cover_first_frames ausente = ligada no vertical, desligada no
+    horizontal. Best-effort: falha → devolve o arquivo de entrada. Retorna o filename final."""
+    cover_url = str(body.get("cover_url") or "").strip()
+    if not cover_url:
+        return out_filename
+    flag = body.get("cover_first_frames")
+    if not (mx.capa_padrao_ligada(body.get("aspect")) if flag is None else bool(flag)):
+        return out_filename
+    try:
+        quadros = int(body.get("cover_frames") or mx.CAPA_QUADROS)
+    except (TypeError, ValueError):
+        quadros = mx.CAPA_QUADROS
+    try:
+        src = "/tmp/%s_capa_%d.bin" % (prefixo, ts)
+        safe_fetch(cover_url, src)  # AUD-004/007 (só storage interno)
+        fn = "%s_%d_capa.mp4" % (prefixo, ts)
+        if mx.aplicar_capa("%s/videos/%s" % (MEDIA_BASE, out_filename), src,
+                           "%s/videos/%s" % (MEDIA_BASE, fn), out_w, out_h, quadros):
+            return fn
+    except Exception:
+        pass
+    return out_filename
 
 def scene_offsets(seg_durs, cuts, tr_dur):
     """Offset (s) do INÍCIO de cada trecho dentro do filme já montado.
@@ -1834,7 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
                 # do MP3 + estilo. Vazios = defaults históricos (retrocompat com bodies antigos).
                 tts_model = body.get("tts_model") or "eleven_multilingual_v2"
                 tts_format = (body.get("tts_format") or "").strip()
-                tts_settings = tts_settings_for_model(body.get("tts_style"), tts_model)
+                tts_settings = com_velocidade(tts_settings_for_model(body.get("tts_style"), tts_model), body.get("tts_speed"))
                 # Sincronismo (ajustes finos do operador): atraso da narração dentro de cada cena
                 # (voz+legenda começam DEPOIS do vídeo; o segmento estica junto) + deslocamento
                 # extra SÓ da legenda relativo ao áudio. Defaults 0 = comportamento histórico.
@@ -1965,7 +1996,7 @@ class Handler(BaseHTTPRequestHandler):
                     if narration:
                         # ── NARRAÇÃO LIGADA (caminho atual): TTS com timestamps ──
                         # A duração do segmento (D) é ditada pela duração do áudio falado.
-                        def _wt_call(fmt, _script=b.get("script", "")):
+                        def _wt_call(fmt, _script=texto_para_voz(b)):  # `say` (falado) ou o script
                             url = "https://api.elevenlabs.io/v1/text-to-speech/%s/with-timestamps" % voice_id
                             if fmt:
                                 url += "?output_format=%s" % fmt
@@ -2018,6 +2049,7 @@ class Handler(BaseHTTPRequestHandler):
                                     if cs is None: cs = st[j] if j < len(st) else 0
                                     cur += ch; ce = et[j] if j < len(et) else cs
                             if cur: words.append((cur, cs, ce))
+                            words = legenda_original(words, b.get("say_map"))  # legenda com a grafia original
                             if sub_anim:
                                 # overlay animado: tempos REAIS por palavra (mesmo deslocamento dos cues)
                                 anim_words = [{"text": brand_caption(w[0].upper()),
@@ -2252,11 +2284,19 @@ class Handler(BaseHTTPRequestHandler):
                 # e SFX por cena (F4) entrando no offset acumulado de cada uma.
                 finish_vf = build_finish_filters(body, OUT_W, OUT_H)
                 ambience_prompt = (body.get("ambience_prompt") or "").strip()
-                if music or sung_narration or finish_vf or ambience_prompt or sfx_jobs:
+                # 🎵 Faixa PRONTA do acervo (music_url, só storage interno): entra no lugar da trilha
+                # gerada — sem chamada paga — e é casada com o fim do vídeo pela mixagem.
+                music_url = str(body.get("music_url") or "").strip()
+                if music or music_url or sung_narration or finish_vf or ambience_prompt or sfx_jobs:
                     try:
                         mpath = None
-                        mvol = "0.16"
-                        if music or sung_narration:
+                        if music_url and not sung_narration:
+                            try:
+                                mpath = "/tmp/sfmusic_%d.bin" % ts
+                                safe_fetch(music_url, mpath)  # AUD-004/007 (só storage interno)
+                            except Exception:
+                                mpath = None  # faixa inacessível: o vídeo sai sem trilha, não sem mix
+                        elif music or sung_narration:
                             if sung_narration:
                                 voc = "clear warm female lead vocal singing in Brazilian Portuguese" if lang.lower().startswith("pt") else "clear warm female lead vocal"
                                 sections = []
@@ -2296,46 +2336,40 @@ class Handler(BaseHTTPRequestHandler):
                             p = gen_sfx(prompt, sdur, el_key, ts, k)
                             if p:
                                 sfx_ready.append((off, p, gain))
+                        # 🎚️ MIXAGEM POR CAMADAS (mixagem.py): cada camada é MEDIDA e levada ao seu
+                        # alvo (voz no topo, música abaixo com ducking, ambiência mais baixa, efeito
+                        # pontual) e o mix sai normalizado em duas passagens (−14 LUFS, pico ≤ −1 dBTP).
+                        # Trilha CASADA COM O FIM: mais longa → corta o início; mais curta → repete.
                         inputs = ["-i", out_path]
-                        fc = []
-                        amix_labels = ["[0:a]"]
-                        # DUCKING: trilha e ambiente abaixam sob a voz (chave = [0:a], onde a narração
-                        # vive). Sem narração (ou narração cantada) → volumes fixos, sem sidechain.
-                        duck_layers = ((1 if (mpath and narration and not sung_narration) else 0)
-                                       + (1 if (apath and narration) else 0))
-                        keys = []
-                        if duck_layers > 0:
-                            labels = "[abase]" + "".join("[ak%d]" % k for k in range(duck_layers))
-                            fc.append("[0:a]asplit=%d%s" % (duck_layers + 1, labels))
-                            amix_labels = ["[abase]"]
-                            keys = ["[ak%d]" % k for k in range(duck_layers)]
+                        dur_total = _dur_of(out_path)
+                        niveis = mx.carregar_niveis()
+                        extras = []
+                        camadas = [{"papel": "voz" if (narration and not sung_narration) else "base",
+                                    "rotulo": "[0:a]", "medido": mx.medir_lufs(out_path), "pre": "highpass=f=80"}]
                         if mpath:
                             inputs += ["-i", mpath]
                             mi = len(inputs) // 2 - 1
                             if sung_narration:
-                                fc.append("[%d:a]aformat=channel_layouts=stereo,volume=1.0[m]" % mi)
-                            elif narration and keys:
-                                # base mais alta (0.7): o ducking abaixa dinamicamente sob a voz.
-                                fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.4,volume=0.7[mw]" % mi)
-                                fc.append("[mw]%ssidechaincompress=threshold=0.02:ratio=8:attack=15:release=320[m]" % keys.pop(0))
+                                # A voz CANTADA é a camada principal e já nasce cena a cena a partir do
+                                # 0 — cortar o início desalinharia a letra das cenas.
+                                camadas.append({"papel": "voz", "rotulo": "[%d:a]" % mi, "medido": mx.medir_lufs(mpath)})
                             else:
-                                fc.append("[%d:a]aformat=channel_layouts=stereo,volume=%s[m]" % (mi, mvol if narration else "0.9"))
-                            amix_labels.append("[m]")
+                                extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm")
+                                camadas.append({"papel": "musica", "rotulo": "[mcasada]", "medido": mx.medir_lufs(mpath),
+                                                "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4"})
                         if apath:
                             inputs += ["-i", apath]
                             ai = len(inputs) // 2 - 1
-                            if narration and keys:
-                                fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.5,volume=0.22[aw]" % ai)
-                                fc.append("[aw]%ssidechaincompress=threshold=0.02:ratio=6:attack=15:release=320[amb]" % keys.pop(0))
-                            else:
-                                fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.5,volume=0.12[amb]" % ai)
-                            amix_labels.append("[amb]")
+                            extras += mx.grafo_trilha_casada("[%d:a]" % ai, "[acasada]", _dur_of(apath), dur_total, prefixo="ta")
+                            camadas.append({"papel": "ambiencia", "rotulo": "[acasada]", "medido": mx.medir_lufs(apath),
+                                            "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.5"})
                         for k, (off, p, gain) in enumerate(sfx_ready):
                             inputs += ["-i", p]
                             si = len(inputs) // 2 - 1
-                            fc.append("[%d:a]adelay=%d:all=1,aformat=channel_layouts=stereo,volume=%.2f[fx%d]" % (si, int(round(off * 1000)), gain, k))
-                            amix_labels.append("[fx%d]" % k)
-                        fc.append("%samix=inputs=%d:duration=first:dropout_transition=0:normalize=0[am];[am]%s[a]" % ("".join(amix_labels), len(amix_labels), LOUDNORM))
+                            # sfx_gain (0.1..1.5, padrão 0.9) vira ajuste fino sobre o alvo do efeito.
+                            camadas.append({"papel": "efeito", "rotulo": "[%d:a]" % si, "medido": mx.medir_lufs(p),
+                                            "atraso": off, "extra_db": 20 * math.log10(gain / 0.9)})
+                        fc, _med = mx.mixar_duas_passagens(inputs, camadas, dur_total, niveis, extras=extras)
                         vmap, venc = "0:v", ["-c:v", "copy"]
                         if finish_vf:
                             fc.insert(0, "[0:v]" + ",".join(finish_vf) + "[v]")
@@ -2403,6 +2437,7 @@ class Handler(BaseHTTPRequestHandler):
                                     out_filename = sm_fn
                     except Exception:
                         pass
+                out_filename = capa_nos_primeiros_quadros(body, out_filename, ts, OUT_W, OUT_H, "shortform")
                 self._respond(200, {"video_url": _mk_url(out_filename), "filename": out_filename})
             except Exception as e:
                 self._respond(500, {"error": str(e)})
@@ -2768,7 +2803,16 @@ class Handler(BaseHTTPRequestHandler):
 
                 # ── TRILHA (best-effort): protagonista sem narração (0.9), fundo com (0.16).
                 mpath = None
-                if bool(body.get("music")):
+                # 🎵 Faixa PRONTA do acervo (music_url, só storage interno): entra no lugar da trilha
+                # gerada — sem chamada paga — e é casada com o fim do filme pela mixagem.
+                music_url = str(body.get("music_url") or "").strip()
+                if music_url:
+                    try:
+                        mpath = "/tmp/fcmusic_%d.bin" % ts
+                        safe_fetch(music_url, mpath)  # AUD-004/007 (só storage interno)
+                    except Exception:
+                        mpath = None
+                elif bool(body.get("music")):
                     try:
                         dur = film_dur
                         # +3s de FOLGA: o provedor entrega a duração APROXIMADA do que foi pedido, e
@@ -2809,86 +2853,49 @@ class Handler(BaseHTTPRequestHandler):
                 finish_vf = build_finish_filters(body, OUT_W, OUT_H)
                 _has_sfx = isinstance(body.get("sfx"), list) and any(isinstance(s, str) and s.strip() for s in body.get("sfx"))
                 if napath or mpath or spath or srt_path or finish_vf or _has_sfx:
+                    # 🎚️ MIXAGEM POR CAMADAS (mixagem.py, a mesma regra do /shortform): cada camada é
+                    # MEDIDA e levada ao seu alvo — voz no topo, trilha abaixo com ducking (abaixa sob a
+                    # fala e volta nos silêncios), ambiência mais baixa, efeito pontual — e o mix sai
+                    # normalizado em duas passagens (−14 LUFS, pico ≤ −1 dBTP depois do AAC).
+                    # Antes eram volumes fixos (0.45/0.16/0.9) sobre faixas que chegam em níveis
+                    # diferentes a cada provedor: medido no projeto 20, a voz −18 dB empatava com a trilha.
+                    # Trilha e ambiente CASADOS COM O FIM: faixa mais longa → corta o INÍCIO (o fim da
+                    # música coincide com o fim do filme); mais curta → repete com emenda e fade-out.
                     inputs = ["-i", out_path]
-                    fc = []; amix = ["[0:a]"]
-                    # 🎚️ Profundidade de áudio: a música (e o ambiente) são espacializados em ESTÉREO
-                    # e sofrem DUCKING real — abaixam dinamicamente quando a narração fala (via
-                    # sidechaincompress usando a voz como chave), no lugar de um volume fixo. A voz
-                    # fica centrada/inteligível; o leito volta a subir nos silêncios.
-                    duck_layers = (1 if mpath else 0) + (1 if spath else 0)
-                    nkeys = duck_layers if napath else 0
-                    keys = []
-                    # 🎬 Estúdio de Animação: sem narração mas com FALA embutida nos clipes (diálogo
-                    # muxado por cena) → o PRÓPRIO áudio do filme vira a chave do ducking da trilha/
-                    # ambiente. Clipes mudos = chave silenciosa = compressor não morde (retrocompatível
-                    # com o Filme, cujos clipes i2v são mudos). Sem isso a música a 0.9 afogava a fala.
-                    #
-                    # 🗣️ E a FALA vai tratada, não crua. Medido no projeto 20: o TTS sai em -18 dB e
-                    # MONO, enquanto trilha e ambiente recebem alargamento estéreo — a voz ficava
-                    # estreita e no meio da mistura em vez de à frente dela. Aqui ela leva corte de
-                    # graves (highpass, tira ruído de fundo do clipe), compressão suave (nivela as
-                    # sílabas) e ganho. O tratamento vem ANTES do asplit de propósito: a chave do
-                    # ducking passa a ser a voz já nivelada, então o compressor morde mais parelho.
-                    voz_fx = "aformat=channel_layouts=stereo,highpass=f=90,acompressor=threshold=0.05:ratio=3:attack=10:release=200,volume=1.7"
-                    if not napath and duck_layers > 0:
-                        labels = "[ca]" + "".join("[cak%d]" % k for k in range(duck_layers))
-                        fc.append("[0:a]%s,asplit=%d%s" % (voz_fx, duck_layers + 1, labels))
-                        keys = ["[cak%d]" % k for k in range(duck_layers)]
-                        amix[0] = "[ca]"
-                    elif not napath and (mpath or spath):
-                        # Sem camada para "duckar", mas ainda vale nivelar a fala embutida.
-                        fc.append("[0:a]%s[ca]" % voz_fx)
+                    dur_total = film_dur if film_dur > 0.5 else _dur_of(out_path)
+                    niveis = mx.carregar_niveis()
+                    extras = []
+                    camadas = []
                     if napath:
-                        # 🔉 Foley/Ambiência dos Clipes de Vídeo (Veo / Omni Flash / gravações):
-                        # Se os clipes trouxeram áudio real mas há narração principal, atenuamos
-                        # o som dos clipes (padrão 0.16 ~ -16 dB; configurável via clip_audio_volume)
-                        # para servir como leito/foley imersivo sem atropelar a fala do locutor.
-                        if any_real_audio:
-                            c_vol = min(max(float(body.get("clip_audio_volume") or 0.16), 0.0), 1.0)
-                            fc.append("[0:a]aformat=channel_layouts=stereo,highpass=f=60,volume=%.2f[foley]" % c_vol)
-                            amix[0] = "[foley]"
+                        # Áudio dos clipes (Veo / Omni Flash / gravações) vira leito de foley sob a
+                        # locução. clip_audio_volume (0..1, padrão 0.16) continua valendo como ajuste
+                        # fino relativo ao alvo da camada "base".
+                        c_vol = min(max(float(body.get("clip_audio_volume") or 0.16), 0.0), 1.0)
+                        camadas.append({"papel": "base", "rotulo": "[0:a]", "medido": mx.medir_lufs(out_path),
+                                        "pre": "highpass=f=60", "extra_db": 20 * math.log10(max(c_vol, 0.001) / 0.16)})
                         inputs += ["-i", napath]
                         ni = len(inputs) // 2 - 1
                         # audio_delay > 0: a locução (e a legenda, via cue_shift) começa depois do vídeo.
-                        naf = ("adelay=%d:all=1,apad" % int(round(audio_delay * 1000))) if audio_delay > 0 else "apad"
-                        if nkeys > 0:
-                            # a voz vai pro mix E vira chave(s) de sidechain — 1 saída + nkeys cópias.
-                            labels = "[nv]" + "".join("[nvk%d]" % k for k in range(nkeys))
-                            fc.append("[%d:a]%s,aformat=channel_layouts=stereo,asplit=%d%s" % (ni, naf, nkeys + 1, labels))
-                            keys = ["[nvk%d]" % k for k in range(nkeys)]
-                        else:
-                            fc.append("[%d:a]%s[nv]" % (ni, naf))
-                        amix.append("[nv]")
-                    # 🎚️ COBERTURA ATÉ O ÚLTIMO FRAME: a voz já tinha `apad`; a trilha e o ambiente
-                    # não tinham NADA. Faixa mais curta que o filme = amix (duration=longest) segura
-                    # o vídeo e o fim sai MUDO — projeto 19, 3,5s finais em silêncio. `apad` cobre o
-                    # que faltar, `atrim` impede sobra depois do último frame e o `afade` fecha a
-                    # trilha em vez de cortá-la seco. Sem film_dur medido, mantém o comportamento antigo.
-                    _tail = (",apad,atrim=0:%.3f,afade=t=out:st=%.3f:d=1.20" % (film_dur, max(0.0, film_dur - 1.20))) if film_dur > 1.5 else ""
+                        camadas.append({"papel": "voz", "rotulo": "[%d:a]" % ni, "medido": mx.medir_lufs(napath),
+                                        "pre": "highpass=f=80", "atraso": audio_delay})
+                    else:
+                        # 🎬 Estúdio de Animação: sem narração, a FALA embutida nos clipes é a voz (e a
+                        # chave do ducking). Clipes mudos = medida de silêncio = ganho 0, chave muda.
+                        # Corte de graves + compressão suave nivelam as sílabas antes da medida valer.
+                        camadas.append({"papel": "voz", "rotulo": "[0:a]", "medido": mx.medir_lufs(out_path),
+                                        "pre": "highpass=f=90,acompressor=threshold=0.05:ratio=3:attack=10:release=200"})
                     if mpath:
                         inputs += ["-i", mpath]
                         mi = len(inputs) // 2 - 1
-                        if keys:
-                            # 0.7 empatava com a voz. Medido no projeto 20: o TTS sai em -18 dB e a
-                            # trilha chegava no MESMO nível — o ducking até funcionava (a música subia
-                            # de -21 para -12 quando a fala acabava), mas durante a fala as duas
-                            # disputavam o mesmo espaço e a voz sumia. Leito mais baixo e compressor
-                            # mais fundo (ratio 12, release mais longo): a música vira cama, não rival.
-                            fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.4,volume=0.45%s[mw]" % (mi, _tail))
-                            fc.append("[mw]%ssidechaincompress=threshold=0.02:ratio=12:attack=15:release=450[m]" % keys.pop(0))
-                        else:
-                            fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.4,volume=0.9%s[m]" % (mi, _tail))
-                        amix.append("[m]")
+                        extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm")
+                        camadas.append({"papel": "musica", "rotulo": "[mcasada]", "medido": mx.medir_lufs(mpath),
+                                        "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4"})
                     if spath:
                         inputs += ["-i", spath]
                         si = len(inputs) // 2 - 1
-                        if keys:
-                            # Ambiente é leito de fundo: some ainda mais sob a fala que a trilha.
-                            fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.5,volume=0.16%s[sw]" % (si, _tail))
-                            fc.append("[sw]%ssidechaincompress=threshold=0.02:ratio=8:attack=15:release=450[sfx]" % keys.pop(0))
-                        else:
-                            fc.append("[%d:a]aformat=channel_layouts=stereo,extrastereo=m=1.5,volume=0.12%s[sfx]" % (si, _tail))
-                        amix.append("[sfx]")
+                        extras += mx.grafo_trilha_casada("[%d:a]" % si, "[acasada]", _dur_of(spath), dur_total, prefixo="ta")
+                        camadas.append({"papel": "ambiencia", "rotulo": "[acasada]", "medido": mx.medir_lufs(spath),
+                                        "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.5"})
                     # 🔊 SFX POR TRECHO (F4): body['sfx'] = lista alinhada aos clipes (prompt curto ou "").
                     # Offset = soma das durações dos segs anteriores, descontando o overlap dos xfades.
                     sfx_list = body.get("sfx") if isinstance(body.get("sfx"), list) else []
@@ -2904,9 +2911,9 @@ class Handler(BaseHTTPRequestHandler):
                                 continue
                             inputs += ["-i", p]
                             si = len(inputs) // 2 - 1
-                            fc.append("[%d:a]adelay=%d:all=1,aformat=channel_layouts=stereo,volume=0.9[ffx%d]" % (si, int(round(max(0.0, off) * 1000)), k))
-                            amix.append("[ffx%d]" % k)
-                    fc.append("%samix=inputs=%d:duration=first:dropout_transition=0:normalize=0[am];[am]%s[a]" % ("".join(amix), len(amix), LOUDNORM))
+                            camadas.append({"papel": "efeito", "rotulo": "[%d:a]" % si, "medido": mx.medir_lufs(p),
+                                            "atraso": max(0.0, off)})
+                    fc, _med = mx.mixar_duas_passagens(inputs, camadas, dur_total, niveis, extras=extras)
                     vmap = "0:v"; venc = ["-c:v", "copy"]
                     vf_chain = list(finish_vf)
                     if srt_path and not (sub_anim and anim_words):
@@ -3018,6 +3025,9 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass  # suavização é acabamento — timeout/falha mantém o filme original
 
+                # 🖼️ Capa nos primeiros quadros — POR ÚLTIMO: depois da fluidez (que muda o fps)
+                # o "5 quadros" vale no arquivo que vai para a rede.
+                out_filename = capa_nos_primeiros_quadros(body, out_filename, ts, OUT_W, OUT_H, "film")
                 self._respond(200, {"video_url": _mk_url(out_filename), "filename": out_filename})
             except Exception as e:
                 self._respond(500, {"error": str(e)})

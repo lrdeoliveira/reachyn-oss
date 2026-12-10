@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Gamepad2, Box, Palette, ChevronDown, Workflow, Sparkles, Music, PersonStanding, Table, Scissors } from "lucide-react";
+import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Gamepad2, Box, Palette, ChevronDown, Workflow, Sparkles, Music, PersonStanding, Table, Scissors, SpellCheck } from "lucide-react";
 import { sfetch } from "@/lib/api";
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
@@ -86,6 +86,7 @@ const GROUPS: Group[] = [
       // Marca e prompts: kit de marca, voz da marca e a biblioteca de prompts/personas — a rota
       // existia mas não estava no menu (só se chegava pelo seletor de prompts).
       { href: "/prompts", label: "Marca e prompts", icon: Sparkles },
+      { href: "/pronuncia", label: "Pronúncia e voz", icon: SpellCheck },
       { href: "/paleta-de-cores", label: "Paleta de Cores", icon: Palette },
       { href: "/plano", label: "Plano e uso", icon: CreditCard },
       { href: "/conta", label: "Minha conta", icon: UserRound },
@@ -116,7 +117,9 @@ export function SideNav() {
   // mais de um a mão); recalcula o padrão quando a navegação troca de grupo.
   const padrao = useMemo(() => grupoAtivo(path ?? ""), [path]);
   const [aberto, setAberto] = useState<Set<string>>(() => new Set([padrao]));
-  useEffect(() => { setAberto((s) => (s.has(padrao) ? s : new Set(s).add(padrao))); }, [padrao]);
+  // Ao trocar de grupo pela navegação, recolhe os anteriores para a barra não acumular grupos
+  // abertos sem fim; cliques manuais em toggle() continuam livres (a lista rola internamente).
+  useEffect(() => { setAberto(new Set([padrao])); }, [padrao]);
   const toggle = (title: string) => setAberto((s) => {
     const n = new Set(s);
     if (n.has(title)) n.delete(title); else n.add(title);

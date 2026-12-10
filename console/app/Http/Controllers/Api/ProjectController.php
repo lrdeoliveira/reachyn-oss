@@ -18,12 +18,14 @@ use App\Support\ScriptDoctor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Str;
 
 /**
  * PROJETOS/ESCALETAS (F4). CRUD por tenant. O index já traz as cenas ordenadas (a escaleta).
  */
 class ProjectController extends Controller
 {
+    use Concerns\CobraTextoDeIA;
     use ResolvesTextModel;
 
     private function tenant(Request $r)
@@ -112,7 +114,7 @@ class ProjectController extends Controller
         $scens = Scenario::where('tenant_id', $tid)->whereIn('id', $scenIds)->get()->keyBy('id');
 
         $md = $this->buildBible($p, $chars, $scens);
-        $slug = \Illuminate\Support\Str::slug($p->name) ?: 'projeto';
+        $slug = Str::slug($p->name) ?: 'projeto';
 
         return response($md, 200)
             ->header('Content-Type', 'text/markdown; charset=utf-8')
@@ -137,7 +139,7 @@ class ProjectController extends Controller
             ->whereIn('id', collect($p->scenes)->pluck('scenario_id')->filter()->unique()->values()->all())
             ->get(['id', 'name'])->keyBy('id');
 
-        $slug = \Illuminate\Support\Str::slug($p->name) ?: 'roteiro';
+        $slug = Str::slug($p->name) ?: 'roteiro';
 
         return response($fdx ? Screenplay::fdx($p, $scens) : Screenplay::fountain($p, $scens), 200)
             ->header('Content-Type', $fdx ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8')
@@ -271,17 +273,31 @@ class ProjectController extends Controller
             ."\n\nCENÁRIOS: ".json_encode($cens, JSON_UNESCAPED_UNICODE)
             ."\n\nELEMENTOS: ".json_encode($elms, JSON_UNESCAPED_UNICODE);
 
-        $res = EngineClient::make(180)->post('/v1/chat', [
-            'system' => $sys,
-            'message' => $user,
-            'json' => true,
-            'maxTokens' => 6000,     // 12 cenas com dramaturgia passam folgado dos 2000 do default
-            'gen_lines' => $this->textGenLines($this->textModelFor($r, $t->plan ?? null)),
-        ]);
+        // Cobra o modelo de texto (reserva antes, estorna se a escaleta não vier utilizável).
+        $tm = $this->textModelFor($r, $t->plan ?? null);
+        $custo = $this->custoDeTexto('padrao', $tm);
+        if ($negado = $this->reservaTexto($t, $custo)) {
+            return $negado;
+        }
+        try {
+            $res = EngineClient::make(180)->post('/v1/chat', [
+                'system' => $sys,
+                'message' => $user,
+                'json' => true,
+                'maxTokens' => 6000,     // 12 cenas com dramaturgia passam folgado dos 2000 do default
+                'gen_lines' => $this->textGenLines($tm),
+            ]);
+        } catch (\Throwable $e) {
+            $this->estornaTexto($t, $custo);
+            throw $e;
+        }
         $cenas = $this->cenasDoJson((string) $res->json('text'));
         if ($cenas === []) {
+            $this->estornaTexto($t, $custo);
+
             return response()->json(['ok' => false, 'error' => 'A IA não devolveu uma escaleta utilizável. Tente de novo.'], 502);
         }
+        $this->ajustaSeReserva($t, $tm, $res);
 
         $idsChar = array_column($chars, 'id');
         $idsCen = array_column($cens, 'id');
@@ -476,21 +492,27 @@ class ProjectController extends Controller
         $chars = Character::where('tenant_id', $tid)->whereIn('id', $charIds)->get(['id', 'name'])->keyBy('id');
         $scens = Scenario::where('tenant_id', $tid)->whereIn('id', $scenIds)->get(['id', 'name'])->keyBy('id');
 
-        $res = EngineClient::make(180)->post('/v1/chat', [
-            'system' => $sys,
-            'message' => ScriptDoctor::escaleta($p, $chars, $scens),
-            'json' => true,
-            // Uma nota por cena mais o veredito passa dos 2000 do default numa escaleta de 24.
-            'maxTokens' => 6000,
-            'gen_lines' => $this->textGenLines($this->textModelFor($r, $this->tenant($r)->plan ?? null)),
-        ]);
+        $t = $this->tenant($r);
+        $tm = $this->textModelFor($r, $t->plan ?? null);
 
-        $diag = ScriptDoctor::diagnostico((string) $res->json('text'), $total);
-        if (! $res->successful() || ($diag['veredito'] === '' && $diag['notas'] === [])) {
-            return response()->json(['ok' => false, 'error' => 'O Doutor de Roteiro não devolveu um diagnóstico utilizável. Tente de novo.'], 502);
-        }
+        return $this->cobrandoTexto($t, 'padrao', $tm, function () use ($t, $tm, $sys, $p, $chars, $scens, $total) {
+            $res = EngineClient::make(180)->post('/v1/chat', [
+                'system' => $sys,
+                'message' => ScriptDoctor::escaleta($p, $chars, $scens),
+                'json' => true,
+                // Uma nota por cena mais o veredito passa dos 2000 do default numa escaleta de 24.
+                'maxTokens' => 6000,
+                'gen_lines' => $this->textGenLines($tm),
+            ]);
 
-        return response()->json(['ok' => true] + $diag);
+            $diag = ScriptDoctor::diagnostico((string) $res->json('text'), $total);
+            if (! $res->successful() || ($diag['veredito'] === '' && $diag['notas'] === [])) {
+                return response()->json(['ok' => false, 'error' => 'O Doutor de Roteiro não devolveu um diagnóstico utilizável. Tente de novo.'], 502);
+            }
+            $this->ajustaSeReserva($t, $tm, $res);
+
+            return response()->json(['ok' => true] + $diag);
+        });
     }
 
     /**

@@ -26,6 +26,7 @@ use Illuminate\Http\Request;
  */
 class ShotController extends Controller
 {
+    use Concerns\CobraTextoDeIA;
     use ResolvesTextModel;
 
     private function tenantId(Request $r): int
@@ -126,18 +127,33 @@ class ShotController extends Controller
             ."\naltura: ".implode(', ', array_keys(Plano::ALTURA))
             ."\nmovimento: ".implode(', ', array_keys(Plano::MOVIMENTO));
 
-        $res = EngineClient::make(180)->post('/v1/chat', [
-            'system' => $sys,
-            'message' => $msg,
-            'json' => true,
-            'maxTokens' => 3000,
-            'gen_lines' => $this->textGenLines($this->textModelFor($r, $r->user()->tenant->plan ?? null)),
-        ]);
+        // Cobra a marca do usuário, que é a dona da cena (o escopo de `cena()` garante).
+        $t = $r->user()->tenant;
+        $tm = $this->textModelFor($r, $t->plan ?? null);
+        $custo = $this->custoDeTexto('padrao', $tm);
+        if ($negado = $this->reservaTexto($t, $custo)) {
+            return $negado;
+        }
+        try {
+            $res = EngineClient::make(180)->post('/v1/chat', [
+                'system' => $sys,
+                'message' => $msg,
+                'json' => true,
+                'maxTokens' => 3000,
+                'gen_lines' => $this->textGenLines($tm),
+            ]);
+        } catch (\Throwable $e) {
+            $this->estornaTexto($t, $custo);
+            throw $e;
+        }
 
         $lista = $this->planosDoJson((string) $res->json('text'));
         if ($lista === []) {
+            $this->estornaTexto($t, $custo);
+
             return response()->json(['ok' => false, 'error' => 'A IA não devolveu uma decupagem utilizável. Tente de novo.'], 502);
         }
+        $this->ajustaSeReserva($t, $tm, $res);
 
         $ordem = (int) $cena->shots()->max('ordem');
         foreach (array_slice($lista, 0, $n) as $p) {

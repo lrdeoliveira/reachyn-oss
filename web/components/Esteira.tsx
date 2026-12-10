@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { ArchiveRestore, ArrowRight, Check, Minus, RefreshCw, Sparkles, X } from "lucide-react";
 import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
+import { AgendarEmLote } from "@/components/publicar/AgendarEmLote";
 
 // Mesma chave que o Studio/Editor/Resumo usam pro rascunho corrente.
 const KEY = "reachyn_draft";
@@ -110,6 +111,10 @@ export function Esteira() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial da lista (mesmo padrão das outras telas)
     carregar();
     setCorrente(localStorage.getItem(KEY));
+    // 🗓️ O agendamento em lote avisa quando muda etapas; a lista recarrega sozinha.
+    const recarregar = () => { carregar(); };
+    window.addEventListener("reachyn:esteira-recarregar", recarregar);
+    return () => window.removeEventListener("reachyn:esteira-recarregar", recarregar);
   }, [carregar]);
 
   const visiveis = useMemo(() => {
@@ -172,6 +177,8 @@ export function Esteira() {
           </button>
         </div>
       </div>
+
+      {!verArquivadas && <div style={{ marginTop: 12 }}><AgendarEmLote /></div>}
 
       {confirmando && (
         <div style={{ marginTop: 14, padding: 14, borderRadius: 12, border: "1px solid var(--line2)", background: "var(--panel)", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>

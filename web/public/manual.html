@@ -217,6 +217,7 @@
     <a href="#prompts">Prompts</a>
     <a href="#catalogo">Catálogo criativo</a>
     <div class="grp">Conta</div>
+    <a href="#pronuncia">Pronúncia e voz</a>
     <a href="#plano">Plano &amp; Uso</a>
     <a href="#creditos">Créditos &amp; custos</a>
   </aside>
@@ -318,6 +319,7 @@
         <div class="ctrl"><span class="k">“em andamento no estúdio”</span><span class="d">Peça que nasceu no Vídeo ou no carrossel e ainda não tem a mídia final. Conta como <b>Em produção</b>, e o próximo passo leva de volta ao estúdio.</span></div>
         <div class="ctrl"><span class="k">🧹 Limpar esteira</span><span class="d">Tira da lista todas as peças, <b>menos as agendadas e as que estão publicando</b>. O <b>✕</b> de cada linha tira só aquela peça. Nada é apagado: a mídia continua na <b>Galeria</b>, e o rodapé tem o <b>Ver arquivadas</b>, de onde você traz de volta uma peça ou todas.</span></div>
         <div class="ctrl"><span class="k">Botão do próximo passo</span><span class="d">Abre a peça e leva direto pra aba certa: pesquisar, escrever, gerar a mídia, publicar ou tentar de novo as redes que falharam.</span></div>
+        <div class="ctrl"><span class="k">🗓️ Agendar em lote</span><span class="d">Lista as peças <b>Prontas para publicar</b>; você desmarca as que não quer e o Reachyn espalha o resto nos <b>horários do perfil</b> (padrão <span class="opt">12:00</span> e <span class="opt">19:00</span>, ou os que você digitar), <b>uma peça por horário</b>, a partir de agora. A mesma rede nunca sai duas vezes no mesmo horário: se já há um agendamento com aquela rede às 19h, a peça vai para o próximo horário livre. Cada peça vira um agendamento comum — cancela-se pela própria peça. O que ficou de fora volta com o motivo (ex.: Reddit sem comunidade).</span></div>
       </div>
       <div class="note"><span class="ic">🧭</span><div><span class="lbl">A etapa não é marcada à mão</span>
         Ela é calculada pelo que a peça tem e pelo resultado real da publicação. Por isso uma peça em que todas as
@@ -486,8 +488,8 @@
         <a href="#modelo">Modelo</a> ao lado do botão de gerar.</p>
       <div class="ctrls">
         <div class="ctrl"><span class="k">Imagem</span><span class="d"><span class="opt">Simples</span> descreva e gere. <span class="opt">Avançado</span> persona, cor, personagem, referências, logo, GIF e qualidade (os controles abaixo). <span class="opt">Carrossel</span> plano dos slides, revisão e depois as imagens.</span></div>
-        <div class="ctrl"><span class="k">Vídeo</span><span class="d"><span class="opt">Filme</span> estilo e direção → roteiro → storyboard → montar vídeo → filme. <span class="opt">Biblioteca</span> personagens, cenários e elementos. <span class="opt">Clipe rápido</span> texto ou imagem → clipe, com narração, legenda e música. <span class="opt">Animar foto</span> uma tela estática, aprovada, vira vídeo animado (o antigo Motion). <span class="opt">Cortes</span> vídeo longo → vários vídeos curtos 9:16 legendados.</span></div>
-        <div class="ctrl"><span class="k">Áudio</span><span class="d"><span class="opt">Narração</span> texto → voz, com a voz e o modelo à escolha; o áudio vai para a Galeria. <span class="opt">Música</span> trilha a partir do estilo e do clima, com ou sem voz.</span></div>
+        <div class="ctrl"><span class="k">Vídeo</span><span class="d"><span class="opt">Filme</span> estilo e direção → roteiro → storyboard → montar vídeo → filme. <span class="opt">Clipe rápido</span> texto ou imagem → clipe, com narração, legenda e música. <span class="opt">Animar foto</span> uma tela estática, aprovada, vira vídeo animado (o antigo Motion). <span class="opt">Cortes</span> vídeo longo → vários vídeos curtos 9:16 legendados. Personagens, cenários e elementos ficam na <span class="opt">Biblioteca</span>, item próprio do grupo Criar.</span></div>
+        <div class="ctrl"><span class="k">Áudio</span><span class="d"><span class="opt">Narração</span> texto → voz, com a voz e o modelo à escolha; o áudio vai para a Galeria. Enquanto você escreve, a tela mostra como a voz vai ler o texto e os avisos (sigla sem pronúncia, frase curta…) — ver <a href="#pronuncia">Pronúncia e voz</a>. <span class="opt">Música</span> trilha a partir do estilo e do clima, com ou sem voz.</span></div>
       </div>
       <p>Os endereços antigos (<code>/carrossel</code>, <code>/motion</code>, <code>/cortes</code>, <code>/musica</code>) continuam funcionando e abrem a aba certa.</p>
       <p>Com um post aberto, a faixa 📌 no topo diz em qual post a peça vai entrar; <b>Criar avulso</b> solta o post e
@@ -554,7 +556,7 @@
         <div class="ctrl"><span class="k">2 · Storyboard</span><span class="d">Um cartão por cena: edite a frase, gere o <b>quadro</b>, aprove e anime. É aqui que está o <b>🚀 Gerar tudo</b>.</span></div>
         <div class="ctrl"><span class="k">3 · Montar vídeo</span><span class="d">Junta as cenas animadas num filme. Tem também o <b>canvas de cenas</b> (modo avançado: arrastar cenas em fluxo de nós, com refs de personagem e cenário, câmera programada e montagem) — o botão <b>🧩 Abrir no canvas</b> leva o storyboard com quadros e clipes para lá Clipes feitos fora (MP4) se montam na aba própria <b>Vídeo → Montar clipes</b>. A antiga aba Montagem (<span class="opt">/roteiro</span>) redireciona para esta etapa.</span></div>
         <div class="ctrl"><span class="k">4 · Filme</span><span class="d">O resultado vai para a Galeria; daqui você gera o texto de publicação de cada rede e segue para Publicar.</span></div>
-        <div class="ctrl"><span class="k">📚 Biblioteca</span><span class="d">Outra aba do Vídeo: Personagens, Cenários e Elementos. O que você cadastra entra nas cenas como imagem de referência e trava de identidade. (<span class="opt">/personagens</span>, <span class="opt">/cenarios</span> e <span class="opt">/elementos</span> redirecionam.)</span></div>
+        <div class="ctrl"><span class="k">📚 Biblioteca</span><span class="d">Item próprio do grupo Criar desde 2026-12-10 (vale para Imagem e Vídeo): Personagens, Cenários e Elementos. O que você cadastra entra nas cenas como imagem de referência e trava de identidade. (<span class="opt">/personagens</span>, <span class="opt">/cenarios</span> e <span class="opt">/elementos</span> redirecionam.)</span></div>
         <div class="ctrl"><span class="k">🧠 Regras de ofício</span><span class="d">Cada etapa segue regras da casa: gancho nos 3 primeiros segundos, fecho que conclui, fala que cabe na cena, ficha antes do filme, quadro aprovado antes de animar, câmera conforme o estilo e um motor por filme. Algumas entram no texto enviado à IA; outras são checagens que avisam ou bloqueiam antes de gastar.</span></div>
       </div>
 
@@ -602,6 +604,9 @@
         <div class="ctrl"><span class="k">Fala por cena</span><span class="d">Cada clipe da fila ganha um campo de texto: o que o narrador diz <b>enquanto aquele clipe roda</b>. O contador de caracteres é calculado pela <b>duração real do arquivo</b> (mostrada ao lado do nome), não por um valor fixo.</span></div>
         <div class="ctrl"><span class="k">📋 Colar roteiro inteiro</span><span class="d">Atalho pra quem já exportou o texto: cole <b>uma linha por cena</b> (TXT) ou o <b>SRT</b> da ferramenta externa e clique em distribuir. Os tempos do SRT são ignorados de propósito — na montagem cada fala é ancorada no início da <b>sua</b> cena.</span></div>
         <div class="ctrl"><span class="k">🎙️ Narração · 🔤 Legenda · 🎵 Trilha</span><span class="d">A voz é a <b>mesma</b> do seletor de narrador do painel de cima (a peça tem uma voz só). A legenda é word-level e só existe com narração — é o áudio que dá os tempos. A trilha entra por baixo, preservando o áudio original dos clipes.</span></div>
+        <div class="ctrl"><span class="k">🖼️ Capa nos primeiros quadros</span><span class="d"><b>Escolher capa</b> abre a Galeria: a imagem escolhida entra nos <b>5 primeiros quadros</b> do vídeo (0,2 s), que é o que Instagram e WhatsApp mostram como miniatura. Vem <b>ligada no 9:16</b> e desligada no 16:9 (o YouTube usa a capa enviada à parte). O áudio e a legenda não se mexem. Sem capa, nada muda.</span></div>
+        <div class="ctrl"><span class="k">🎚️ Como o som é mixado</span><span class="d">Regra fixa, medida em cada vídeo: <b>voz no topo</b>, trilha <b>abaixo</b> e abaixando sozinha enquanto alguém fala (volta a subir nas pausas), som-ambiente <b>mais baixo</b> que a trilha, efeitos pontuais. No fim o vídeo sai em <b>−14 LUFS</b> com pico abaixo de <b>−1 dB</b>, o volume de referência das redes: nem estoura nem fica baixo perto dos outros vídeos do feed.</span></div>
+        <div class="ctrl"><span class="k">🎵 Trilha casada com o fim</span><span class="d">Quando a música é mais longa que o vídeo, o corte é no <b>começo</b> (com uma entrada suave) para o <b>final da música</b> coincidir com o final do vídeo, com uma leve subida nos últimos segundos. Quando é mais curta, ela repete com emenda suave e fecha com fade-out no último quadro.</span></div>
         <div class="ctrl"><span class="k">A montagem NÃO estica o vídeo</span><span class="d">Fala maior que o clipe <b>vaza pra cena seguinte</b> e a última é cortada. Por isso o botão de montar fica travado enquanto alguma cena estiver estourada — e a mensagem diz <b>qual</b> cena encurtar.</span></div>
       </div>
 
@@ -1042,8 +1047,15 @@
       <div class="ctrls">
         <div class="ctrl"><span class="k">Editor por rede</span><span class="d">Ajusta o texto de cada rede. Selecione um trecho e use <b>B</b> (negrito) / <b>I</b> (itálico).</span></div>
         <div class="ctrl"><span class="k">Prévia por rede</span><span class="d">Mostra ao lado como o post fica em cada rede.</span></div>
-        <div class="ctrl"><span class="k">Aprovar e ir pra Publicar</span><span class="d">Fecha a revisão e leva pro Publicar. <b>Editar no editor completo</b> abre o editor grande; <b>Rejeitar/descartar</b> volta atrás.</span></div>
+        <div class="ctrl"><span class="k">Aprovar e ir pra Publicar</span><span class="d">Fecha a revisão e leva pro Publicar, onde você escolhe as redes, os perfis e a hora (publicar agora ou agendar). <b>Editar no editor completo</b> abre o editor grande; <b>Rejeitar/descartar</b> volta atrás.</span></div>
+        <div class="ctrl"><span class="k">⏳ Fila de aprovação</span><span class="d">No fim da mesma tela: peças prontas que chegaram por automação esperando seu OK. <b>👁 Visualizar / editar</b> abre a peça e deixa mudar tema e texto (a mídia não muda); <b>Aprovar</b> publica na hora nas redes conectadas; <b>Rejeitar</b> tira da fila. O endereço antigo <span class="opt">/aprovacoes</span> e o link do e-mail diário abrem aqui.</span></div>
+        <div class="ctrl"><span class="k">📦 Pacote de publicação</span><span class="d">Logo abaixo da revisão. Montado do próprio rascunho, <b>sem IA e sem gastar crédito</b>: <b>2 títulos</b> para escolher (o melhor pela nota do título vem primeiro), a <b>descrição</b> (o roteiro falado + o link do canal + capítulos + créditos), as <b>tags</b> e até 5 <b>hashtags</b>. Tudo editável. <b>Salvar pacote</b> guarda a edição e o título escolhido vai para o YouTube quando você não escrever outro no Publicar. <b>Salvar e usar no texto do YouTube</b> troca o texto do YouTube pela descrição (só se o YouTube já é rede do post). <b>Refazer do rascunho</b> descarta a edição.</span></div>
+        <div class="ctrl"><span class="k">Capítulos</span><span class="d">Só em vídeo <b>horizontal de 1 minuto ou mais</b> (no Short não existem). Seguem as regras do YouTube: o primeiro em 0:00, pelo menos 3, cada um com 10 s ou mais. Os tempos saem das cenas (a duração medida da narração, ou a estimada pela fala) e são acertados pela duração real do vídeo montado. Sem capítulo, o painel diz por quê.</span></div>
+        <div class="ctrl"><span class="k">Créditos</span><span class="d">Só o que o Reachyn sabe: trilha gerada por IA na peça e até 5 fontes da pesquisa. Música que <b>você enviou</b> entra com um lembrete para escrever o autor e a licença.</span></div>
+        <div class="ctrl"><span class="k">🚫🖼️ Checagem de tela parada</span><span class="d">Avisa, sem impedir nada: <b>Tela parada</b> (imagem sem zoom por mais de 4 s), <b>Silêncio</b> (trecho sem fala e sem trilha acima de 2 s), <b>Sem quebra de ritmo</b> (mais de 6 cenas seguidas do mesmo tipo de plano — só animação, só imagem…) e <b>Imagem repetida</b> (a mesma fonte por mais de 12 s, somando as cenas). Cada aviso diz as cenas e o que fazer. Os limites vêm do <a href="#conexoes">arquivo do canal</a>.</span></div>
       </div>
+      <div class="note"><span class="ic">🔍</span><div><span class="lbl">Imagem parada já entra com zoom lento</span>
+        Na montagem do vídeo narrado, toda cena que é só imagem ganha um zoom lento automático (até 12% de aproximação). Por isso a checagem quase nunca acusa “tela parada” ali: o que ela pega mais é imagem repetida, silêncio e falta de variedade de plano.</div></div>
     </section>
 
     <section class="feat" id="publicar">
@@ -1084,6 +1096,7 @@
         <div class="ctrl"><span class="k">Perfil</span><span class="d">Um conjunto de contas. <b>+ Adicionar perfil</b> cria quantos precisar (Marca, Cliente…).</span></div>
         <div class="ctrl"><span class="k">Conectar / Conectar outra</span><span class="d">Liga uma conta da rede ao perfil (abre o OAuth da plataforma).</span></div>
         <div class="ctrl"><span class="k">Remover</span><span class="d">Desconecta a conta daquela rede.</span></div>
+        <div class="ctrl"><span class="k">📺 Arquivo do canal</span><span class="d">As regras fixas do perfil: o <b>link padrão</b> que vai na descrição de todo vídeo, os <b>horários do lote</b> (padrão 12:00 e 19:00), o <b>tempo máximo da mesma imagem</b> na tela (padrão 12 s) e os <b>temas para produzir</b>, um por linha. Cada tema aparece como <span class="opt">já produzido</span> (com o rascunho ou a publicação parecida) ou <span class="opt">livre</span>, e o painel aponta o <b>próximo tema livre</b> — é o que evita repetir assunto. A comparação é por palavras, sem IA: “Por que o mar é salgado” e “o mar é salgado por quê?” contam como o mesmo tema.</span></div>
       </div>
       <div class="note why"><span class="ic">💳</span><div><span class="lbl">Custo</span>
         Publicação é cobrada por <b>rede conectada</b> (cota local cada) — separado da geração de conteúdo.</div></div>
@@ -1151,6 +1164,23 @@
       <div class="note tip"><span class="ic">📖</span><div><span class="lbl">Catálogo completo</span>
         O que cada um dos 18 roteiristas, 14 diretores e 15 planos de câmera faz está logo abaixo, no
         <a href="#catalogo"><b>Catálogo criativo</b></a>.</div></div>
+    </section>
+
+    <!-- ============ PRONÚNCIA E VOZ ============ -->
+    <section class="feat" id="pronuncia">
+      <span class="kicker">Conta · voz do canal</span>
+      <h2><span class="em">🗣️</span>Pronúncia e voz</h2>
+      <p class="what">Corrija uma vez o que a voz lê errado e a correção vale para toda narração: Narração avulsa,
+        Histórias, Quadrinhos, Estúdio de Animação e carrossel em vídeo. <b>Só a voz</b> recebe a troca: a legenda
+        e o texto do post continuam com a grafia original, no mesmo tempo da fala.</p>
+      <div class="ctrls">
+        <div class="ctrl"><span class="k">Vale para</span><span class="d"><span class="opt">Marca inteira</span> ou um <span class="opt">perfil</span>. A entrada do perfil vence a da marca. Sem perfil escolhido na geração, vale o perfil padrão.</span></div>
+        <div class="ctrl"><span class="k">Dicionário</span><span class="d">“Palavra escrita → como falar”. Ex.: <code>IBGE → i bê gê é</code>, <code>Reachyn → Rítchin</code>. Troca só a palavra inteira, sem diferenciar maiúscula. Acentue só o que a voz lê errado. Artigo e preposição (a, o, de, para…) não entram: acento neles muda o sentido.</span></div>
+        <div class="ctrl"><span class="k">Automático</span><span class="d">Números, valores e horas vão por extenso para a voz: <code>R$ 1.234,56</code> → “mil duzentos e trinta e quatro reais e cinquenta e seis centavos”; <code>12,5%</code> → “doze vírgula cinco por cento”; <code>2026</code> → “dois mil e vinte e seis”; <code>3ª</code> → “terceira”; <code>14h30</code> → “quatorze horas e trinta minutos”; <code>10/12/2026</code> → “dez de dezembro de dois mil e vinte e seis”. “á” solto perde o acento (a crase “à” fica).</span></div>
+        <div class="ctrl"><span class="k">Avisos</span><span class="d">Antes de gerar: sigla sem pronúncia, palavra que parece estrangeira, número grande demais e <b>frase curta demais</b> (menos de 4 palavras: a voz pode não reconhecer o português). Avisos não bloqueiam.</span></div>
+        <div class="ctrl"><span class="k">Velocidade</span><span class="d">Por formato e por perfil: <span class="opt">Vertical</span> (short, reels) padrão <b>1,15×</b> e <span class="opt">Horizontal</span> (vídeo longo) padrão <b>1,0×</b>. Vai de 0,7× a 1,2× (limite do motor de voz). A duração da cena segue o áudio real, então a peça já sai no tempo certo.</span></div>
+        <div class="ctrl"><span class="k">Testar um texto</span><span class="d">Cole um trecho e clique em <b>Conferir</b> para ver como a voz vai receber. Não gasta crédito.</span></div>
+      </div>
     </section>
 
     <!-- ============ CATÁLOGO CRIATIVO ============ -->

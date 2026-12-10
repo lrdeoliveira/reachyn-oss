@@ -464,6 +464,9 @@ type VideoOptions struct {
 	// e o engine não tinha o campo: o slider de intensidade era decorativo aqui.
 	GradeStrength int
 	Grain         bool // Sprint B: film grain/halation sutil
+	// CoverMusic — faixa pronta casada com o fim + capa nos primeiros quadros (zero value = sem
+	// efeito). Hoje só a montagem do Vox (AssembleVox) recebe; vai para o FinishOpts no acabamento.
+	CoverMusic media.CoverMusicOpts
 	// Persona: direção de estilo escolhida no console (aba Prompts, kind=video) — já em TEXTO,
 	// não slug. Entra na craft do clipe (atalho de 1 clipe) e no prompt de cada beat, então
 	// vale tanto pro vídeo simples quanto pro montado. Vazio = sem persona.
@@ -801,7 +804,18 @@ func (s *Service) clipModelOrderedEnd(ctx context.Context, provider, model, fall
 		return s.media.Persist(ctx, url, "video", "mp4"), nil
 	}
 
-	// ── Google Veo (API direta, operação longa — ver provider/video/google.go) ──
+	// ── Google: Gemini Omni (síncrono, bytes — ver provider/video/omni.go) ou Veo legado ──
+	// Fora do retry: cada chamada aceita é cobrada por segundo de vídeo. O Veo 3.1 preview foi
+	// desligado pelo Google em 22/10/2026; o ramo dele só existe para linha velha do catálogo.
+	if provider == "google" && !isVeoLegado(model) {
+		dur, _ := strconv.Atoi(strings.TrimSpace(duration))
+		data, ext, err := s.video.OmniGoogle(ctx, model, clip(prompt, 1500), aspect, imageURL, dur)
+		if err != nil {
+			log.Printf("vídeo: google omni (%s) falhou: %v — sem fallback (escolha explícita)", model, err)
+			return "", err
+		}
+		return s.media.PersistBytes(ctx, data, "clip", ext)
+	}
 	if provider == "google" {
 		uri, hdr, err := s.video.VeoGoogle(ctx, clip(prompt, 1500), aspect, imageURL)
 		if err != nil {
@@ -1173,7 +1187,7 @@ func voxSegmentos(preset, clipURL, imgB string, b Beat) []media.ShortBeat {
 // acabamento — o tratamento final da peça por preset. No Vox: movimento em degraus, transição
 // com rastro e, com legenda ligada, a tipografia animada do formato.
 func acabamento(opt *VideoOptions) media.FinishOpts {
-	fin := media.FinishOpts{Grade: opt.Grade, GradeStrength: opt.GradeStrength, Grain: opt.Grain}
+	fin := media.FinishOpts{Grade: opt.Grade, GradeStrength: opt.GradeStrength, Grain: opt.Grain, CoverMusic: opt.CoverMusic}
 	if opt.Preset == VoxPreset {
 		fin.FPSDelay = voxFPSDelay
 		fin.CutSting = true
@@ -1225,6 +1239,11 @@ type StoryBeat struct {
 	ImageURL string `json:"image_url"`
 	VideoURL string `json:"video_url"` // clipe i2v já gerado da cena (preferido); vazio → slide da imagem
 	Script   string `json:"script"`    // voiceover da cena (dita a narração + a legenda)
+	// 🗣️ Texto FALADO (console: dicionário de pronúncia + números por extenso). Vazio = a voz fala
+	// o Script. SayMap = pares [exibido, falado] que devolvem a grafia original à legenda no tempo
+	// em que a voz falou cada trecho. Repassados intactos ao serviço de mídia.
+	Say    string      `json:"say,omitempty"`
+	SayMap [][2]string `json:"say_map,omitempty"`
 	// Duração (s) DESTE slide quando NÃO há narração. 0 = default do serviço (image_duration).
 	// Existe pro carrossel-vídeo: slideshow de TEXTO não tolera duração uniforme — a capa tem
 	// ≤12 palavras e um slide interno chega a 32, e com o mesmo tempo ou a capa se arrasta ou o
@@ -1258,9 +1277,9 @@ func (s *Service) GenerateStoryVideo(ctx context.Context, beats []StoryBeat, voi
 	for _, b := range beats {
 		switch {
 		case b.VideoURL != "":
-			out = append(out, media.ShortBeat{ClipURL: b.VideoURL, Script: b.Script, Caption: b.Script, Sfx: b.Sfx, Vfx: b.Vfx, OverlayURL: b.OverlayURL})
+			out = append(out, media.ShortBeat{ClipURL: b.VideoURL, Script: b.Script, Caption: b.Script, Say: b.Say, SayMap: b.SayMap, Sfx: b.Sfx, Vfx: b.Vfx, OverlayURL: b.OverlayURL})
 		case b.ImageURL != "":
-			out = append(out, media.ShortBeat{ImageURL: b.ImageURL, Script: b.Script, Caption: b.Script, Sfx: b.Sfx, Vfx: b.Vfx, OverlayURL: b.OverlayURL, Duration: b.Duration, Still: b.Still, ZoomFrom: b.ZoomFrom, ZoomTo: b.ZoomTo})
+			out = append(out, media.ShortBeat{ImageURL: b.ImageURL, Script: b.Script, Caption: b.Script, Say: b.Say, SayMap: b.SayMap, Sfx: b.Sfx, Vfx: b.Vfx, OverlayURL: b.OverlayURL, Duration: b.Duration, Still: b.Still, ZoomFrom: b.ZoomFrom, ZoomTo: b.ZoomTo})
 		}
 	}
 	if len(out) == 0 {
@@ -1508,12 +1527,26 @@ func (s *Service) GenerateShortVideo(ctx context.Context, keyword, brief, voiceI
 	})
 }
 
-// GenerateVeoShort — M3 escreve prompt cinematográfico (cena + fala no idioma `lang`) → Veo (Google) → persiste.
-// lang: idioma da fala curta de hook no TEXT_PROMPT do Veo. Vazio/inválido -> pt-BR.
-func (s *Service) GenerateVeoShort(ctx context.Context, keyword, brief, style, lang string) (string, error) {
-	// Persona Veo 3 (Padrão de Excelência #76): TEXT_PROMPT rico, áudio integrado, sem texto na tela.
-	// A fala do hook sai no idioma escolhido (langName); o resto do prompt segue em inglês (técnico/visual).
-	sys := fmt.Sprintf(`Você é diretor criativo e prompt engineer do Google Veo 3. Escreva UM TEXT_PROMPT em inglês para um vídeo VERTICAL 9:16 de ~8 segundos com áudio integrado. Inclua: Subject, Context, Action, Visual Style, Camera Movement, Composition, Atmosphere e Audio (SFX + música/mood). Cinematográfico e realista. Inclua UMA fala curta de hook EM %s no formato Personagem: "fala". Termine SEMPRE com "And there is no text overlay." Responda DIRETO só o texto do prompt, SEM JSON, SEM <think>.`, strings.ToUpper(langName(lang))) + budoVideoRules + videoHardLimits + actorPhysicsRule
+// isVeoLegado — o model id pede o Veo antigo? Só a linha velha do catálogo (provider_model_id
+// "veo" do vid-premium) ou um id "veo-*" explícito. Todo o resto do provider google vai pro Omni.
+func isVeoLegado(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return m == "veo" || strings.HasPrefix(m, "veo-")
+}
+
+// GenerateVeoShort — o texto escreve um prompt cinematográfico (cena + fala no idioma `lang`) →
+// vídeo premium com áudio nativo → persiste. `model` vazio = Gemini Omni (o Veo 3.1 preview foi
+// desligado pelo Google em 22/10/2026); "veo"/"veo-*" = Veo legado. `duration` em segundos
+// (0 = padrão do motor). O nome ficou por compatibilidade da rota /v1/veo.
+// lang: idioma da fala curta de hook no prompt. Vazio/inválido -> pt-BR.
+func (s *Service) GenerateVeoShort(ctx context.Context, keyword, brief, style, lang, model string, duration int) (string, error) {
+	segundos := duration
+	if segundos <= 0 {
+		segundos = 8
+	}
+	// Persona de vídeo com áudio nativo (Padrão de Excelência #76): prompt rico, áudio integrado,
+	// sem texto na tela. A fala do hook sai no idioma escolhido; o resto em inglês (técnico/visual).
+	sys := fmt.Sprintf(`Você é diretor criativo e prompt engineer de vídeo generativo com áudio nativo. Escreva UM TEXT_PROMPT em inglês para um vídeo VERTICAL 9:16 de ~%d segundos com áudio integrado. Inclua: Subject, Context, Action, Visual Style, Camera Movement, Composition, Atmosphere e Audio (SFX + música/mood). Cinematográfico e realista. Inclua UMA fala curta de hook EM %s no formato Personagem: "fala". Termine SEMPRE com "And there is no text overlay." Responda DIRETO só o texto do prompt, SEM JSON, SEM <think>.`, segundos, strings.ToUpper(langName(lang))) + budoVideoRules + videoHardLimits + actorPhysicsRule
 	if d, ok := videoStyleDirective[style]; ok {
 		sys += " " + d
 	}
@@ -1521,25 +1554,32 @@ func (s *Service) GenerateVeoShort(ctx context.Context, keyword, brief, style, l
 	if err != nil {
 		return "", err
 	}
-	// Geração premium DIRETA no Google (o atalho pelo agregador, ~25% do custo, saiu em
-	// 2026-08-03 junto com ele). Devolve a URI + o header de auth pro download, repassado ao
-	// ffmpeg-service, que persiste no Scality.
-	uri, hdr, err := s.video.VeoGoogle(ctx, clip(prompt, 1500), "9:16", "")
+	if isVeoLegado(model) {
+		// Veo DIRETO no Google: devolve a URI + o header de auth pro download, repassado ao
+		// ffmpeg-service, que persiste no Scality.
+		uri, hdr, err := s.video.VeoGoogle(ctx, clip(prompt, 1500), "9:16", "")
+		if err != nil {
+			return "", err
+		}
+		if uri == "" {
+			return "", fmt.Errorf("vídeo premium não retornou vídeo")
+		}
+		return s.media.PersistWithHeaders(ctx, uri, "veo", "mp4", hdr), nil
+	}
+	// Omni: síncrono, devolve os bytes do mp4 → sobe direto pro Scality.
+	data, ext, err := s.video.OmniGoogle(ctx, model, clip(prompt, 1500), "9:16", "", duration)
 	if err != nil {
 		return "", err
 	}
-	if uri == "" {
-		return "", fmt.Errorf("Veo não retornou vídeo")
-	}
-	return s.media.PersistWithHeaders(ctx, uri, "veo", "mp4", hdr), nil
+	return s.media.PersistBytes(ctx, data, "veo", ext)
 }
 
 // GenerateVeoNarrated — Veo MUDO + narração própria (voz do tenant) + legenda. Gera
 // o Veo, remove o áudio nativo, escreve um roteiro curto a partir da referência e
 // monta voz+legenda via /shortform (1 cena). Fallbacks graciosos: se o strip ou a
 // montagem falharem, devolve o melhor disponível (vídeo mudo ou o Veo original).
-func (s *Service) GenerateVeoNarrated(ctx context.Context, keyword, brief, style, lang, voiceID string) (string, error) {
-	veoURL, err := s.GenerateVeoShort(ctx, keyword, brief, style, lang)
+func (s *Service) GenerateVeoNarrated(ctx context.Context, keyword, brief, style, lang, voiceID, model string, duration int) (string, error) {
+	veoURL, err := s.GenerateVeoShort(ctx, keyword, brief, style, lang, model, duration)
 	if err != nil {
 		return "", err
 	}

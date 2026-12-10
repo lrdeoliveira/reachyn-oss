@@ -78,6 +78,8 @@ type JobsApi = {
   dismiss: (id: string) => void;
   /** Cancela as tarefas em andamento (todas, ou só as dos ids dados). Devolve quantas parou. */
   cancelar: (ids?: string[]) => Promise<number>;
+  /** Escuta cancelamentos da Central para parar intervalos locais da tela de origem. */
+  onCancel: (cb: (ids: Set<string>) => void) => () => void;
 };
 
 const JobsCtx = createContext<JobsApi | null>(null);
@@ -88,6 +90,10 @@ export function useJobs(): JobsApi {
   const ctx = useContext(JobsCtx);
   if (!ctx) throw new Error("useJobs fora do <JobCenterProvider>");
   return ctx;
+}
+
+export function useJobsOpcional(): JobsApi | null {
+  return useContext(JobsCtx);
 }
 
 function load(): Job[] {
@@ -105,6 +111,7 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const jobsRef = useRef<Job[]>(jobs);
   jobsRef.current = jobs;
+  const cancelListeners = useRef<Set<(ids: Set<string>) => void>>(new Set());
 
   // hidrata do localStorage no client (evita mismatch de SSR)
   useEffect(() => { setJobs(load()); }, []);
@@ -221,6 +228,11 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
   const clearFinished = useCallback(() => setJobs((all) => all.filter((j) => j.status === "running")), []);
   const dismiss = useCallback((id: string) => setJobs((all) => all.filter((j) => j.id !== id)), []);
 
+  const onCancel = useCallback((cb: (ids: Set<string>) => void) => {
+    cancelListeners.current.add(cb);
+    return () => { cancelListeners.current.delete(cb); };
+  }, []);
+
   // ⛔ Cancelar: marca no servidor (o que está na fila nem começa; o que está gerando é descartado
   // e a cota volta) e tira a tarefa do acompanhamento. Personagem e projeto de animação ainda não
   // têm cancelamento no servidor: nesses, só o acompanhamento para.
@@ -234,6 +246,7 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
     }
     const parados = new Set(alvo.map((j) => j.id));
     setJobs((all) => all.map((x) => (parados.has(x.id) ? { ...x, status: "canceled" as const, doneAt: Date.now() } : x)));
+    cancelListeners.current.forEach((cb) => cb(parados));
     toast.ok(alvo.length === 1 ? "Tarefa cancelada." : `${alvo.length} tarefas canceladas.`);
     return alvo.length;
   }, [toast]);
@@ -245,7 +258,8 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
     clearFinished,
     dismiss,
     cancelar,
-  }), [jobs, registerJob, clearFinished, dismiss, cancelar]);
+    onCancel,
+  }), [jobs, registerJob, clearFinished, dismiss, cancelar, onCancel]);
 
   return <JobsCtx.Provider value={api}>{children}</JobsCtx.Provider>;
 }

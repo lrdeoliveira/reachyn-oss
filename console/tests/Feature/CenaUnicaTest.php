@@ -293,4 +293,52 @@ class CenaUnicaTest extends TestCase
                 && $p['subtitles'] === true;
         });
     }
+
+    public function test_montagem_leva_capa_e_faixa_do_acervo_ao_engine(): void
+    {
+        Bus::fake();
+        $this->actingAs($this->cliente)->postJson('/api/studio/vox-montar', [
+            'aspect' => '9:16', 'music' => false,
+            'clipUrls' => [self::BASE.'/a.mp4', self::BASE.'/b.mp4'],
+            'coverUrl' => self::BASE.'/capa.jpg', 'coverFirstFrames' => false, 'musicUrl' => self::BASE.'/trilha.mp3',
+        ])->assertOk();
+
+        Bus::assertDispatched(GenerateVideoJob::class, function ($job) {
+            $p = (fn () => $this->payload)->call($job);
+
+            return $job->endpoint === '/v1/filmassemble' && $p['coverUrl'] === self::BASE.'/capa.jpg'
+                && $p['coverFirstFrames'] === false && $p['musicUrl'] === self::BASE.'/trilha.mp3';
+        });
+    }
+
+    public function test_montagem_sem_capa_nao_manda_campo_e_o_formato_decide(): void
+    {
+        Bus::fake();
+        $this->actingAs($this->cliente)->postJson('/api/studio/vox-montar', [
+            'aspect' => '9:16', 'music' => false, 'clipUrls' => [self::BASE.'/a.mp4', self::BASE.'/b.mp4'],
+            'coverUrl' => self::BASE.'/capa.png',
+        ])->assertOk();
+
+        Bus::assertDispatched(GenerateVideoJob::class, function ($job) {
+            $p = (fn () => $this->payload)->call($job);
+
+            return $p['coverUrl'] === self::BASE.'/capa.png' && ! array_key_exists('coverFirstFrames', $p)
+                && ! array_key_exists('musicUrl', $p);
+        });
+    }
+
+    public function test_capa_ou_faixa_de_fora_do_acervo_e_recusada_antes_de_cobrar(): void
+    {
+        Bus::fake();
+        foreach ([
+            ['coverUrl' => 'https://evil.test/capa.jpg'],
+            ['coverUrl' => self::BASE.'/nao-e-imagem.mp4'],
+            ['musicUrl' => self::BASE.'/nao-e-audio.jpg'],
+        ] as $extra) {
+            $this->actingAs($this->cliente)->postJson('/api/studio/vox-montar', [
+                'aspect' => '9:16', 'clipUrls' => [self::BASE.'/a.mp4', self::BASE.'/b.mp4'],
+            ] + $extra)->assertStatus(422);
+        }
+        Bus::assertNotDispatched(GenerateVideoJob::class);
+    }
 }

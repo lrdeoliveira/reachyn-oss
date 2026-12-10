@@ -36,7 +36,7 @@ class SendDailyNotices extends Command
                     "⏳ {$pend} peça(s) aguardando sua aprovação",
                     'Tem conteúdo esperando por você',
                     "Há {$pend} peça(s) na fila de aprovação. Elas só vão ao ar depois do seu OK.",
-                    $studio.'/aprovacoes',
+                    $studio.'/aprovar#fila',
                     'Revisar e aprovar',
                 ), 'approvals_digest:org:'.$org->id, 72000); // 20h — no máx. 1 por dia
                 $n++;

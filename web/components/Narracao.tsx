@@ -3,13 +3,16 @@
 // 🎙️ NARRAÇÃO avulsa (aba Áudio, 2026-12-05): texto → voz → Galeria. Mesmo caminho da prévia de
 // narração do Roteiro (/studio/tts), agora com tela própria e o seletor de Modelo à vista.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Cpu, Languages, Mic, PenLine } from "lucide-react";
 import { Console } from "@/lib/api";
 import { Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
 import { NarradorSeletor } from "@/components/NarradorSeletor";
 import { Campo, Etapa, GRADE, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { useToast } from "@/components/ui/Toast";
+import { AvisosVoz } from "@/components/AvisosVoz";
+import { Voz, type Previa } from "@/lib/pronuncia";
 
 const soNarracao = (m: ModeloInfo) => !m.subtype || m.subtype === "text_to_speech";
 const IDIOMAS: [string, string][] = [["pt-BR", "Português (BR)"], ["en-US", "Inglês (US)"]];
@@ -23,6 +26,17 @@ export function Narracao() {
   const [voz, setVoz] = useState("");
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
+  // 🗣️ Conferência do texto falado (dicionário de pronúncia + números por extenso), ANTES de gerar.
+  const [previa, setPrevia] = useState<Previa | null>(null);
+  useEffect(() => {
+    const t = texto.trim();
+    if (!t) { setPrevia(null); return; }
+    let vivo = true;
+    const id = window.setTimeout(() => {
+      Voz.previa(t, null, lang).then((p) => { if (vivo) setPrevia(p); }).catch(() => { if (vivo) setPrevia(null); });
+    }, 700);
+    return () => { vivo = false; window.clearTimeout(id); };
+  }, [texto, lang]);
 
   async function gerar() {
     const t = texto.trim();
@@ -52,6 +66,8 @@ export function Narracao() {
           <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={6} disabled={busy}
             placeholder="Escreva o texto que vai ser narrado."
             style={{ ...INP, resize: "vertical", lineHeight: 1.5 }} />
+          {previa && <AvisosVoz avisos={previa.avisos} falado={previa.falado} original={texto} />}
+          <Link href="/pronuncia" prefetch={false} className="linkbtn" style={{ fontSize: ".76rem", alignSelf: "flex-start" }}>Dicionário de pronúncia e velocidade da voz</Link>
         </Etapa>
         <Etapa n={2} icone={Mic} titulo="Voz" ajuda="Ouça a amostra ou a primeira frase do seu texto antes de gerar">
           <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={texto} disabled={busy}

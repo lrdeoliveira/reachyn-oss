@@ -51,6 +51,9 @@ class UsageController extends Controller
                 'monthly' => $org->monthlyCredits(),
                 'exempt' => $org->isExempt(),
                 'costs' => UsageService::CREDIT_COST,
+                // Preço das rotas de texto por IA sem modelo escolhido (config/texto_ia.php). Com
+                // modelo, vale o `cost_credits` dele no /api/gen-models?kind=text.
+                'text_costs' => array_map('intval', (array) config('texto_ia.custos', [])),
                 'recent' => $recent,
             ],
         ]);

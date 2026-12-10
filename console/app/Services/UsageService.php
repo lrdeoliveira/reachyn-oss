@@ -71,7 +71,7 @@ class UsageService
 
     /** Cota DIÁRIA de pesquisa para conta em TRIAL. Pesquisa fica liberada sem plano e custa
      *  ~US$0,01–0,05/busca → teto diário é o anti denial-of-wallet (baseline secure). Assinantes
-     *  e orgs exempt NÃO passam por esta cota (pesquisa faz parte do plano pago). */
+     *  e orgs exempt NÃO passam por esta cota: pagam a busca em créditos (config texto_ia.custos.pesquisa). */
     public const RESEARCH_TRIAL_DAILY = 10;
 
     public function period(): string

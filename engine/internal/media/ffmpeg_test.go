@@ -57,3 +57,46 @@ func TestConcatClipsSemAnimNaoMudaOBody(t *testing.T) {
 		t.Errorf("subtitle_pos = %#v, queria top (estilo de sempre intacto)", body["subtitle_pos"])
 	}
 }
+
+// 🎵🖼️ Faixa pronta + capa (2026-12-10): chegam ao serviço quando informadas e não aparecem
+// quando não — o body antigo segue idêntico. cover_first_frames só vai quando escolhido
+// (ausente = o serviço decide pelo formato: ligada no vertical).
+func TestConcatClipsCapaEFaixa(t *testing.T) {
+	nao := false
+	body := capturaConcat(t, FilmMixOpts{CoverMusic: CoverMusicOpts{
+		MusicURL: "https://media.x/m.mp3", CoverURL: "https://media.x/c.jpg", CoverFirstFrames: &nao,
+	}})
+	if body["music_url"] != "https://media.x/m.mp3" || body["cover_url"] != "https://media.x/c.jpg" {
+		t.Errorf("music_url/cover_url não chegaram: %#v / %#v", body["music_url"], body["cover_url"])
+	}
+	if body["cover_first_frames"] != false {
+		t.Errorf("cover_first_frames = %#v, queria false", body["cover_first_frames"])
+	}
+	vazio := capturaConcat(t, FilmMixOpts{})
+	for _, k := range []string{"music_url", "cover_url", "cover_first_frames"} {
+		if _, ok := vazio[k]; ok {
+			t.Errorf("%s não deveria estar no body sem a opção", k)
+		}
+	}
+}
+
+func TestShortformCapaEFaixa(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"video_url":"http://x/s.mp4"}`))
+	}))
+	defer srv.Close()
+	fin := FinishOpts{CoverMusic: CoverMusicOpts{CoverURL: "https://media.x/c.jpg"}}
+	if _, err := New(srv.URL, "tok").Shortform(context.Background(), []ShortBeat{{ClipURL: "c.mp4"}}, "v", true, true, true, "", false, "pt-BR", "9:16", SubtitleStyle{}, NarrationOpts{}, fin, TransitionOpts{}); err != nil {
+		t.Fatalf("Shortform: %v", err)
+	}
+	if got["cover_url"] != "https://media.x/c.jpg" {
+		t.Errorf("cover_url = %#v", got["cover_url"])
+	}
+	if _, ok := got["cover_first_frames"]; ok {
+		t.Error("cover_first_frames não deveria ir sem escolha (o serviço decide pelo formato)")
+	}
+}

@@ -14,8 +14,10 @@ use App\Http\Controllers\Api\GenerationKeyController;
 use App\Http\Controllers\Api\GenLinesController;
 use App\Http\Controllers\Api\GenModelController;
 use App\Http\Controllers\Api\GeracaoController;
+use App\Http\Controllers\Api\PacoteController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\PromptController;
+use App\Http\Controllers\Api\PronunciaController;
 use App\Http\Controllers\Api\ProviderCreditController;
 use App\Http\Controllers\Api\PublicationController;
 use App\Http\Controllers\Api\PublishKeyController;
@@ -63,6 +65,9 @@ Route::post('/studio/sso-exchange', function (Request $request) {
 // ⚠️ throttle SEMPRE com PREFIXO (3º arg): sem ele, o Laravel usa a MESMA chave (sha1 do user id)
 // pra TODAS as rotas — o polling do app esgotava o balde compartilhado e rotas de limite baixo
 // (retry 10/min, variações 6/min) respondiam 429 na PRIMEIRA tentativa. Incidente 2026-07-08.
+// Rotas de TEXTO por IA levam também `throttle:texto-ia` (limite compartilhado entre todas elas,
+// definido no AppServiceProvider; valores em config/texto_ia.php). Rota nova que chama IA de texto
+// precisa dele e da cobrança (Concerns\CobraTextoDeIA ou UsageService::tryConsume).
 Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base'])->group(function () {
     // Fase 2: 'tenant' = marca ATIVA (selecionada); 'organization' = billing; 'brands' = marcas da org.
     Route::get('/me', function (Request $request) {
@@ -182,9 +187,9 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // Studio — fluxo do dashboard (rascunho): pesquisar → conteúdo → mídia → publicar
     // AUD-003/019: rotas de IA de texto (gastam crédito de pesquisa/LLM) têm throttle dedicado
     // mais apertado (30/min) além do limite base do grupo.
-    Route::post('/studio/research', [StudioController::class, 'research'])->middleware('throttle:30,1,research');
-    Route::post('/studio/deepsearch', [StudioController::class, 'deepResearch'])->middleware('throttle:30,1,deepsearch');
-    Route::post('/studio/resummarize', [StudioController::class, 'resummarize'])->middleware('throttle:30,1,resummarize');
+    Route::post('/studio/research', [StudioController::class, 'research'])->middleware(['throttle:30,1,research', 'throttle:texto-ia']);
+    Route::post('/studio/deepsearch', [StudioController::class, 'deepResearch'])->middleware(['throttle:30,1,deepsearch', 'throttle:texto-ia']);
+    Route::post('/studio/resummarize', [StudioController::class, 'resummarize'])->middleware(['throttle:30,1,resummarize', 'throttle:texto-ia']);
     Route::get('/studio/brand-voice', [StudioController::class, 'brandVoice']);
     Route::post('/studio/brand-voice', [StudioController::class, 'brandVoice'])->middleware('throttle:30,1,brand-voice');
     Route::get('/studio/brand-kit', [StudioController::class, 'brandKit']);
@@ -192,8 +197,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/studio/compose', [StudioController::class, 'compose'])->middleware('throttle:30,1,compose');
     Route::post('/studio/shot-card', [StudioController::class, 'shotCard'])->middleware('throttle:30,1,shot-card');
     Route::patch('/studio/research', [StudioController::class, 'researchUpdate']);
-    Route::post('/studio/imageprompt', [StudioController::class, 'imagePrompt'])->middleware('throttle:30,1,imageprompt');
-    Route::post('/studio/mediaprompts', [StudioController::class, 'mediaPrompts'])->middleware('throttle:30,1,mediaprompts');
+    Route::post('/studio/imageprompt', [StudioController::class, 'imagePrompt'])->middleware(['throttle:30,1,imageprompt', 'throttle:texto-ia']);
+    Route::post('/studio/mediaprompts', [StudioController::class, 'mediaPrompts'])->middleware(['throttle:30,1,mediaprompts', 'throttle:texto-ia']);
     Route::get('/studio/voices', [StudioController::class, 'voices']);
     Route::post('/studio/voice-samples', [StudioController::class, 'voiceSamples'])->middleware('throttle:6,1,voice-samples'); // 🔊 mesma frase em até 6 vozes (1 narração por rodada)
     Route::get('/studio/search-keys', [StudioController::class, 'searchKeys']);
@@ -205,15 +210,15 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::get('/studio/draft', [StudioController::class, 'show']);
     // Criar rascunho EM BRANCO (sem pesquisa) — só o tema; a geração roda com brief vazio.
     Route::post('/studio/draft', [StudioController::class, 'createBlank']);
-    Route::post('/studio/text', [StudioController::class, 'text'])->middleware('throttle:30,1,text');
+    Route::post('/studio/text', [StudioController::class, 'text'])->middleware(['throttle:30,1,text', 'throttle:texto-ia']);
     // 🎞️ Motion: anima a TELA ESTÁTICA aprovada (gate de aprovação — a tela custa pouco, o vídeo caro).
     Route::post('/studio/motion-clip', [StudioController::class, 'motionClip'])->middleware('throttle:20,1,motion-clip');
     // 🎬 JUNTAR os clipes de motion num vídeo só. Não gera nem cobra crédito de IA — os clipes já
     // foram pagos; é a mesma montagem do filme contínuo (/concat-clips), reusada.
     Route::post('/studio/motion-join', [StudioController::class, 'motionJoin'])->middleware('throttle:10,1,motion-join');
-    Route::post('/studio/story', [StudioController::class, 'story'])->middleware('throttle:20,1,story');
-    Route::post('/studio/story-review', [StudioController::class, 'storyReview'])->middleware('throttle:12,1,story-review'); // 🎬 script doctor (S2, texto puro)
-    Route::post('/studio/story-structure', [StudioController::class, 'storyStructure'])->middleware('throttle:12,1,story-structure'); // 🎬 espinha dramática (S2 passo 1)
+    Route::post('/studio/story', [StudioController::class, 'story'])->middleware(['throttle:20,1,story', 'throttle:texto-ia']);
+    Route::post('/studio/story-review', [StudioController::class, 'storyReview'])->middleware(['throttle:12,1,story-review', 'throttle:texto-ia']); // 🎬 script doctor (S2, texto puro)
+    Route::post('/studio/story-structure', [StudioController::class, 'storyStructure'])->middleware(['throttle:12,1,story-structure', 'throttle:texto-ia']); // 🎬 espinha dramática (S2 passo 1)
     Route::patch('/studio/story-scenes', [StudioController::class, 'storyScenes']);
     Route::post('/studio/story-reference', [StudioController::class, 'storyReference']);
     Route::post('/studio/story-reference-url', [StudioController::class, 'storyReferenceUrl']);
@@ -232,7 +237,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/studio/story-edit-image', [StudioController::class, 'storyEditImage'])->middleware('throttle:30,1,story-edit-image');
     Route::post('/studio/story-clip', [StudioController::class, 'storyClip'])->middleware('throttle:30,1,story-clip');
     Route::post('/studio/story-video', [StudioController::class, 'storyVideo'])->middleware('throttle:20,1,story-video');
-    Route::post('/studio/story-texts', [StudioController::class, 'storyTexts'])->middleware('throttle:20,1,story-texts');
+    Route::post('/studio/story-texts', [StudioController::class, 'storyTexts'])->middleware(['throttle:20,1,story-texts', 'throttle:texto-ia']);
     // Redes definitivas do post (não gera nada, não gasta crédito) — a seleção das badges manda.
     Route::post('/studio/post-networks', [StudioController::class, 'postNetworks'])->middleware('throttle:60,1,post-networks');
     // 🎬 MOVIES REMOVIDO (2026-07-22): a aba dependia de a IA obedecer a grade do storyboard-sheet
@@ -255,7 +260,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // peça virar dinheiro. Ver StudioController::voxRoteiro.
     // 💳 Luz de saldo do provedor (leitura, barata) — a tela avisa antes de o cliente gastar.
     Route::get('/studio/saldo', [StudioController::class, 'saldoProvedor']);
-    Route::post('/studio/vox-roteiro', [StudioController::class, 'voxRoteiro'])->middleware('throttle:20,1,vox-roteiro');
+    Route::post('/studio/vox-roteiro', [StudioController::class, 'voxRoteiro'])->middleware(['throttle:20,1,vox-roteiro', 'throttle:texto-ia']);
     // 🎬 Montador da aba Vox: concatena clipes do acervo (subidos ou da galeria) na ordem dada,
     // via o MESMO /v1/filmassemble da aba Filme. Ver StudioController::voxMontar.
     Route::post('/studio/vox-montar', [StudioController::class, 'voxMontar'])->middleware('throttle:10,1,vox-montar');
@@ -275,12 +280,12 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // rotas SEPARADAS de propósito — o usuário revisa o plano antes de gastar N imagens.
     // Throttles com PREFIXO próprio: chave sem prefixo é compartilhada entre rotas e derruba uma
     // por causa do uso da outra (429 já visto em produção).
-    Route::post('/studio/carousel', [StudioController::class, 'carousel'])->middleware('throttle:20,1,carousel-plan');
+    Route::post('/studio/carousel', [StudioController::class, 'carousel'])->middleware(['throttle:20,1,carousel-plan', 'throttle:texto-ia']);
     Route::post('/studio/carousel-render', [StudioController::class, 'carouselRender'])->middleware('throttle:20,1,carousel-render');
     // 🎞️ Carrossel → VÍDEO: monta os slides já renderizados num vídeo vertical. Prefixo PRÓPRIO no
     // throttle — throttle sem prefixo COMPARTILHA a chave entre rotas (incidente 2026-07-08).
     Route::post('/studio/carousel-video', [StudioController::class, 'carouselVideo'])->middleware('throttle:10,1,carousel-video');
-    Route::post('/studio/visual-brief', [StudioController::class, 'visualBrief'])->middleware('throttle:10,1,visual-brief');
+    Route::post('/studio/visual-brief', [StudioController::class, 'visualBrief'])->middleware(['throttle:10,1,visual-brief', 'throttle:texto-ia']);
     Route::post('/studio/enhance', [StudioController::class, 'enhance'])->middleware('throttle:30,1,enhance'); // pós-processa imagem existente (upscale/remover fundo)
     Route::post('/studio/reformat', [StudioController::class, 'reformat'])->middleware('throttle:30,1,reformat'); // 🖼️ mesma arte em N proporções (GD, custo zero)
     // Fluxo Rápido / Quick Start (benchmark Nordy+RunningHub): templates de criação + EasyApps de pós-produção.
@@ -312,6 +317,17 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // ⛔ Central de tarefas: cancela a geração em andamento de um rascunho (ou de todos os pedidos, nas máquinas locais).
     Route::post('/generation/cancel', [GeracaoController::class, 'cancelar'])->middleware('throttle:30,1,generation-cancel');
     Route::post('/studio/unschedule', [StudioController::class, 'unschedule'])->middleware('throttle:30,1,studio-unschedule'); // cancela o agendamento
+    // 🗓️ Lote: distribui N peças prontas nos horários do perfil (padrão 12h e 19h), sem repetir rede no mesmo horário.
+    Route::post('/studio/schedule-batch', [StudioController::class, 'scheduleBatch'])->middleware('throttle:10,1,studio-schedule-batch');
+    // 📦 Pacote de publicação (títulos, descrição, capítulos, créditos, tags) + checagem anti-estático. Sem IA, sem crédito.
+    Route::get('/studio/pacote', [PacoteController::class, 'show'])->middleware('throttle:60,1,studio-pacote');
+    Route::patch('/studio/pacote', [PacoteController::class, 'update'])->middleware('throttle:30,1,studio-pacote-salvar');
+    Route::get('/studio/anti-estatico', [PacoteController::class, 'antiEstatico'])->middleware('throttle:60,1,studio-anti-estatico');
+    // 🗂️ Pauta sem repetição: o tema já foi produzido pela marca? (consulta rascunhos e publicações)
+    Route::get('/studio/pauta/checar', [PacoteController::class, 'checarTema'])->middleware('throttle:60,1,studio-pauta');
+    // 📺 Arquivo do canal por perfil: link padrão, horários, tempo máximo por fonte e backlog de temas.
+    Route::get('/profiles/{profile}/canal', [PacoteController::class, 'canal'])->whereNumber('profile')->middleware('throttle:60,1,profile-canal');
+    Route::put('/profiles/{profile}/canal', [PacoteController::class, 'canalUpdate'])->whereNumber('profile')->middleware('throttle:20,1,profile-canal-salvar');
     Route::get('/studio/publish-status', [StudioController::class, 'publishStatus']);
     // 🧭 Esteira: rascunhos da marca com a etapa (derivada) e o próximo passo de cada um.
     Route::get('/studio/pipeline', [StudioController::class, 'pipeline'])->middleware('throttle:60,1,studio-pipeline');
@@ -323,9 +339,9 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // Geração (proxy autenticado → engine, com enforcement de quota)
     // AUD-003/019: research/summarize/text não têm cota (texto) → throttle dedicado 30/min
     // garante que NENHUMA rota que gasta IA fique sem rate limit. As de mídia já têm cota (402).
-    Route::post('/generate/research', [GenerateController::class, 'research'])->middleware('throttle:30,1,generate-research');
-    Route::post('/generate/summarize', [GenerateController::class, 'summarize'])->middleware('throttle:30,1,generate-summarize');
-    Route::post('/generate/text', [GenerateController::class, 'text'])->middleware('throttle:30,1,generate-text');
+    Route::post('/generate/research', [GenerateController::class, 'research'])->middleware(['throttle:30,1,generate-research', 'throttle:texto-ia']);
+    Route::post('/generate/summarize', [GenerateController::class, 'summarize'])->middleware(['throttle:30,1,generate-summarize', 'throttle:texto-ia']);
+    Route::post('/generate/text', [GenerateController::class, 'text'])->middleware(['throttle:30,1,generate-text', 'throttle:texto-ia']);
     Route::post('/generate/thumbnail', [GenerateController::class, 'thumbnail'])->middleware('throttle:30,1,generate-thumbnail');
     // /generate/image RESTAURADO (2026-08-01): a remoção de 2026-07-16 alegou "nenhum caller" e
     // estava errada — abas Imagem, Sprite e Ficha do personagem chamam e ESPERAM a URL na resposta
@@ -345,13 +361,13 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // 🎬 ESTÚDIO DE ANIMAÇÃO (roteiro → desenho pronto): wizard da aba /animacao. Toda geração
     // é assíncrona (jobs) + gasta crédito de IA → throttle DEDICADO por rota (incidente 2026-07-08).
     Route::get('/animation', [AnimationController::class, 'index']);
-    Route::post('/animation', [AnimationController::class, 'store'])->middleware('throttle:10,1,animation-create');
+    Route::post('/animation', [AnimationController::class, 'store'])->middleware(['throttle:10,1,animation-create', 'throttle:texto-ia']);
     Route::get('/animation/{id}', [AnimationController::class, 'show']);
     Route::patch('/animation/{id}', [AnimationController::class, 'update']);
     Route::delete('/animation/{id}', [AnimationController::class, 'destroy'])->middleware('throttle:20,1,animation-delete');
     Route::post('/animation/{id}/element', [AnimationController::class, 'element'])->middleware('throttle:30,1,animation-element');
     Route::post('/animation/{id}/element-character', [AnimationController::class, 'elementCharacter'])->middleware('throttle:30,1,animation-element-character'); // 🎭 biblioteca (sem custo)
-    Route::post('/animation-structure', [AnimationController::class, 'structure'])->middleware('throttle:12,1,animation-structure'); // 🎬 Sala de Roteiro (texto puro, pré-projeto)
+    Route::post('/animation-structure', [AnimationController::class, 'structure'])->middleware(['throttle:12,1,animation-structure', 'throttle:texto-ia']); // 🎬 Sala de Roteiro (texto puro, pré-projeto)
     // 🎞️ FOLHA DE STORYBOARD — o documento conferido ANTES da montagem. Composta dos keyframes que
     // já existem (não gera imagem, não gasta crédito), com a grade desenhada pelo compositor: é o
     // conserto da falha que matou a aba Movies em 2026-07-22 (a IA não obedecia a grade pedida).
@@ -361,15 +377,15 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/animation/{id}/motion', [AnimationController::class, 'motion'])->middleware('throttle:6,1,animation-motion'); // 🕺 motion transfer (RunningHub, premium/caro/assíncrono)
     Route::post('/animation/{id}/frame-variations', [AnimationController::class, 'frameVariations'])->middleware('throttle:6,1,animation-frame-variations'); // 🎲 síncrono, N imagens por request
     Route::post('/animation/{id}/frame-edit', [AnimationController::class, 'frameEdit'])->middleware('throttle:30,1,animation-frame-edit'); // ✏️ i2i "mude só isto"
-    Route::post('/animation/{id}/review', [AnimationController::class, 'review'])->middleware('throttle:12,1,animation-review'); // 🩺 script doctor (texto puro)
-    Route::post('/animation/{id}/section', [AnimationController::class, 'section'])->middleware('throttle:20,1,animation-section'); // ↻ regenera 1 seção do plano (paridade com o Filme)
+    Route::post('/animation/{id}/review', [AnimationController::class, 'review'])->middleware(['throttle:12,1,animation-review', 'throttle:texto-ia']); // 🩺 script doctor (texto puro)
+    Route::post('/animation/{id}/section', [AnimationController::class, 'section'])->middleware(['throttle:20,1,animation-section', 'throttle:texto-ia']); // ↻ regenera 1 seção do plano (paridade com o Filme)
     Route::post('/animation/{id}/element-scenario', [AnimationController::class, 'elementScenario'])->middleware('throttle:30,1,animation-element-scenario'); // 🌍 biblioteca de cenários (sem custo)
     Route::post('/animation/{id}/elements', [AnimationController::class, 'elements'])->middleware('throttle:10,1,animation-elements');
     // Curadoria da lista de elementos (sem custo — não gera imagem): acrescentar o que a IA não
     // extraiu e remover o que ela extraiu errado. Antes só dava pra GERAR, nunca pra editar a lista.
     Route::post('/animation/{id}/element-add', [AnimationController::class, 'elementAdd'])->middleware('throttle:30,1,animation-element-add');
     Route::delete('/animation/{id}/element', [AnimationController::class, 'elementRemove'])->middleware('throttle:30,1,animation-element-remove');
-    Route::post('/animation/{id}/reparse-elements', [AnimationController::class, 'reparseElements'])->middleware('throttle:6,1,animation-reparse-elements'); // volta atrás de um excluir demais
+    Route::post('/animation/{id}/reparse-elements', [AnimationController::class, 'reparseElements'])->middleware(['throttle:6,1,animation-reparse-elements', 'throttle:texto-ia']); // volta atrás de um excluir demais
     Route::post('/animation/{id}/frame', [AnimationController::class, 'frame'])->middleware('throttle:30,1,animation-frame');
     Route::post('/animation/{id}/frames', [AnimationController::class, 'frames'])->middleware('throttle:10,1,animation-frames');
     Route::post('/animation/{id}/frame-end', [AnimationController::class, 'frameEnd'])->middleware('throttle:30,1,animation-frame-end'); // 🔚 keyframe FINAL de 1 cena
@@ -406,8 +422,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/characters/{id}/base', [CharacterController::class, 'generateBase'])->middleware('throttle:20,1,characters-id-base');
     // Fusão FoxAssets (2026-08-01): roda uma persona da aba Prompts contra uma mensagem; e
     // extrai character lock + bíblia da foto-base já enviada, sem regerar model sheet.
-    Route::post('/characters/persona-chat', [CharacterController::class, 'personaChat'])->middleware('throttle:20,1,characters-persona-chat');
-    Route::post('/characters/{id}/extract', [CharacterController::class, 'extractFromBase'])->middleware('throttle:20,1,characters-id-extract');
+    Route::post('/characters/persona-chat', [CharacterController::class, 'personaChat'])->middleware(['throttle:20,1,characters-persona-chat', 'throttle:texto-ia']);
+    Route::post('/characters/{id}/extract', [CharacterController::class, 'extractFromBase'])->middleware(['throttle:20,1,characters-id-extract', 'throttle:texto-ia']);
     // Prompts RECONSTRUÍDOS (base + model sheet) pra copiar/usar em ferramenta externa sem API; e o
     // round-trip inverso: subir de volta o que foi gerado fora (sem IA, sem cota).
     Route::get('/characters/{id}/prompts', [CharacterController::class, 'prompts']);
@@ -483,8 +499,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::patch('/projects/{id}', [ProjectController::class, 'update']);
     Route::get('/projects/{id}/bible', [ProjectController::class, 'bible']); // export mini-GDD (Markdown)
     Route::get('/projects/{id}/screenplay', [ProjectController::class, 'screenplay']);
-    Route::post('/projects/{id}/plan', [ProjectController::class, 'plan'])->middleware('throttle:10,1,projects-plan');
-    Route::post('/projects/{id}/review', [ProjectController::class, 'review'])->middleware('throttle:10,1,projects-review');
+    Route::post('/projects/{id}/plan', [ProjectController::class, 'plan'])->middleware(['throttle:10,1,projects-plan', 'throttle:texto-ia']);
+    Route::post('/projects/{id}/review', [ProjectController::class, 'review'])->middleware(['throttle:10,1,projects-review', 'throttle:texto-ia']);
     // 🎭 BOTÃO ÚNICO: gera a imagem-âncora de todo personagem/cenário/elemento da história que
     // ainda não tem, no modelo e na técnica da história. Throttle baixo: um clique dispara N jobs.
     Route::post('/projects/{id}/cast', [ProjectController::class, 'cast'])->middleware('throttle:6,1,projects-cast');
@@ -515,7 +531,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/shots/reorder', [ShotController::class, 'reorder']);
     Route::post('/shots/{id}/ancora', [ShotController::class, 'ancora'])->middleware('throttle:60,1,shots-ancora');
     Route::post('/shots/{id}/quadro', [ShotController::class, 'quadro'])->middleware('throttle:20,1,shots-quadro');
-    Route::post('/scenes/{id}/decupar', [ShotController::class, 'decupar'])->middleware('throttle:20,1,scenes-decupar');
+    Route::post('/scenes/{id}/decupar', [ShotController::class, 'decupar'])->middleware(['throttle:20,1,scenes-decupar', 'throttle:texto-ia']);
 
     // VERSÕES DE ASSET + MALHA 3D — histórico de imagem de personagem/cenário/elemento; upload/
     // geração/render de malha (GLB/FBX). Dependem de motor 3D LOCAL (ComfyUI/Trellis) no catálogo —
@@ -539,6 +555,15 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::delete('/elements/{id}', [ElementController::class, 'destroy']);
     Route::post('/elements/{id}/image', [ElementController::class, 'generateImage'])->middleware('throttle:20,1,elements-id-image');
 
+    // 🗣️ PRONÚNCIA E VOZ do canal (live do Antares, 2026-12-10): dicionário "palavra → como falar"
+    // por marca/perfil, prévia do texto que vai para a voz e velocidade por formato. Sem crédito.
+    Route::get('/pronuncias', [PronunciaController::class, 'index']);
+    Route::post('/pronuncias', [PronunciaController::class, 'store'])->middleware('throttle:60,1,pronuncias');
+    Route::post('/pronuncias/previa', [PronunciaController::class, 'previa'])->middleware('throttle:60,1,pronuncias-previa');
+    Route::patch('/pronuncias/perfis/{id}/velocidade', [PronunciaController::class, 'velocidade'])->middleware('throttle:30,1,pronuncias-velocidade');
+    Route::patch('/pronuncias/{id}', [PronunciaController::class, 'update'])->middleware('throttle:60,1,pronuncias');
+    Route::delete('/pronuncias/{id}', [PronunciaController::class, 'destroy'])->middleware('throttle:60,1,pronuncias');
+
     // SPRITE — pipeline de sprite-sheet/animação 2D.
     Route::get('/sprite/me', [SpriteController::class, 'me']);
     Route::get('/sprite/jobs', [SpriteController::class, 'index']);
@@ -558,8 +583,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // Throttle mesmo assim — é barata, mas chama serviço externo (ffmpeg-service).
     Route::post('/roteiro/camclip', [GenerateController::class, 'roteiroCamclip'])->middleware('throttle:30,1,roteiro-camclip');
     Route::get('/roteiro/{draft}', [GenerateController::class, 'roteiroStatus']);
-    Route::post('/generate/filmplan', [GenerateController::class, 'filmplan'])->middleware('throttle:12,1,generate-filmplan');
-    Route::post('/generate/hooks', [GenerateController::class, 'hooks'])->middleware('throttle:12,1,generate-hooks'); // 🎣 três aberturas para a 1ª cena (texto puro)
+    Route::post('/generate/filmplan', [GenerateController::class, 'filmplan'])->middleware(['throttle:12,1,generate-filmplan', 'throttle:texto-ia']);
+    Route::post('/generate/hooks', [GenerateController::class, 'hooks'])->middleware(['throttle:12,1,generate-hooks', 'throttle:texto-ia']); // 🎣 três aberturas para a 1ª cena (texto puro)
     Route::post('/generate/assemble', [GenerateController::class, 'assemble'])->middleware('throttle:10,1,generate-assemble');
     // ComfyUI (Estúdio local, GPU do dono) — só informativo, sem custo; a UI mostra "não
     // configurado" quando COMFY_URL está vazio (ver engine/internal/config, fase 4 da fusão).

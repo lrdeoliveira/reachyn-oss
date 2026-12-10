@@ -27,13 +27,14 @@ func clipBody(b []byte) string {
 	return string(b)
 }
 
-// PingGoogle — valida a chave do Veo (Google) SEM gerar vídeo: um GET no modelo.
+// PingGoogle — valida a chave de vídeo do Google SEM gerar vídeo: um GET no modelo do vídeo
+// premium (Omni desde 2026-12-10; o Veo 3.1 preview deu 404 depois de 22/10/2026).
 // 200 = chave válida e com acesso ao modelo; != 200 → erro (chave/permissão/saldo).
 func (c *Client) PingGoogle(ctx context.Context) error {
 	if c.googleKey == "" {
 		return fmt.Errorf("sem chave")
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/models/%s", veoBase, veoModel), nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/models/%s", c.googleAPI(), OmniModel), nil)
 	req.Header.Set(veoAuthHeader, c.googleKey)
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -42,7 +43,7 @@ func (c *Client) PingGoogle(ctx context.Context) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return fmt.Errorf("veo http %d: %s", resp.StatusCode, string(b))
+		return fmt.Errorf("google http %d: %s", resp.StatusCode, string(b))
 	}
 	return nil
 }

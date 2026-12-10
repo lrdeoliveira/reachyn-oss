@@ -14,7 +14,7 @@ const LS_KEY = "reachyn.onboarding.dismissed";
 const ITEMS: { key: keyof Steps; label: string; desc: string; href: string }[] = [
   { key: "connected", label: "Conecte uma rede social", desc: "é onde seu conteúdo vai ser publicado", href: "/conexoes" },
   { key: "media", label: "Gere sua primeira mídia", desc: "uma imagem ou vídeo na aba Mídia", href: "/midia" },
-  { key: "published", label: "Aprove e publique", desc: "revise a peça e mande pras redes", href: "/aprovacoes" },
+  { key: "published", label: "Aprove e publique", desc: "revise a peça e mande pras redes", href: "/aprovar" },
 ];
 
 export function OnboardingChecklist() {
