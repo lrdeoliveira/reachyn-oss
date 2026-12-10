@@ -45,6 +45,10 @@ func (s *Service) HeygenGenerateAvatar(ctx context.Context, req video.HeygenAvat
 		return "", gerr.Configf("apresentador: informe o roteiro ou um áudio")
 	}
 
+	// O motor confere o tipo real da imagem contra o declarado: normaliza antes de enviar.
+	if s.media != nil && strings.TrimSpace(req.AvatarID) == "" {
+		req.ImageURL = s.media.NormalizeImage(ctx, req.ImageURL)
+	}
 	url, err := s.video.HeygenGenerateAvatar(ctx, req)
 	if err != nil {
 		log.Printf("apresentador: geração falhou: %v", err)
@@ -56,7 +60,7 @@ func (s *Service) HeygenGenerateAvatar(ctx context.Context, req video.HeygenAvat
 	return url, nil
 }
 
-// HeygenTranslateVideo dubla/traduz um vídeo e persiste o MP4 resultante no S3.
+// HeygenTranslateVideo dubla/traduz um vídeo e persiste o MP4 e as legendas (SRT/VTT) resultantes no S3.
 func (s *Service) HeygenTranslateVideo(ctx context.Context, req video.HeygenTranslateReq) (video.HeygenTranslateResult, error) {
 	if s.video == nil || !s.video.HasHeygen() {
 		return video.HeygenTranslateResult{}, gerr.Configf("dublagem: serviço não configurado")
@@ -75,6 +79,12 @@ func (s *Service) HeygenTranslateVideo(ctx context.Context, req video.HeygenTran
 	}
 	if s.media != nil {
 		res.VideoURL = s.media.Persist(ctx, res.VideoURL, "dub", "mp4")
+		if strings.TrimSpace(res.SrtURL) != "" {
+			res.SrtURL = s.media.Persist(ctx, res.SrtURL, "dub", "srt")
+		}
+		if strings.TrimSpace(res.VttURL) != "" {
+			res.VttURL = s.media.Persist(ctx, res.VttURL, "dub", "vtt")
+		}
 	}
 	return res, nil
 }

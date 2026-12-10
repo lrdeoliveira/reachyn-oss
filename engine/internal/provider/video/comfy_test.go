@@ -1,8 +1,14 @@
 package video
 
 import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A prévia é i2v puro: sem quadro inicial o Wan22ImageToVideoLatent não tem o que animar. O erro
@@ -188,5 +194,33 @@ func TestWan14FramesPelaDuracao(t *testing.T) {
 		if got := wan14Frames(d); got != quer {
 			t.Errorf("wan14Frames(%q) = %d, quer %d", d, got, quer)
 		}
+	}
+}
+
+func TestComfyWaitMediaCancelInterrupts(t *testing.T) {
+	var interrupted atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/interrupt" {
+			interrupted.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := New("").WithComfy(srv.URL)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+
+	_, _, err := c.comfyWaitMedia(ctx, "job-orphan-1")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("esperava context.Canceled, veio: %v", err)
+	}
+	if got := interrupted.Load(); got != 1 {
+		t.Errorf("esperava 1 chamada POST /interrupt, veio %d", got)
 	}
 }

@@ -184,4 +184,46 @@ describe("ApresentadorStudio", () => {
 
     unmount();
   });
+
+  it("ajusta motor automaticamente e avisa quando o avatar informa supported_api_engines", async () => {
+    const catalogoComRestricao = {
+      ...CATALOGO,
+      avatars: [
+        { id: "av-ana", name: "Ana Clara", gender: "female", default_voice_id: "v-pt" },
+        {
+          id: "av-restrito",
+          name: "Carlos IV",
+          gender: "male",
+          default_voice_id: "v-pt",
+          supported_api_engines: ["avatar_iv"],
+        },
+      ],
+      engines: [
+        ...CATALOGO.engines,
+        { id: "avatar_iv", label: "Avatar IV · Versátil", credits: 60 },
+      ],
+    };
+
+    sfetch.mockImplementation(async (path: string) => {
+      if (path === "/api/studio/apresentadores") return respostaJson(catalogoComRestricao);
+      if (path === "/api/media/list") return respostaJson({ ok: true, items: [] });
+      return respostaJson({}, false, 404);
+    });
+
+    render(<ApresentadorStudio />);
+    expect(await screen.findByText("Carlos IV")).toBeInTheDocument();
+
+    const selectMotor = screen.getByLabelText("Motor") as HTMLSelectElement;
+    expect(selectMotor.value).toBe("heygen-avatar-6-turbo");
+
+    // Seleciona avatar restrito → ajusta automaticamente para avatar_iv e mostra aviso
+    fireEvent.click(screen.getByRole("button", { name: /Carlos IV/ }));
+    expect(selectMotor.value).toBe("avatar_iv");
+    expect(screen.getByRole("status")).toHaveTextContent(/Avatar IV/i);
+
+    // Se o usuário escolher manualmente um motor incompatível, mostra alerta claro
+    fireEvent.change(selectMotor, { target: { value: "heygen-avatar-6-pro" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/não suporta o motor selecionado/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Avatar IV/i);
+  });
 });

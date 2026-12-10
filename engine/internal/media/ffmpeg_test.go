@@ -100,3 +100,33 @@ func TestShortformCapaEFaixa(t *testing.T) {
 		t.Error("cover_first_frames não deveria ir sem escolha (o serviço decide pelo formato)")
 	}
 }
+
+// NormalizeImage: troca pela URL normalizada quando o serviço responde, e devolve a original
+// em qualquer falha (o envio ao motor nunca morre por causa da normalização).
+func TestNormalizeImage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/normalize-image" {
+			t.Errorf("rota inesperada: %s", r.URL.Path)
+		}
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if in["url"] == "https://x/quebra.png" {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"falhou"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"url":"https://s3/novo.png","changed":true}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "")
+
+	if got := c.NormalizeImage(context.Background(), "https://x/webp-disfarcado.png"); got != "https://s3/novo.png" {
+		t.Fatalf("esperava a URL normalizada, veio %q", got)
+	}
+	if got := c.NormalizeImage(context.Background(), "https://x/quebra.png"); got != "https://x/quebra.png" {
+		t.Fatalf("falha deve devolver a original, veio %q", got)
+	}
+	if got := c.NormalizeImage(context.Background(), ""); got != "" {
+		t.Fatalf("vazio deve continuar vazio, veio %q", got)
+	}
+}

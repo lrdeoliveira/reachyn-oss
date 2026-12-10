@@ -256,4 +256,42 @@ class ProviderCreditTest extends TestCase
     {
         $this->artisan('provedor:higgsfield-saldo')->assertFailed();
     }
+
+    public function test_refresh_limpa_cache_e_consulta_provedores_novamente(): void
+    {
+        config([
+            'services.heygen.key' => 'chave-heygen',
+            'services.elevenlabs.key' => 'chave-eleven',
+        ]);
+
+        Http::fake([
+            'api.heygen.com/v3/users/me' => Http::sequence()
+                ->push(['data' => ['wallet' => ['currency' => 'USD', 'remaining_balance' => 10.00]]])
+                ->push(['data' => ['wallet' => ['currency' => 'USD', 'remaining_balance' => 25.50]]]),
+            'api.elevenlabs.io/*' => Http::sequence()
+                ->push(['character_count' => 100, 'character_limit' => 1000, 'tier' => 'creator'])
+                ->push(['character_count' => 200, 'character_limit' => 2000, 'tier' => 'creator']),
+        ]);
+
+        $op = $this->usuario('operator');
+
+        // 1ª chamada popula os caches
+        $r1 = $this->actingAs($op)->getJson('/api/admin/provider-balances')->assertOk()->json('provedores');
+        $por1 = collect($r1)->keyBy('id');
+        $this->assertEquals(10.0, $por1['heygen']['saldo']);
+        $this->assertSame(900, $por1['elevenlabs']['saldo']);
+
+        // 2ª chamada sem refresh usa cache (não bate nos provedores)
+        $r2 = $this->actingAs($op)->getJson('/api/admin/provider-balances')->assertOk()->json('provedores');
+        $por2 = collect($r2)->keyBy('id');
+        $this->assertEquals(10.0, $por2['heygen']['saldo']);
+        Http::assertSentCount(2);
+
+        // 3ª chamada com ?refresh=1 limpa o cache e busca valores atualizados
+        $r3 = $this->actingAs($op)->getJson('/api/admin/provider-balances?refresh=1')->assertOk()->json('provedores');
+        $por3 = collect($r3)->keyBy('id');
+        $this->assertEquals(25.5, $por3['heygen']['saldo']);
+        $this->assertSame(1800, $por3['elevenlabs']['saldo']);
+        Http::assertSentCount(4);
+    }
 }

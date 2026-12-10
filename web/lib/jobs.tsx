@@ -56,6 +56,7 @@ export type Job = {
   status: JobStatus;
   createdAt: number;
   doneAt?: number;
+  error?: string;
   tenantId?: string;      // marca dona do job — poll/sino só na marca ativa (o backend escopa por X-Tenant-Id)
   // por tipo:
   draftId?: number;
@@ -132,16 +133,16 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
     return id;
   }, []);
 
-  const finish = useCallback((id: string, status: JobStatus, label: string, href: string) => {
-    setJobs((all) => all.map((x) => (x.id === id ? { ...x, status, doneAt: Date.now() } : x)));
-    if (status === "done") toast.ok(`${label} — pronto!`, { label: "Ver", href });
-    else toast.err(`${label} — falhou. Abra a tela pra ver o detalhe.`, { label: "Abrir", href });
+  const finish = useCallback((id: string, status: JobStatus, label: string, href?: string, errorMessage?: string) => {
+    setJobs((all) => all.map((x) => (x.id === id ? { ...x, status, doneAt: Date.now(), ...(errorMessage ? { error: errorMessage } : {}) } : x)));
+    if (status === "done") toast.ok(`${label} — pronto!`, href ? { label: "Ver", href } : undefined);
+    else toast.err(errorMessage ? `${label} — ${errorMessage}` : `${label} — falhou. Abra a tela pra ver o detalhe.`, href ? { label: "Abrir", href } : undefined);
     // S2: aba em segundo plano → notificação do sistema (se o usuário permitiu).
     if (typeof document !== "undefined" && document.hidden
       && typeof Notification !== "undefined" && Notification.permission === "granted") {
       try {
-        const n = new Notification(status === "done" ? "Reachyn — geração pronta 🎉" : "Reachyn — geração falhou", { body: label });
-        n.onclick = () => { window.focus(); window.location.href = href; };
+        const n = new Notification(status === "done" ? "Reachyn — geração pronta 🎉" : "Reachyn — geração falhou", { body: errorMessage ? `${label} — ${errorMessage}` : label });
+        n.onclick = () => { window.focus(); if (href) window.location.href = href; };
       } catch { /* sem suporte */ }
     }
   }, [toast]);
@@ -171,7 +172,12 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
           if (j.type === "draft-media" && j.draftId != null) {
             const d = await sfetch(`/api/studio/draft?id=${j.draftId}`).then((r) => r.json()).catch(() => null);
             const n = d?.draft?.media?.length ?? -1;
-            if (n >= 0 && n > (j.baseline ?? 0)) finish(j.id, "done", j.label, j.href);
+            const lastErr = d?.draft?.last_media_error;
+            if (n >= 0 && n > (j.baseline ?? 0)) {
+              finish(j.id, "done", j.label, j.href);
+            } else if (lastErr && typeof lastErr.at === "number" && lastErr.at >= j.createdAt) {
+              finish(j.id, "failed", j.label, j.href, lastErr.message || "A geração falhou.");
+            }
           } else if (j.type === "character" && j.charId != null) {
             // ⚠️ GET /api/characters/{id} devolve o personagem DIRETO (sem envelope {ok, character}).
             // Exigir d.id evita "concluir" em cima de um corpo de erro ({message}) — ex.: personagem
@@ -318,7 +324,7 @@ export function JobsBell() {
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="jobs-label">{j.label}</div>
                 <div className="jobs-meta">
-                  {j.status === "running" ? `gerando… ${ago(j.createdAt)}` : j.status === "done" ? "pronto" : j.status === "canceled" ? "cancelada" : "falhou"}
+                  {j.status === "running" ? `gerando… ${ago(j.createdAt)}` : j.status === "done" ? "pronto" : j.status === "canceled" ? "cancelada" : (j.error || "falhou")}
                 </div>
               </div>
               {j.status === "running"

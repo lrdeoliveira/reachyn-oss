@@ -269,7 +269,7 @@ func TestHeygenListAvatars(t *testing.T) {
 			http.Error(w, "unauthorized HeyGen key", http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodGet || r.URL.Path != "/v3/avatars" {
+		if r.Method != http.MethodGet || r.URL.Path != "/v3/avatars/looks" {
 			http.NotFound(w, r)
 			return
 		}
@@ -278,17 +278,16 @@ func TestHeygenListAvatars(t *testing.T) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": map[string]any{
-				"avatars": []map[string]any{
-					{
-						"id":                "av-1",
-						"name":              "Ana",
-						"gender":            "female",
-						"looks_count":       3,
-						"default_voice_id":  "voice-1",
-						"preview_image_url": "https://cdn.example/ana.jpg",
-						"preview_video_url": "https://cdn.example/ana.mp4",
-					},
+			"data": []map[string]any{
+				{
+					"id":                    "look-1",
+					"name":                  "Ana",
+					"gender":                "female",
+					"looks_count":           3,
+					"default_voice_id":      "voice-1",
+					"preview_image_url":     "https://cdn.example/ana.jpg",
+					"preview_video_url":     "https://cdn.example/ana.mp4",
+					"supported_api_engines": []string{"avatar_v", "heygen-avatar-6-turbo"},
 				},
 			},
 		})
@@ -303,8 +302,11 @@ func TestHeygenListAvatars(t *testing.T) {
 	if len(avatars) != 1 {
 		t.Fatalf("esperava 1 avatar, veio %d", len(avatars))
 	}
-	if avatars[0].ID != "av-1" || avatars[0].Name != "Ana" || avatars[0].LooksCount != 3 || avatars[0].DefaultVoiceID != "voice-1" {
+	if avatars[0].ID != "look-1" || avatars[0].Name != "Ana" || avatars[0].LooksCount != 3 || avatars[0].DefaultVoiceID != "voice-1" {
 		t.Errorf("avatar inesperado: %+v", avatars[0])
+	}
+	if len(avatars[0].SupportedAPIEngines) != 2 || avatars[0].SupportedAPIEngines[0] != "avatar_v" || avatars[0].SupportedAPIEngines[1] != "heygen-avatar-6-turbo" {
+		t.Errorf("supported_api_engines inesperado: %+v", avatars[0].SupportedAPIEngines)
 	}
 
 	// Erro HTTP e checagem white-label

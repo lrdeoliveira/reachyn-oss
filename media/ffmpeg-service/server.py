@@ -498,13 +498,77 @@ def _s3client():
                            region_name="us-east-1", config=Config(s3={"addressing_style": "path"}))
     return _s3
 
+# Extensão → formato do Pillow. Só o que a gente grava como imagem estática.
+_IMG_FMT = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG", "webp": "WEBP"}
+
+def formato_real_imagem(path):
+    """Formato REAL dos bytes ("PNG", "JPEG", "WEBP"...) ou None se não for imagem legível."""
+    try:
+        with Image.open(path) as im:
+            return im.format
+    except Exception:
+        return None
+
+def imagem_coerente(local_path, ext):
+    """Garante que os bytes batem com a extensão (e portanto com o Content-Type gravado).
+
+    Caso real (2026-12-10): um provedor devolveu WEBP, a imagem foi gravada como .png com
+    Content-Type image/png, e o motor do Apresentador recusou ("image/webp != image/png").
+    Devolve (caminho_a_subir, temporario): quando converte, o caminho é um arquivo NOVO em
+    /tmp (o original do chamador não é tocado) e temporario=True. Qualquer falha devolve o
+    original: nunca derruba a gravação."""
+    alvo = _IMG_FMT.get((ext or "").lower())
+    if not alvo:
+        return local_path, False
+    try:
+        with Image.open(local_path) as im:
+            if im.format == alvo or getattr(im, "n_frames", 1) > 1:  # animação: não achatar
+                return local_path, False
+            out = "/tmp/coerente_%d_%s.%s" % (int(time.time() * 1000), os.urandom(3).hex(), ext)
+            if alvo == "JPEG":
+                im.convert("RGB").save(out, "JPEG", quality=95)
+            else:
+                if im.mode not in ("RGB", "RGBA", "L", "LA"):
+                    im = im.convert("RGBA")
+                im.save(out, alvo)
+            return out, True
+    except Exception as e:
+        print("imagem_coerente: mantendo original:", repr(e)[:160])
+        return local_path, False
+
+def normalize_image_url(src_url):
+    """Devolve uma URL cuja imagem é PNG ou JPEG de verdade, com extensão coerente.
+    Se a origem já está coerente, devolve a própria URL (sem regravar). Levanta ValueError
+    se não for imagem. Usado antes de mandar imagem a motor que confere o tipo."""
+    tmp = "/tmp/normimg_%d_%s.png" % (int(time.time() * 1000), os.urandom(3).hex())
+    try:
+        safe_fetch(src_url, tmp, timeout=60, headers={"User-Agent": "reachyn-persist/1.0"})
+        real = formato_real_imagem(tmp)
+        if real is None:
+            raise ValueError("arquivo não é uma imagem legível")
+        if real in ("PNG", "JPEG") and _IMG_FMT.get(_ext_from_url(src_url, "")) == real:
+            return src_url, False
+        out = persist_to_s3(tmp, "image", "png")
+        if not out:
+            raise RuntimeError("scality indisponível")
+        return out, True
+    finally:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
 def persist_to_s3(local_path, kind, ext):
     """Sobe um arquivo LOCAL pro Scality; retorna URL pública ou None (caller faz fallback)."""
     if not S3_KEY:
         return None
+    convertido = None
     try:
         kind = safe_key_part(kind, "kind")   # AUD-009: nunca derivar key de input cru
         ext = safe_key_part(ext, "ext")
+        local_path, temporario = imagem_coerente(local_path, ext)
+        if temporario:
+            convertido = local_path
         key = "reachyn/%s/%d-%s.%s" % (kind, int(time.time() * 1000), os.urandom(4).hex(), ext)
         # CacheControl: a key carrega timestamp+random, então o objeto é IMUTÁVEL — o conteúdo
         # daquela URL nunca muda (regerar cria outra key). Sem este header o Scality não manda
@@ -517,6 +581,12 @@ def persist_to_s3(local_path, kind, ext):
     except Exception as e:
         print("persist_to_s3 falhou:", repr(e)[:200])
         return None
+    finally:
+        if convertido:
+            try:
+                os.remove(convertido)
+            except Exception:
+                pass
 
 def persist_url(src_url, kind, ext, headers=None):
     """Baixa uma URL (provedor de vídeo/etc) e sobe pro Scality; retorna URL Scality ou a original (fallback).
@@ -1561,6 +1631,18 @@ class Handler(BaseHTTPRequestHandler):
                     fetch_headers = None
                 out = persist_url(src, kind, ext, headers=fetch_headers)
                 self._respond(200, {"url": out, "persisted": out != src})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            return
+
+        # /normalize-image — confere o formato REAL de uma imagem e, se não for PNG/JPEG coerente
+        # com a extensão, regrava como PNG no Scality. body: {url} → {url, changed}
+        if self.path == "/normalize-image":
+            try:
+                out, changed = normalize_image_url(body["url"])
+                self._respond(200, {"url": out, "changed": changed})
+            except ValueError as e:
+                self._respond(400, {"error": str(e)[:200]})
             except Exception as e:
                 self._respond(500, {"error": str(e)[:200]})
             return

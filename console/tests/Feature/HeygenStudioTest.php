@@ -328,4 +328,30 @@ class HeygenStudioTest extends TestCase
         $this->actingAs($userA)->getJson('/api/studio/apresentador/ap-tenant-a')->assertOk()->assertJsonPath('status', 'processing');
         $this->actingAs($userA)->getJson('/api/studio/dublagem/dub-tenant-a')->assertOk()->assertJsonPath('status', 'processing');
     }
+
+    public function test_rejeita_imagem_webp_em_foto_falante_com_422(): void
+    {
+        Queue::fake();
+        $this->mock(UsageService::class, function ($m): void {
+            $m->shouldNotReceive('tryConsume');
+        });
+
+        $user = $this->criarUsuario();
+
+        foreach ([
+            'https://s3.example.com/public/reachyn/image/rosto.webp',
+            'https://s3.example.com/public/reachyn/image/ROSTO.WEBP?v=1',
+        ] as $url) {
+            $this->actingAs($user)->postJson('/api/studio/apresentador', [
+                'mode' => 'image',
+                'imageUrl' => $url,
+                'script' => 'Olá pessoal, teste de foto falante.',
+            ])
+                ->assertStatus(422)
+                ->assertJsonPath('ok', false)
+                ->assertJsonPath('error', 'Use imagem PNG ou JPG para foto falante — formato WebP não é suportado.');
+        }
+
+        Queue::assertNothingPushed();
+    }
 }
