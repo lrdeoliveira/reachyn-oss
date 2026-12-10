@@ -61,6 +61,12 @@ class ProviderCreditController extends Controller
     {
         abort_unless($request->user()?->isOperator(), 403);
 
+        if ($request->boolean('refresh')) {
+            Cache::forget('provider:balances:v3');
+            Cache::forget('provider:heygen:credit:v1');
+            Cache::forget('provider:elevenlabs:credit:v2');
+        }
+
         $provedores = Cache::remember('provider:balances:v3', 60, fn () => array_merge(
             [$this->heygen(), $this->higgsfield(), $this->elevenlabs()],
             array_map(fn ($p) => $p + [

@@ -685,6 +685,24 @@ func (c *Client) PersistWithHeaders(ctx context.Context, url, kind, ext string, 
 	return out.URL
 }
 
+// NormalizeImage — devolve uma URL cuja imagem é PNG/JPEG de verdade, com extensão e
+// Content-Type coerentes (o ffmpeg-service confere os bytes e regrava como PNG se preciso).
+// Existe porque há motor que recusa o envio quando o tipo declarado não bate com os bytes
+// (caso real 2026-12-10: WEBP gravado como .png). Fallback gracioso: qualquer falha devolve
+// a URL original — o motor decide.
+func (c *Client) NormalizeImage(ctx context.Context, url string) string {
+	if strings.TrimSpace(url) == "" {
+		return url
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := c.post(ctx, "/normalize-image", map[string]any{"url": url}, &out); err != nil || out.URL == "" {
+		return url
+	}
+	return out.URL
+}
+
 // PersistBytes — sobe BYTES direto pro Scality via /persist-bytes do ffmpeg-service.
 // Existe pro produtor sem URL alcançável de lá (ex.: cli-bridge no host — o safe_fetch
 // bloqueia IP privado por anti-SSRF). Diferente do Persist, NÃO tem fallback gracioso:

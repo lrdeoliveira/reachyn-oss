@@ -263,18 +263,24 @@ func (c *Client) ComfyPrevia(ctx context.Context, modelo, prompt, aspect, durati
 		seed = rand.Int64N(1 << 62)
 	}
 
-	grafo := previaGraph(prompt, aspect, name, seed)
-	if modelo == "wan14-i2v" {
-		grafo = wan14Graph(prompt, aspect, name, seed, wan14Frames(duration))
-	}
-	if modelo == pikaFlexModel {
-		grafo = pikaFlexGraph(prompt, aspect, name, seed, pikaFlexFrames(duration))
-	}
-	if modelo == h3I2VModel {
-		grafo = h3I2VGraph(prompt, aspect, name, seed, h3I2VFrames(duration))
-	}
-	if modelo == ltx25Model {
-		grafo = ltx25Graph(prompt, aspect, name, seed, ltx25Frames(duration))
+	var frames int
+	var grafo map[string]any
+	switch modelo {
+	case "wan14-i2v":
+		frames = wan14Frames(duration)
+		grafo = wan14Graph(prompt, aspect, name, seed, frames)
+	case pikaFlexModel:
+		frames = pikaFlexFrames(duration)
+		grafo = pikaFlexGraph(prompt, aspect, name, seed, frames)
+	case h3I2VModel:
+		frames = h3I2VFrames(duration)
+		grafo = h3I2VGraph(prompt, aspect, name, seed, frames)
+	case ltx25Model:
+		frames = ltx25Frames(duration)
+		grafo = ltx25Graph(prompt, aspect, name, seed, frames)
+	default:
+		frames = previaFrames()
+		grafo = previaGraph(prompt, aspect, name, seed)
 	}
 	body, _ := json.Marshal(map[string]any{"prompt": grafo})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.comfyURL+"/prompt", bytes.NewReader(body))
@@ -293,7 +299,11 @@ func (c *Client) ComfyPrevia(ctx context.Context, modelo, prompt, aspect, durati
 		// vale mais que um "http 400" (foi o que achou o umt5 faltando no bench).
 		return nil, "", fmt.Errorf("prévia: %w", naoEhComfy(resp.StatusCode, raw))
 	}
-	log.Printf("prévia de movimento: enfileirada (%s) — %s, %d quadros", queued.PromptID, aspect, previaFrames())
+	modeloLog := modelo
+	if modeloLog == "" {
+		modeloLog = "wan22"
+	}
+	log.Printf("prévia de movimento: enfileirada (%s) — %s, %s, %d quadros", queued.PromptID, modeloLog, aspect, frames)
 
 	filename, subfolder, err := c.comfyWaitMedia(ctx, queued.PromptID)
 	if err != nil {
@@ -372,6 +382,26 @@ func (c *Client) comfyUploadFile(ctx context.Context, imageURL, filename string,
 	return out.Name, nil
 }
 
+// comfyInterrupt envia POST /interrupt ao ComfyUI com contexto independente (3s) para encerrar
+// gerações abandonadas quando o caller cancela ou estoura timeout.
+func (c *Client) comfyInterrupt() {
+	if c.comfyURL == "" {
+		return
+	}
+	ictx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ictx, http.MethodPost, c.comfyURL+"/interrupt", nil)
+	if err != nil {
+		return
+	}
+	resp, err := comfyVideoHTTP.Do(req)
+	if err != nil {
+		log.Printf("prévia: interrupt falhou (%v)", err)
+		return
+	}
+	resp.Body.Close()
+}
+
 // comfyWaitMedia — espera o job e devolve o arquivo de saída. Olha `images` E `videos` no
 // outputs: o nó de saída de vídeo publica num ou noutro conforme a versão do ComfyUI, e olhar
 // só um dos dois faz a espera estourar o tempo com o arquivo pronto do outro lado.
@@ -380,10 +410,12 @@ func (c *Client) comfyWaitMedia(ctx context.Context, promptID string) (filename,
 	for {
 		select {
 		case <-ctx.Done():
+			c.comfyInterrupt()
 			return "", "", ctx.Err()
 		case <-time.After(5 * time.Second):
 		}
 		if time.Now().After(deadline) {
+			c.comfyInterrupt()
 			return "", "", fmt.Errorf("prévia de movimento: excedeu 30 min (servidor ocupado ou GPU sem fôlego)")
 		}
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.comfyURL+"/history/"+url.PathEscape(promptID), nil)

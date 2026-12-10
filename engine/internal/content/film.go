@@ -377,6 +377,9 @@ func (s *Service) GenerateLipSyncClip(ctx context.Context, imageURL, audioURL, m
 	}
 	// HeyGen: heygen-avatar com lip sync sincronizado via API v3
 	if provider == "heygen" {
+		if s.media != nil {
+			imageURL = s.media.NormalizeImage(ctx, imageURL) // o motor confere o tipo real da imagem
+		}
 		url, err := s.video.HeygenLipSync(ctx, model, imageURL, audioURL)
 		if err != nil {
 			log.Printf("lip sync: heygen (%s) falhou: %v", model, err)

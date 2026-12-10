@@ -191,6 +191,13 @@ class HeygenStudioController extends Controller
             }
         }
 
+        if ($imageUrl !== null && str_ends_with(strtolower((string) parse_url($imageUrl, PHP_URL_PATH)), '.webp')) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Use imagem PNG ou JPG para foto falante — formato WebP não é suportado.',
+            ], 422);
+        }
+
         $audioUrl = null;
         if ($rawAudioUrl !== '') {
             $audioUrl = StudioController::ownMediaUrl($rawAudioUrl);

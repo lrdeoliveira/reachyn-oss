@@ -2111,6 +2111,7 @@ class StudioController extends Controller implements HasMiddleware
             'story' => $d->story,
             'film' => $d->film, // FILME contínuo (aba /filme) — polling do plano/keyframes/clipes
             'carousel' => $d->carousel, // 🎠 plano + estado de render dos slides (polling da aba Mídia)
+            'last_media_error' => Cache::get("draft:media_err:{$d->id}"),
         ]]);
     }
 

@@ -13,6 +13,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -65,6 +66,7 @@ class GenerateVideoJob implements ShouldQueue
             unset($payload['_quadro']);
             if (! is_string($quadro) || $quadro === '') {
                 Log::warning('GenerateVideoJob: o quadro do GIF não saiu', ['draft' => $this->draftId]);
+                $this->recordFailure('Não foi possível gerar o quadro inicial do vídeo.');
                 $this->refund($usage);
 
                 return;
@@ -77,6 +79,7 @@ class GenerateVideoJob implements ShouldQueue
 
         $url = $this->engineUrlOrRetry($res, 'GenerateVideoJob', ['draft' => $this->draftId]);
         if ($url === '') {
+            $this->recordFailure('Não foi possível gerar o vídeo. Seus créditos foram estornados.');
             $this->refund($usage);
 
             return;
@@ -106,7 +109,17 @@ class GenerateVideoJob implements ShouldQueue
     public function failed(\Throwable $e): void
     {
         Log::warning('GenerateVideoJob falhou', ['draft' => $this->draftId, 'error' => $e->getMessage()]);
+        $this->recordFailure('A geração do vídeo falhou. Seus créditos foram estornados.');
         $this->refund(app(UsageService::class));
+    }
+
+    private function recordFailure(string $msg): void
+    {
+        Cache::put(
+            "draft:media_err:{$this->draftId}",
+            ['at' => now()->getTimestampMs(), 'kind' => 'video', 'message' => $msg],
+            now()->addHours(4)
+        );
     }
 
     private function refund(UsageService $usage): void

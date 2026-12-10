@@ -2,7 +2,7 @@
 // Cobre:
 //   - Cena t2v / i2v via HeyGen Video 1 (POST /v3/models/videos)
 //   - Fala sincronizada / Lip Sync, talking photo e avatares v3 (POST /v3/videos)
-//   - Catálogo de avatares e vozes (GET /v3/avatars, GET /v3/voices)
+//   - Catálogo de avatares e vozes (GET /v3/avatars/looks, GET /v3/voices)
 //   - Dublagem / tradução de vídeo (POST /v3/video-translations, GET /v3/video-translations/languages)
 //
 // White-label (#6): erros não citam o provedor.
@@ -22,15 +22,16 @@ import (
 
 const defaultHeygenBase = "https://api.heygen.com"
 
-// HeygenAvatar representa um apresentador disponível na API v3.
+// HeygenAvatar representa um apresentador (look) disponível na API v3.
 type HeygenAvatar struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Gender          string `json:"gender"`
-	LooksCount      int    `json:"looks_count"`
-	DefaultVoiceID  string `json:"default_voice_id"`
-	PreviewImageURL string `json:"preview_image_url"`
-	PreviewVideoURL string `json:"preview_video_url"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Gender              string   `json:"gender"`
+	LooksCount          int      `json:"looks_count"`
+	DefaultVoiceID      string   `json:"default_voice_id"`
+	PreviewImageURL     string   `json:"preview_image_url"`
+	PreviewVideoURL     string   `json:"preview_video_url"`
+	SupportedAPIEngines []string `json:"supported_api_engines,omitempty"`
 }
 
 // HeygenVoice representa uma voz disponível para apresentadores na API v3.
@@ -139,7 +140,7 @@ func (c *Client) PingHeygen(ctx context.Context) error {
 	return nil
 }
 
-// HeygenListAvatars lista os avatares disponíveis (GET /v3/avatars?limit=<limit>).
+// HeygenListAvatars lista os avatares (looks) disponíveis (GET /v3/avatars/looks?limit=<limit>).
 func (c *Client) HeygenListAvatars(ctx context.Context, limit int) ([]HeygenAvatar, error) {
 	if c.heygenKey == "" {
 		return nil, fmt.Errorf("apresentador: motor não configurado")
@@ -147,7 +148,7 @@ func (c *Client) HeygenListAvatars(ctx context.Context, limit int) ([]HeygenAvat
 	if limit <= 0 {
 		limit = 50
 	}
-	endpoint := c.heygenBaseURL() + "/v3/avatars?limit=" + strconv.Itoa(limit)
+	endpoint := c.heygenBaseURL() + "/v3/avatars/looks?limit=" + strconv.Itoa(limit)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("apresentador: falha ao preparar consulta: %w", err)
@@ -185,11 +186,15 @@ func (c *Client) HeygenListAvatars(ctx context.Context, limit int) ([]HeygenAvat
 		return avatars, nil
 	}
 	var wrapped struct {
+		Looks   []HeygenAvatar `json:"looks"`
 		Avatars []HeygenAvatar `json:"avatars"`
 		Items   []HeygenAvatar `json:"items"`
 	}
 	if err := json.Unmarshal(trimmed, &wrapped); err != nil {
 		return nil, fmt.Errorf("apresentador: formato de avatares inválido")
+	}
+	if len(wrapped.Looks) > 0 {
+		return wrapped.Looks, nil
 	}
 	if len(wrapped.Avatars) > 0 {
 		return wrapped.Avatars, nil

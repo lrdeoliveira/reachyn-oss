@@ -14,6 +14,7 @@ export type AvatarItem = {
   looks_count?: number;
   default_voice_id?: string;
   preview_image_url?: string;
+  supported_api_engines?: string[];
 };
 
 export type VozApresentador = {
@@ -48,6 +49,20 @@ type EstadoJob = {
 const ENGINE_PADRAO = "heygen-avatar-6-turbo";
 const POLL_MS = 4000;
 
+function escolherMotorCompativel(
+  suportados: string[] | undefined,
+  motorAtual: string,
+  listaMotores: MotorApresentador[],
+): string | null {
+  if (!Array.isArray(suportados) || suportados.length === 0) return null;
+  if (suportados.includes(motorAtual)) return null;
+  if (suportados.includes("avatar_iv") && listaMotores.some((e) => e.id === "avatar_iv")) {
+    return "avatar_iv";
+  }
+  const primeiroCatalogo = listaMotores.find((e) => suportados.includes(e.id));
+  return primeiroCatalogo?.id ?? suportados[0] ?? null;
+}
+
 export function ApresentadorStudio() {
   const [avatars, setAvatars] = useState<AvatarItem[]>([]);
   const [voices, setVoices] = useState<VozApresentador[]>([]);
@@ -70,6 +85,7 @@ export function ApresentadorStudio() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [engine, setEngine] = useState(ENGINE_PADRAO);
+  const [avisoMotor, setAvisoMotor] = useState<string | null>(null);
   const [resolution, setResolution] = useState<"1080p" | "2k">("1080p");
   const [aspect, setAspect] = useState<"9:16" | "16:9">("9:16");
   const [motionPrompt, setMotionPrompt] = useState("");
@@ -122,7 +138,17 @@ export function ApresentadorStudio() {
       }
       if (listaMotores.length > 0) {
         const temPadrao = listaMotores.some((e) => e.id === ENGINE_PADRAO);
-        setEngine(temPadrao ? ENGINE_PADRAO : listaMotores[0].id);
+        let motorInicial = temPadrao ? ENGINE_PADRAO : listaMotores[0].id;
+        const primeiroAvatar = listaAvatares[0];
+        const compativel = escolherMotorCompativel(primeiroAvatar?.supported_api_engines, motorInicial, listaMotores);
+        if (compativel) {
+          motorInicial = compativel;
+          const rotulo = listaMotores.find((e) => e.id === compativel)?.label ?? compativel;
+          setAvisoMotor(`Motor ajustado automaticamente para ${rotulo}, compatível com este apresentador.`);
+        } else {
+          setAvisoMotor(null);
+        }
+        setEngine(motorInicial);
       }
     } catch (e) {
       setErroCarga((e as Error).message || "Não foi possível carregar o catálogo de apresentadores.");
@@ -163,6 +189,11 @@ export function ApresentadorStudio() {
     return avatars.filter((a) => a.name.toLowerCase().includes(q));
   }, [avatars, buscaAvatar]);
 
+  const avatarSelecionado = useMemo(
+    () => avatars.find((a) => a.id === avatarId) ?? null,
+    [avatars, avatarId],
+  );
+
   const vozSelecionada = useMemo(
     () => voices.find((v) => v.voice_id === voiceId) ?? null,
     [voices, voiceId],
@@ -173,10 +204,28 @@ export function ApresentadorStudio() {
     [engines, engine],
   );
 
+  const motoresSuportadosAvatar = useMemo(() => {
+    if (mode !== "avatar") return null;
+    const sup = avatarSelecionado?.supported_api_engines;
+    return Array.isArray(sup) && sup.length > 0 ? sup : null;
+  }, [mode, avatarSelecionado]);
+
+  const motorIncompativel = Boolean(
+    motoresSuportadosAvatar && !motoresSuportadosAvatar.includes(engine),
+  );
+
   function selecionarAvatar(a: AvatarItem) {
     setAvatarId(a.id);
     if (a.default_voice_id && voices.some((v) => v.voice_id === a.default_voice_id)) {
       setVoiceId(a.default_voice_id);
+    }
+    const compativel = escolherMotorCompativel(a.supported_api_engines, engine, engines);
+    if (compativel) {
+      setEngine(compativel);
+      const rotulo = engines.find((e) => e.id === compativel)?.label ?? compativel;
+      setAvisoMotor(`Motor ajustado automaticamente para ${rotulo}, compatível com ${a.name}.`);
+    } else {
+      setAvisoMotor(null);
     }
   }
 
@@ -453,7 +502,7 @@ export function ApresentadorStudio() {
             <Etapa n={3} icone={Sparkles} titulo="Motor e formato">
               <div style={GRADE}>
                 <Campo icone={Sparkles} rotulo="Motor" largo>
-                  <select aria-label="Motor" value={engine} onChange={(e) => setEngine(e.target.value)} style={SEL} disabled={emAndamento}>
+                  <select aria-label="Motor" value={engine} onChange={(e) => { setEngine(e.target.value); setAvisoMotor(null); }} style={SEL} disabled={emAndamento}>
                     {engines.map((e) => (
                       <option key={e.id} value={e.id}>
                         {e.label} · {e.credits} créditos
@@ -476,6 +525,21 @@ export function ApresentadorStudio() {
                   </select>
                 </Campo>
               </div>
+
+              {motorIncompativel && motoresSuportadosAvatar && (
+                <div className="err" role="alert" style={{ marginBottom: 0 }}>
+                  Este apresentador não suporta o motor selecionado. Escolha um motor compatível:{" "}
+                  {motoresSuportadosAvatar
+                    .map((id) => engines.find((e) => e.id === id)?.label ?? id)
+                    .join(", ")}.
+                </div>
+              )}
+
+              {!motorIncompativel && avisoMotor && (
+                <p className="txt" role="status" style={{ margin: 0, fontSize: ".8rem", color: "var(--muted)" }}>
+                  {avisoMotor}
+                </p>
+              )}
 
               {motorSelecionado?.desc && (
                 <p className="txt" style={{ margin: 0, fontSize: ".78rem", color: "var(--muted)" }}>

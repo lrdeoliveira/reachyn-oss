@@ -462,5 +462,55 @@ class SheetCellTest(unittest.TestCase):
         im = Image.new("RGB", (800, 600), (236, 236, 236))
         self.assertEqual(server._sheet_trim(im).size, (800, 600))
 
+
+class TestImagemCoerente(unittest.TestCase):
+    """Bytes da imagem têm que bater com a extensão gravada (caso real 2026-12-10: WEBP salvo
+    como .png fez o motor do Apresentador recusar o envio)."""
+
+    def _img(self, fmt, mode="RGB"):
+        import os, tempfile
+        from PIL import Image
+        fd, path = tempfile.mkstemp(suffix=".bin")
+        os.close(fd)
+        Image.new(mode, (8, 8), (200, 30, 30) if mode == "RGB" else (200, 30, 30, 128)).save(path, fmt)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        return path
+
+    def test_webp_gravado_como_png_vira_png_de_verdade(self):
+        import os
+        src = self._img("WEBP")
+        out, temporario = server.imagem_coerente(src, "png")
+        self.addCleanup(lambda: os.path.exists(out) and os.remove(out))
+        self.assertTrue(temporario)
+        self.assertNotEqual(out, src)
+        self.assertEqual(server.formato_real_imagem(out), "PNG")
+        self.assertEqual(server.formato_real_imagem(src), "WEBP", "o original não pode ser tocado")
+
+    def test_png_com_alfa_gravado_como_jpg_vira_jpeg(self):
+        import os
+        src = self._img("PNG", mode="RGBA")
+        out, temporario = server.imagem_coerente(src, "jpg")
+        self.addCleanup(lambda: os.path.exists(out) and os.remove(out))
+        self.assertTrue(temporario)
+        self.assertEqual(server.formato_real_imagem(out), "JPEG")
+
+    def test_ja_coerente_nao_regrava(self):
+        src = self._img("PNG")
+        self.assertEqual(server.imagem_coerente(src, "png"), (src, False))
+
+    def test_extensao_que_nao_e_imagem_passa_direto(self):
+        src = self._img("PNG")
+        self.assertEqual(server.imagem_coerente(src, "mp4"), (src, False))
+
+    def test_arquivo_que_nao_e_imagem_nao_derruba(self):
+        import os, tempfile
+        fd, path = tempfile.mkstemp(suffix=".png")
+        os.write(fd, b"isto nao e imagem")
+        os.close(fd)
+        self.addCleanup(lambda: os.remove(path))
+        self.assertEqual(server.imagem_coerente(path, "png"), (path, False))
+        self.assertIsNone(server.formato_real_imagem(path))
+
+
 if __name__ == "__main__":
     unittest.main()
