@@ -115,4 +115,7 @@ return [
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
     ],
 
+    // Reply-To global opcional (AppServiceProvider). Vazio = sem Reply-To.
+    'reply_to_address' => env('MAIL_REPLY_TO'),
+
 ];

@@ -110,7 +110,6 @@ return [
         'trial_days' => (int) env('REGISTRATION_TRIAL_DAYS', 7),
     ],
 
-
     // CLI Bridge — sidecar opcional no host que roda as CLIs de IA.
     // O console só lê o /health daqui, pra listar os refinadores de prompt vivos; a
     // GERAÇÃO passa pelo engine, que tem o token. Vazio = sem refinadores na UI.
@@ -119,6 +118,12 @@ return [
         // Opcional: o /health do bridge aceita Bearer. Vazio = chamada sem auth (o bridge só
         // escuta em 127.0.0.1/docker0, então o /health continua fechado pra fora).
         'token' => env('CLI_BRIDGE_TOKEN', ''),
+    ],
+
+    // Operador inicial criado pelo DatabaseSeeder; só existe se as duas variáveis estiverem no .env.
+    'seed' => [
+        'operator_email' => env('SEED_OPERATOR_EMAIL', ''),
+        'operator_password' => env('SEED_OPERATOR_PASSWORD', ''),
     ],
 
 ];

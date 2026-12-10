@@ -11,6 +11,7 @@ use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
@@ -35,7 +36,7 @@ class AppServiceProvider extends ServiceProvider
     {
         // Carimbo de envio em todo job: é o que deixa o cancelamento de geração atingir só o que foi
         // enviado ANTES do clique em cancelar (App\Support\CancelaGeracao).
-        \Illuminate\Support\Facades\Queue::createPayloadUsing(fn () => ['enviadoEm' => microtime(true)]);
+        Queue::createPayloadUsing(fn () => ['enviadoEm' => microtime(true)]);
 
         // Atrás do Traefik (TLS no proxy): força https em TODAS as URLs geradas
         // (asset/url/route), senão assets como o favicon saem em http → mixed-content.
@@ -45,8 +46,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Reply-To global (opcional): o envio é transacional e as respostas dos usuários caem na
         // caixa definida em MAIL_REPLY_TO. Vazio = sem Reply-To.
-        if (filled(env('MAIL_REPLY_TO'))) {
-            Mail::alwaysReplyTo((string) env('MAIL_REPLY_TO'), (string) config('mail.from.name', 'Reachyn'));
+        if (filled(config('mail.reply_to_address'))) {
+            Mail::alwaysReplyTo((string) config('mail.reply_to_address'), (string) config('mail.from.name', 'Reachyn'));
         }
 
         Event::listen(Authenticated::class, function (): void {
@@ -64,5 +65,4 @@ class AppServiceProvider extends ServiceProvider
             Audit::log('auth.login.lockout', ['ip' => $e->request->ip(), 'email' => $e->request->input('email')]);
         });
     }
-
 }

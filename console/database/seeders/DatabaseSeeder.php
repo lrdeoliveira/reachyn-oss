@@ -34,8 +34,8 @@ class DatabaseSeeder extends Seeder
         // SEED_OPERATOR_PASSWORD estão definidos no .env (nenhuma credencial padrão no repositório).
         // email_verified_at: o User é MustVerifyEmail, então SEM isto a conta semeada não passaria do
         // "Verifique seu e-mail" — e em dev não há SMTP pra receber o link.
-        $emailOperador = (string) env('SEED_OPERATOR_EMAIL', '');
-        $senhaOperador = (string) env('SEED_OPERATOR_PASSWORD', '');
+        $emailOperador = (string) config('services.seed.operator_email', '');
+        $senhaOperador = (string) config('services.seed.operator_password', '');
         if ($emailOperador !== '' && $senhaOperador !== '') {
             User::firstOrCreate(
                 ['email' => $emailOperador],

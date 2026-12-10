@@ -258,8 +258,7 @@ class AssetVersionController extends Controller
      *  pra só mostrar o botão quando ele existe, em vez de falhar depois de minutos. */
     public function meshHealth(Request $r): JsonResponse
     {
-        $prefixo = self::prefixoDaMalha($r);
-        $res = EngineClient::make(30)->get('/v1/mesh/health', $prefixo ? ['model' => $prefixo.'hunyuan3d'] : []);
+        $res = EngineClient::make(30)->get('/v1/mesh/health');
 
         // `ok` = GERADOR de malha (ComfyUI) · `render` = blender-bridge (turntable/direções).
         // São capacidades independentes: o bridge roda em container e funciona em produção,
