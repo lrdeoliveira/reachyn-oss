@@ -125,7 +125,7 @@ export function PronunciaVoz() {
         </Etapa>
 
         <Etapa n={2} icone={BookA} titulo="Dicionário" ajuda="Palavra escrita → como falar">
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 8, alignItems: "end" }}>
+          <div className="pronuncia-form">
             <input aria-label="Palavra escrita" placeholder="Ex.: IBGE" value={palavra} onChange={(e) => setPalavra(e.target.value)} maxLength={80} style={INP} disabled={busy} />
             <input aria-label="Como falar" placeholder="Ex.: i bê gê é" value={fala} onChange={(e) => setFala(e.target.value)} maxLength={160} style={INP} disabled={busy}
               onKeyDown={(e) => { if (e.key === "Enter") void adicionar(); }} />
@@ -139,8 +139,8 @@ export function PronunciaVoz() {
           ) : (
             <ul aria-label="Pronúncias" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
               {lista.map((p) => (
-                <li key={p.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 10 }}>
-                  <span style={{ flex: 1 }} className="txt"><strong>{p.palavra}</strong> → {p.fala}</span>
+                <li key={p.id} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 10 }}>
+                  <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} className="txt"><strong>{p.palavra}</strong> → {p.fala}</span>
                   <button type="button" className="btn edit xs" onClick={() => editar(p)}>Editar</button>
                   <button type="button" className="btn perigo xs" aria-label={`Excluir ${p.palavra}`} onClick={() => apagar(p)}><Trash2 size={13} /></button>
                 </li>
@@ -152,7 +152,7 @@ export function PronunciaVoz() {
         <Etapa n={3} icone={Gauge} titulo="Velocidade da narração" ajuda={`Vertical curto mais rápido que horizontal longo (de ${lim.min}× a ${lim.max}×)`}>
           {perfil ? (
             <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 12 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(190px, 100%), 1fr))", gap: 12 }}>
                 <Campo icone={Gauge} rotulo="Vertical (short, reels)">
                   <input aria-label="Velocidade do vertical" type="number" step={0.05} min={lim.min} max={lim.max} value={curto} onChange={(e) => setCurto(e.target.value)} style={INP} disabled={busy} />
                 </Campo>

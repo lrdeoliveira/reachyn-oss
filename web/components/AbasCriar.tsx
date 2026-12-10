@@ -30,7 +30,7 @@ export function useAba<M extends string>(tela: string, abas: Aba<M>[]): [M, (m: 
 
 export function AbasCriar<M extends string>({ abas, aba, onTrocar }: { abas: Aba<M>[]; aba: M; onTrocar: (m: M) => void }) {
   return (
-    <div role="tablist" style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 3, border: "1px solid var(--line2)", borderRadius: 10, background: "var(--bg2)", marginBottom: 14 }}>
+    <div role="tablist" className="abas-criar">
       {abas.map((a) => (
         <button className={aba === a.id ? "aba on" : "aba"} key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => onTrocar(a.id)} title={a.dica}
 >

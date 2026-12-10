@@ -122,7 +122,7 @@ export function Legendar() {
             </div>
             <label style={{ display: "block", marginTop: 14, fontSize: ".78rem", color: "var(--muted)" }}>
               Adiantar ou atrasar a legenda: {ajuste === 0 ? "no tempo" : `${ajuste > 0 ? "+" : ""}${ajuste.toFixed(1).replace(".", ",")} s`}
-              <input type="range" min={-1} max={1} step={0.1} value={ajuste} onChange={(e) => { setAjuste(Number(e.target.value)); m.limpar(); }} style={{ display: "block", width: 220 }} />
+              <input type="range" min={-1} max={1} step={0.1} value={ajuste} onChange={(e) => { setAjuste(Number(e.target.value)); m.limpar(); }} style={{ display: "block", width: "min(220px, 100%)" }} />
             </label>
 
             <BarraMontagem m={m} rotuloBotao="Gravar vídeo legendado" pode={!!camada}

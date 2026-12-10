@@ -107,14 +107,14 @@ export function CardVideo(props: {
         {inputImageUrl ? (
           <>
             <img src={inputImageUrl} alt="base do vídeo" style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)", display: "block" }} />
-            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: "1 1 180px", minWidth: 0 }}>
               🖼️ Gerando <strong>a partir desta imagem</strong> (i2v) — o vídeo começa nela.
             </span>
             <button type="button" className="btn edit sm" onClick={limparInput}>✕ Usar só texto</button>
           </>
         ) : (
           <>
-            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: 1, minWidth: 180 }}>
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", flex: "1 1 180px", minWidth: 0 }}>
               🖼️ Quer o vídeo <strong>a partir de uma foto</strong>? Escolha a imagem inicial:
             </span>
             <label className="btn edit sm">

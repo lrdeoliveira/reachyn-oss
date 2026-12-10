@@ -37,7 +37,7 @@ a{ color:inherit; text-decoration:none; }
 .logout:hover{ background:var(--panel); color:#ff9b8a; }
 
 /* Main — centralizado */
-.main{ width:100%; max-width:1180px; margin:0 auto; padding:44px 48px; }
+.main{ width:100%; max-width:1180px; margin:0 auto; padding:44px 48px; min-width:0; }
 /* Biblioteca (Personagens, Cenários, Elementos) mais larga: os cards de personagem precisam de espaço
    para pranchas e botões (2026-12-09, pedido do dono). Só ela; o resto do app segue em 1180px. */
 .main:has(.biblioteca-larga){ max-width:1440px; }
@@ -46,11 +46,11 @@ a{ color:inherit; text-decoration:none; }
 
 /* Grid / cards */
 .grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr)); gap:18px; }
-.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column; box-shadow:0 1px 0 rgba(255,255,255,.02), 0 6px 24px rgba(0,0,0,.18); }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column; min-width:0; box-shadow:0 1px 0 rgba(255,255,255,.02), 0 6px 24px rgba(0,0,0,.18); }
 /* Lista suspensa aberta dentro do card não pode ser cortada pela borda arredondada dele. */
 .card:has([role="combobox"][aria-expanded="true"]){ overflow:visible; }
 .card .media{ aspect-ratio:16/9; background:var(--bg2); object-fit:cover; width:100%; }
-.card .body{ padding:16px; flex:1; display:flex; flex-direction:column; gap:8px; }
+.card .body{ padding:16px; flex:1; display:flex; flex-direction:column; gap:8px; min-width:0; }
 .card .tag{ font-size:.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
 .card .title{ font-weight:700; font-size:1.05rem; letter-spacing:-.01em; }
 .card .txt{ color:#cabfb8; font-size:.9rem; line-height:1.55; }
@@ -64,7 +64,7 @@ a{ color:inherit; text-decoration:none; }
    Cores: .ok (seguir/gerar) · .edit (secundário) · .no (dispensar) · .perigo (apagar/gastar).
    Sem cor, o botão é neutro. Largura: dentro de .acts o botão divide a linha; fora, use .auto
    (os tamanhos sm/xs e o .icone já são .auto). */
-.btn{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; padding:8px 16px;
+.btn{ flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; max-width:100%; padding:8px 16px;
   border:1px solid var(--line2); border-radius:10px; background:var(--panel2); color:var(--text);
   font-weight:700; font-size:.88rem; line-height:1.25; text-align:center; text-decoration:none; cursor:pointer; font-family:inherit; transition:.16s; }
 .btn:hover{ background:var(--bg2); }
@@ -86,7 +86,7 @@ a{ color:inherit; text-decoration:none; }
 .btn.ocupado{ cursor:wait; }
 
 /* Campos — mesma altura, raio e cores dos selects das etapas (components/ui/Etapas.tsx). */
-.campo{ width:100%; min-height:40px; padding:9px 12px; border-radius:10px; background:var(--panel2); color:var(--text);
+.campo{ width:100%; min-width:0; max-width:100%; min-height:40px; padding:9px 12px; border-radius:10px; background:var(--panel2); color:var(--text);
   border:1px solid var(--line2); font-family:inherit; font-size:.88rem; line-height:1.4; }
 .campo.sm{ min-height:36px; padding:6px 12px; font-size:.84rem; }
 .campo::placeholder{ color:var(--muted); opacity:.75; }
@@ -235,7 +235,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{ outline:2px sol
 
 /* Card do personagem: ações em blocos por etapa (2026-12-09). Selects e botões com 36px e as
    mesmas cores (fundo --panel2, contorno --line2); o nome de cada select fica em cima. */
-.pc-acoes{ display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; }
+.pc-acoes{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; }
 .pc-bloco{ background:var(--bg2); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:10px; min-width:0; }
 .pc-bloco-titulo{ font-size:.7rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
 .pc-campo{ display:flex; flex-direction:column; gap:5px; min-width:0; }
@@ -247,7 +247,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{ outline:2px sol
 .pc-rodape{ display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; border-top:1px solid var(--line); padding-top:10px; }
 
 /* Painel de estilo da legenda: campos em colunas alinhadas (antes era uma fila solta que quebrava torta). */
-.leg-grade{ display:grid; grid-template-columns:repeat(auto-fill,minmax(185px,1fr)); gap:10px 18px; align-items:center; }
+.leg-grade{ display:grid; grid-template-columns:repeat(auto-fill,minmax(min(185px,100%),1fr)); gap:10px 18px; align-items:center; }
 .leg-campo{ display:flex; align-items:center; gap:8px; min-height:36px; min-width:0; font-size:.82rem; color:var(--text); }
 .leg-campo > span:first-child{ color:var(--muted); flex:0 0 76px; }
 .leg-campo input[type="range"]{ flex:1; min-width:0; accent-color:var(--red); }
@@ -297,3 +297,24 @@ button.jobs-go:disabled{ opacity:.5; cursor:not-allowed; }
 .seletor.vazio{ color:var(--muted); }
 .seletor.aberto{ border-color:var(--red); }
 .seletor:disabled{ cursor:not-allowed; opacity:.55; }
+
+/* Telas de criação — abas, etapas e formulário de pronúncia com colapso limpo em celular (390 px). */
+.abas-criar{ display:inline-flex; flex-wrap:wrap; gap:2px; padding:3px; border:1px solid var(--line2); border-radius:10px; background:var(--bg2); margin-bottom:14px; max-width:100%; }
+.etapa-cabeca{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+.etapa-corpo{ display:flex; flex-direction:column; gap:10px; padding-left:30px; min-width:0; }
+.etapa-campo{ display:flex; flex-direction:column; gap:5px; min-width:0; }
+.etapa-campo.largo{ grid-column:span 2; }
+.pronuncia-form{ display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:end; }
+
+@media (max-width:640px){
+  .h1{ font-size:1.45rem; }
+  .sub{ font-size:.92rem; margin-bottom:20px; }
+  .card .acts{ flex-wrap:wrap; }
+  .empty{ padding:28px 18px; }
+  .abas-criar{ display:flex; flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; width:100%; max-width:100%; }
+  .abas-criar::-webkit-scrollbar{ display:none; }
+  .abas-criar .aba{ flex:0 0 auto; white-space:nowrap; }
+  .etapa-corpo{ padding-left:0; }
+  .etapa-campo.largo{ grid-column:auto; }
+  .pronuncia-form{ grid-template-columns:1fr; }
+}

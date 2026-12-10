@@ -301,7 +301,7 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
            custa pouco, o vídeo custa caro. Refazer não cobra vídeo nenhum. */
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-start", border: "1px dashed rgba(245,158,11,.5)", borderRadius: 10, padding: 10 }}>
           <img src={motionTela} alt="Tela estática gerada" style={{ width: 120, borderRadius: 8, display: "block" }} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 220 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: "1 1 200px", minWidth: 0 }}>
             <span className="txt" style={{ fontSize: ".82rem" }}>Esta é a tela que vai ser animada. Confira os elementos — o clipe só os revela, move e remove; não redesenha nada.</span>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button className="btn ok auto" disabled={anyBusy} onClick={animarTelaMotion}>

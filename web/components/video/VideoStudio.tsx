@@ -189,7 +189,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 // classe de formulário no globals.css, e repetir a MESMA constante é o padrão já adotado nas
 // telas do (dash). `sel`/`ta` são ele com o ajuste do controle.
 const inp = INP;
-export const sel = { ...SEL, width: "auto" } as const;
+export const sel = { ...SEL, width: "auto", maxWidth: "100%", minWidth: 0 } as const;
 export const ta = { ...inp, resize: "vertical" } as const;
 export const lbl = { color: "var(--muted)", fontSize: ".78rem" } as const;
 // Área de arrastar/escolher arquivo — mesma do NovoPost (tokens, sem hex).
