@@ -7,7 +7,7 @@ import { sfetch } from "@/lib/api";
 // "creditos", então a voz — que é COTA DE CARACTERES — ficava de fora da sidebar.
 type Item = {
   id: string; label: string; ok: boolean;
-  tipo: "creditos" | "caracteres" | null;
+  tipo: "creditos" | "caracteres" | "moeda" | null;
   saldo: number | null; limite?: number | null; unidade?: string | null;
 };
 type Resposta = { ok: boolean; provedores?: Item[] };
@@ -65,15 +65,20 @@ export function ProviderCredit({ operador = false }: { operador?: boolean }) {
         // O limiar depende da UNIDADE: crédito abaixo de 1000 some numa sessão de geração;
         // cota de caracteres é relativa, então o que importa é a fração restante.
         const frac = s.limite ? s.saldo! / s.limite : null;
-        const baixo = frac !== null ? frac < 0.15 : s.saldo! < 1000;
+        // Moeda (carteira USD): abaixo de US$ 5 já merece atenção.
+        const baixo = s.tipo === "moeda" ? s.saldo! < 5 : frac !== null ? frac < 0.15 : s.saldo! < 1000;
         // Caractere é número grande e o que importa é a ordem de grandeza, não a unidade.
-        const texto = s.tipo === "caracteres" && s.saldo! >= 1000
+        const texto = s.tipo === "moeda"
+          ? `US$ ${s.saldo!.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+          : s.tipo === "caracteres" && s.saldo! >= 1000
           ? `${Math.round(s.saldo! / 1000)}k`
           : s.saldo!.toLocaleString("pt-BR", { maximumFractionDigits: 0 });
         return (
           <div
             key={s.id}
-            title={s.tipo === "caracteres"
+            title={s.tipo === "moeda"
+              ? `${s.label}: US$ ${s.saldo!.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} na carteira (${s.unidade ?? "USD"}). Atualiza a cada 5 min.`
+              : s.tipo === "caracteres"
               ? `${s.label}: ${s.saldo!.toLocaleString("pt-BR")} de ${(s.limite ?? 0).toLocaleString("pt-BR")} caracteres restantes na cota. Atualiza a cada 5 min.`
               : `Saldo da conta ${s.label} — crédito no provedor, não cota do plano do cliente. Atualiza a cada 5 min.`}
             style={{
@@ -84,7 +89,7 @@ export function ProviderCredit({ operador = false }: { operador?: boolean }) {
               color: baixo ? "#fca5a5" : "var(--muted)",
             }}
           >
-            <span style={{ whiteSpace: "nowrap" }}>{baixo ? "⚠️" : s.tipo === "caracteres" ? "🎙️" : "🔌"} {s.label}</span>
+            <span style={{ whiteSpace: "nowrap" }}>{baixo ? "⚠️" : s.tipo === "moeda" ? "🎬" : s.tipo === "caracteres" ? "🎙️" : "🔌"} {s.label}</span>
             <strong style={{ whiteSpace: "nowrap" }}>{texto}</strong>
           </div>
         );

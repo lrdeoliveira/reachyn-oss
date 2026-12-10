@@ -148,6 +148,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/filmassemble", s.requireAdmin(s.rateLimited(s.filmassemble)))
 	mux.HandleFunc("POST /v1/voxassemble", s.requireAdmin(s.rateLimited(s.voxassemble)))
 	mux.HandleFunc("POST /v1/lipsync", s.requireAdmin(s.rateLimited(s.lipsync))) // 🎬 lip sync: talking-head (imagem+áudio → boca sincronizada)
+	mux.HandleFunc("GET /v1/heygen/avatars", s.requireAdmin(s.heygenAvatars))
+	mux.HandleFunc("GET /v1/heygen/voices", s.requireAdmin(s.heygenVoices))
+	mux.HandleFunc("GET /v1/heygen/translation-languages", s.requireAdmin(s.heygenTranslationLanguages))
+	mux.HandleFunc("POST /v1/heygen/avatar", s.requireAdmin(s.rateLimited(s.heygenAvatar)))
+	mux.HandleFunc("POST /v1/heygen/translate", s.requireAdmin(s.rateLimited(s.heygenTranslate)))
 	mux.HandleFunc("POST /v1/lastframe", s.requireAdmin(s.lastframe))
 	mux.HandleFunc("POST /v1/transition", s.requireAdmin(s.rateLimited(s.transition))) // 🎥 câmera do plano-sequência escrita a partir dos dois quadros
 	mux.HandleFunc("POST /v1/imagefilter", s.requireAdmin(s.imagefilter))

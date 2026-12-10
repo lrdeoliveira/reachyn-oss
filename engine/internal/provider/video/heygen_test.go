@@ -256,3 +256,350 @@ func TestHeygenFalhaRetornaErro(t *testing.T) {
 		t.Errorf("erro deveria conter mensagem de falha, veio: %v", err)
 	}
 }
+
+func newTestHeygenClient(srvURL string) *Client {
+	c := New("").WithHeygen("test-key-v3").WithHeygenBase(srvURL)
+	c.heygenPollInterval = 5 * time.Millisecond
+	return c
+}
+
+func TestHeygenListAvatars(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "test-key-v3" {
+			http.Error(w, "unauthorized HeyGen key", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v3/avatars" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("limit") != "25" {
+			http.Error(w, "bad limit", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"avatars": []map[string]any{
+					{
+						"id":                "av-1",
+						"name":              "Ana",
+						"gender":            "female",
+						"looks_count":       3,
+						"default_voice_id":  "voice-1",
+						"preview_image_url": "https://cdn.example/ana.jpg",
+						"preview_video_url": "https://cdn.example/ana.mp4",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestHeygenClient(srv.URL)
+	avatars, err := c.HeygenListAvatars(t.Context(), 25)
+	if err != nil {
+		t.Fatalf("HeygenListAvatars falhou: %v", err)
+	}
+	if len(avatars) != 1 {
+		t.Fatalf("esperava 1 avatar, veio %d", len(avatars))
+	}
+	if avatars[0].ID != "av-1" || avatars[0].Name != "Ana" || avatars[0].LooksCount != 3 || avatars[0].DefaultVoiceID != "voice-1" {
+		t.Errorf("avatar inesperado: %+v", avatars[0])
+	}
+
+	// Erro HTTP e checagem white-label
+	bad := New("").WithHeygen("wrong-key").WithHeygenBase(srv.URL)
+	_, err = bad.HeygenListAvatars(t.Context(), 10)
+	if err == nil {
+		t.Fatalf("esperava erro HTTP")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "heygen") {
+		t.Errorf("erro vazou nome do provedor: %v", err)
+	}
+}
+
+func TestHeygenListVoices(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "test-key-v3" {
+			http.Error(w, "HeyGen forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v3/voices" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("limit") != "30" {
+			http.Error(w, "bad limit", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{
+					"voice_id":          "v-br-1",
+					"name":              "Lucas",
+					"language":          "Portuguese",
+					"gender":            "male",
+					"preview_audio_url": "https://cdn.example/lucas.mp3",
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestHeygenClient(srv.URL)
+	voices, err := c.HeygenListVoices(t.Context(), 30)
+	if err != nil {
+		t.Fatalf("HeygenListVoices falhou: %v", err)
+	}
+	if len(voices) != 1 {
+		t.Fatalf("esperava 1 voz, veio %d", len(voices))
+	}
+	if voices[0].VoiceID != "v-br-1" || voices[0].Language != "Portuguese" || voices[0].PreviewAudioURL != "https://cdn.example/lucas.mp3" {
+		t.Errorf("voz inesperada: %+v", voices[0])
+	}
+
+	bad := New("").WithHeygen("wrong").WithHeygenBase(srv.URL)
+	_, err = bad.HeygenListVoices(t.Context(), 10)
+	if err == nil {
+		t.Fatalf("esperava erro HTTP")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "heygen") {
+		t.Errorf("erro vazou nome do provedor: %v", err)
+	}
+}
+
+func TestHeygenTranslationLanguages(t *testing.T) {
+	var failNext atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failNext.Load() {
+			http.Error(w, "HeyGen internal error", http.StatusInternalServerError)
+			return
+		}
+		if r.Method != http.MethodGet || r.URL.Path != "/v3/video-translations/languages" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"available_on_current_plan": []string{"Portuguese", "English", "Spanish"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newTestHeygenClient(srv.URL)
+	langs, err := c.HeygenTranslationLanguages(t.Context())
+	if err != nil {
+		t.Fatalf("HeygenTranslationLanguages falhou: %v", err)
+	}
+	if len(langs) != 3 || langs[0] != "Portuguese" || langs[2] != "Spanish" {
+		t.Errorf("idiomas inesperados: %v", langs)
+	}
+
+	failNext.Store(true)
+	_, err = c.HeygenTranslationLanguages(t.Context())
+	if err == nil {
+		t.Fatalf("esperava erro HTTP 500")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "heygen") {
+		t.Errorf("erro vazou nome do provedor: %v", err)
+	}
+}
+
+func TestHeygenGenerateAvatarAndEngineV3(t *testing.T) {
+	var polls atomic.Int32
+	var captured map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v3/videos":
+			if r.Method != http.MethodPost {
+				http.Error(w, "bad method", http.StatusMethodNotAllowed)
+				return
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			captured = body
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"video_id": "av-vid-1"},
+			})
+		case "/v3/videos/av-vid-1":
+			if polls.Add(1) < 2 {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"status": "processing"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"status":    "completed",
+					"video_url": "https://cdn.example/avatar-out.mp4",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestHeygenClient(srv.URL)
+	outURL, err := c.HeygenGenerateAvatar(t.Context(), HeygenAvatarReq{
+		Mode:         "avatar",
+		AvatarID:     "av-123",
+		Script:       "Olá mundo!",
+		VoiceID:      "voice-br",
+		Engine:       "heygen-avatar-6-turbo",
+		Resolution:   "2k",
+		MotionPrompt: "gesticulando com entusiasmo",
+	})
+	if err != nil {
+		t.Fatalf("HeygenGenerateAvatar (avatar) falhou: %v", err)
+	}
+	if outURL != "https://cdn.example/avatar-out.mp4" {
+		t.Errorf("url inesperada: %q", outURL)
+	}
+	if captured["type"] != "avatar" || captured["avatar_id"] != "av-123" {
+		t.Errorf("payload avatar incorreto: %v", captured)
+	}
+	if captured["script"] != "Olá mundo!" || captured["voice_id"] != "voice-br" {
+		t.Errorf("payload script/voice incorreto: %v", captured)
+	}
+	eng, ok := captured["engine"].(map[string]any)
+	if !ok || eng["type"] != "heygen-avatar-6-turbo" {
+		t.Errorf("engine.type esperado heygen-avatar-6-turbo, veio: %v", captured["engine"])
+	}
+	if captured["resolution"] != "2k" || captured["motion_prompt"] != "gesticulando com entusiasmo" {
+		t.Errorf("resolution/motion_prompt incorreto: %v", captured)
+	}
+
+	// Modo image + audioUrl
+	polls.Store(0)
+	captured = nil
+	outURL, err = c.HeygenGenerateAvatar(t.Context(), HeygenAvatarReq{
+		Mode:     "image",
+		ImageURL: "https://storage.example/photo.jpg",
+		AudioURL: "https://storage.example/fala.mp3",
+		Engine:   "avatar_iv",
+	})
+	if err != nil {
+		t.Fatalf("HeygenGenerateAvatar (image) falhou: %v", err)
+	}
+	if outURL != "https://cdn.example/avatar-out.mp4" {
+		t.Errorf("url inesperada: %q", outURL)
+	}
+	if captured["type"] != "image" || captured["audio_url"] != "https://storage.example/fala.mp3" {
+		t.Errorf("payload image incorreto: %v", captured)
+	}
+	imgObj, ok := captured["image"].(map[string]any)
+	if !ok || imgObj["type"] != "url" || imgObj["url"] != "https://storage.example/photo.jpg" {
+		t.Errorf("objeto image incorreto: %v", captured["image"])
+	}
+	if _, hasScript := captured["script"]; hasScript {
+		t.Errorf("não deveria enviar script quando audio_url está presente")
+	}
+
+	// HeygenLipSync com engine v3 (heygen-avatar-6-turbo)
+	polls.Store(0)
+	captured = nil
+	outURL, err = c.HeygenLipSync(t.Context(), "heygen-avatar-6-turbo", "https://storage.example/p.jpg", "https://storage.example/a.mp3")
+	if err != nil {
+		t.Fatalf("HeygenLipSync v3 falhou: %v", err)
+	}
+	if outURL != "https://cdn.example/avatar-out.mp4" {
+		t.Errorf("url inesperada: %q", outURL)
+	}
+	eng, ok = captured["engine"].(map[string]any)
+	if !ok || eng["type"] != "heygen-avatar-6-turbo" {
+		t.Errorf("HeygenLipSync deveria enviar engine.type=heygen-avatar-6-turbo, veio: %v", captured["engine"])
+	}
+}
+
+func TestHeygenTranslateVideo(t *testing.T) {
+	var polls atomic.Int32
+	var captured map[string]any
+	var returnHTTP500 atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if returnHTTP500.Load() {
+			http.Error(w, "HeyGen upstream error", http.StatusBadGateway)
+			return
+		}
+		switch r.URL.Path {
+		case "/v3/video-translations":
+			if r.Method != http.MethodPost {
+				http.Error(w, "bad method", http.StatusMethodNotAllowed)
+				return
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			captured = body
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"video_translation_ids": []string{"tr-999"},
+				},
+			})
+		case "/v3/video-translations/tr-999":
+			if polls.Add(1) < 2 {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{"status": "running"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"status":          "success",
+					"url":             "https://cdn.example/dubbed.mp4",
+					"srt_caption_url": "https://cdn.example/dubbed.srt",
+					"vtt_caption_url": "https://cdn.example/dubbed.vtt",
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestHeygenClient(srv.URL)
+	res, err := c.HeygenTranslateVideo(t.Context(), HeygenTranslateReq{
+		VideoURL:       "https://storage.example/orig.mp4",
+		OutputLanguage: "English",
+		Title:          "Demo EN",
+	})
+	if err != nil {
+		t.Fatalf("HeygenTranslateVideo falhou: %v", err)
+	}
+	if res.VideoURL != "https://cdn.example/dubbed.mp4" || res.SrtURL != "https://cdn.example/dubbed.srt" || res.VttURL != "https://cdn.example/dubbed.vtt" {
+		t.Errorf("resultado inesperado: %+v", res)
+	}
+	if captured["mode"] != "speed" {
+		t.Errorf("mode default esperado speed, veio %v", captured["mode"])
+	}
+	if captured["title"] != "Demo EN" {
+		t.Errorf("title esperado Demo EN, veio %v", captured["title"])
+	}
+	vidObj, ok := captured["video"].(map[string]any)
+	if !ok || vidObj["type"] != "url" || vidObj["url"] != "https://storage.example/orig.mp4" {
+		t.Errorf("objeto video incorreto: %v", captured["video"])
+	}
+
+	// Erro HTTP e checagem white-label
+	returnHTTP500.Store(true)
+	_, err = c.HeygenTranslateVideo(t.Context(), HeygenTranslateReq{
+		VideoURL:       "https://storage.example/orig.mp4",
+		OutputLanguage: "English",
+	})
+	if err == nil {
+		t.Fatalf("esperava erro HTTP")
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "heygen") {
+		t.Errorf("erro vazou nome do provedor: %v", err)
+	}
+}

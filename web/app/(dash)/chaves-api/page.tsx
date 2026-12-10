@@ -15,13 +15,14 @@ const badgeOff = { fontSize: ".72rem", color: "var(--muted)", border: "1px solid
 
 type Saldo = {
   id: string; label: string;
-  tipo: "creditos" | "caracteres" | null;
+  tipo: "creditos" | "caracteres" | "moeda" | null;
   saldo: number | null; limite?: number | null; usado?: number | null;
   unidade: string | null; reset_em?: string | null; plano?: string | null;
   ok: boolean; erro?: string | null;
 };
 
 const num = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: 0 });
+const moeda = (n: number) => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /**
  * Saldo REAL das contas nos PROVEDORES — dinheiro/cota na conta deles, NÃO a cota do plano do
@@ -61,20 +62,21 @@ function SaldosSection() {
         <div style={grid}>
           {itens.map((s) => {
             const pct = s.ok && s.limite ? Math.min(100, Math.round(((s.saldo ?? 0) / s.limite) * 100)) : null;
-            // Créditos: abaixo de 1000 já merece atenção. Cota: menos de 15% restante.
-            const baixo = s.ok && (pct !== null ? pct < 15 : (s.saldo ?? 0) < 1000);
+            // Créditos: abaixo de 1000 já merece atenção. Cota: menos de 15% restante. Carteira USD: abaixo de US$ 5.
+            const baixo = s.ok && (s.tipo === "moeda" ? (s.saldo ?? 0) < 5 : pct !== null ? pct < 15 : (s.saldo ?? 0) < 1000);
             const cor = !s.ok ? "var(--muted)" : baixo ? "#fca5a5" : "var(--text)";
             return (
               <div key={s.id} style={{ ...card, borderColor: baixo ? "rgba(239,68,68,.45)" : "var(--line)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
                   <strong style={{ fontSize: ".95rem" }}>{s.label}</strong>
-                  <span style={s.ok ? badgeOn : badgeOff}>{s.ok ? (s.tipo === "caracteres" ? "cota" : "créditos") : "indisponível"}</span>
+                  <span style={s.ok ? badgeOn : badgeOff}>{s.ok ? (s.tipo === "moeda" ? "carteira" : s.tipo === "caracteres" ? "cota" : "créditos") : "indisponível"}</span>
                 </div>
 
                 {s.ok ? (
                   <>
                     <div style={{ fontSize: "1.5rem", fontWeight: 600, color: cor, marginTop: 8 }}>
-                      {num(s.saldo ?? 0)} <span style={{ fontSize: ".78rem", fontWeight: 400, color: "var(--muted)" }}>{s.unidade}{s.limite ? " restantes" : ""}</span>
+                      {s.tipo === "moeda" ? `US$ ${moeda(s.saldo ?? 0)}` : num(s.saldo ?? 0)}{" "}
+                      <span style={{ fontSize: ".78rem", fontWeight: 400, color: "var(--muted)" }}>{s.unidade}{s.limite ? " restantes" : ""}</span>
                     </div>
                     {s.limite != null && (
                       <>

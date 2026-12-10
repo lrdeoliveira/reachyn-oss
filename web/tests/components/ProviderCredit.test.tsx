@@ -19,10 +19,17 @@ describe("ProviderCredit", () => {
   it("consulta /api/provider-credit e mostra saldo quando o usuário é operador", async () => {
     vi.mocked(sfetch).mockResolvedValue({
       ok: true,
-      json: async () => ({ ok: true, provedores: [{ id: "kie", label: "KIE", ok: true, tipo: "creditos", saldo: 2500 }] }),
+      json: async () => ({
+        ok: true,
+        provedores: [
+          { id: "kie", label: "KIE", ok: true, tipo: "creditos", saldo: 2500 },
+          { id: "heygen", label: "HeyGen", ok: true, tipo: "moeda", saldo: 49.73, unidade: "USD" },
+        ],
+      }),
     } as Response);
     render(<ProviderCredit operador />);
     await waitFor(() => expect(screen.getByText("2.500")).toBeInTheDocument());
+    expect(screen.getByText("US$ 49,73")).toBeInTheDocument();
     expect(sfetch).toHaveBeenCalledWith("/api/provider-credit");
   });
 });

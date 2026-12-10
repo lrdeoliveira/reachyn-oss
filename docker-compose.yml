@@ -338,6 +338,7 @@ services:
       S3_BUCKET: ${MEDIA_S3_BUCKET:-public}
       S3_PUBLIC_BASE: ${MEDIA_S3_PUBLIC_BASE:-https://s3.example.com}/public
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      HEYGEN_API_KEY: ${HEYGEN_API_KEY:-}
       BGUTIL_POT_BASE_URL: http://bgutil-pot:4416                      # PO token YouTube (sidecar)
       FFMPEG_SERVICE_TOKEN: ${FFMPEG_SERVICE_TOKEN:?defina FFMPEG_SERVICE_TOKEN}  # X-Service-Token (AUD-008)
       # 🎞️ Legenda animada (overlay Remotion). Sem CAPTION_TOKEN o recurso fica DESLIGADO e o

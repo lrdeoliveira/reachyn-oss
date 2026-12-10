@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\GenerationKeyController;
 use App\Http\Controllers\Api\GenLinesController;
 use App\Http\Controllers\Api\GenModelController;
 use App\Http\Controllers\Api\GeracaoController;
+use App\Http\Controllers\Api\HeygenStudioController;
 use App\Http\Controllers\Api\PacoteController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\PromptController;
@@ -305,6 +306,13 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/studio/thumbnail', [StudioController::class, 'thumbnail']);
     Route::post('/studio/clip', [StudioController::class, 'clip']);
     Route::post('/studio/dub', [StudioController::class, 'dub']);
+    // 🎙️ Apresentadores (Avatar 6 Turbo/Pro, Avatar IV/V) e Dublagem com Lip Sync (assíncrono).
+    Route::get('/studio/apresentadores', [HeygenStudioController::class, 'apresentadores'])->middleware('throttle:60,1,studio-apresentadores');
+    Route::post('/studio/apresentador', [HeygenStudioController::class, 'gerarApresentador'])->middleware('throttle:10,1,studio-apresentador');
+    Route::get('/studio/apresentador/{jobId}', [HeygenStudioController::class, 'statusApresentador'])->middleware('throttle:120,1,studio-apresentador-status');
+    Route::get('/studio/dublagem/idiomas', [HeygenStudioController::class, 'idiomasDublagem'])->middleware('throttle:60,1,studio-dublagem-idiomas');
+    Route::post('/studio/dublagem', [HeygenStudioController::class, 'dublarVideo'])->middleware('throttle:10,1,studio-dublagem');
+    Route::get('/studio/dublagem/{jobId}', [HeygenStudioController::class, 'statusDublagem'])->middleware('throttle:120,1,studio-dublagem-status');
     // Cada clonagem cria uma voz paga na conta do operador: no máximo 5 por hora por usuário.
     Route::post('/studio/voice-clone', [StudioController::class, 'voiceClone'])->middleware('throttle:5,60,voice-clone');
     Route::post('/studio/upload', [StudioController::class, 'upload']);
