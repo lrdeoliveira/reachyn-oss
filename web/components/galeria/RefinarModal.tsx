@@ -14,6 +14,7 @@
 import { useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useComfy, comfyPronto } from "@/components/ComfyStatus";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 export function RefinarModal({ url, draftId, onClose, onQueued }: {
   url: string;
@@ -21,6 +22,7 @@ export function RefinarModal({ url, draftId, onClose, onQueued }: {
   onClose: () => void;
   onQueued: () => void;
 }) {
+  useFecharComEsc(onClose);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");

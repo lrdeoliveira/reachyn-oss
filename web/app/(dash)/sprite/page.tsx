@@ -12,10 +12,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import { Sprite, ApiError, type SpriteJob, type SpriteMe } from "@/lib/api";
-import { Gamepad2, RefreshCcw, Save, Plus, Shirt, ExternalLink, ChevronDown, ChevronUp } from "lucide-react";
+import { Brush, ChevronDown, ChevronUp, Compass, ExternalLink, Gamepad2, Layers, PenLine, Plus, RefreshCcw, Save, Shapes, Shirt, Tag } from "lucide-react";
 import { MotorLocal } from "./MotorLocal";
 import { AssetStudio } from "./AssetStudio";
-import { INP, SEL } from "@/components/ui/Etapas";
+import { Campo, Etapa, GRADE, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 
 const RUN_PAGE = "https://app.spriterrific.com/jobs/"; // página viva do job (frame picker etc.)
 
@@ -343,21 +343,7 @@ export default function SpritePage() {
       {/* Seletor de motor: local (nossa IA — imagem + i2v + normalização) × nuvem (hospedado). */}
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         {([["local", "🦊 Personagem (nossa IA)"], ["nuvem", "☁️ Personagem (nuvem)"], ["assets", "🎮 Assets de jogo"]] as const).map(([v, l]) => (
-          <button
-            key={v}
-            type="button"
-            onClick={() => setMotor(v)}
-            style={{
-              padding: "8px 16px",
-              borderRadius: 999,
-              fontSize: ".86rem",
-              fontWeight: 600,
-              cursor: "pointer",
-              border: `1px solid ${motor === v ? "var(--red)" : "var(--line2)"}`,
-              background: motor === v ? "rgba(226,74,49,.16)" : "var(--bg2)",
-              color: motor === v ? "var(--text)" : "var(--muted)",
-            }}
-          >
+          <button key={v} type="button" className={motor === v ? "chip on" : "chip"} onClick={() => setMotor(v)}>
             {l}
           </button>
         ))}
@@ -380,136 +366,103 @@ export default function SpritePage() {
         </div>
       )}
 
-      {/* ——— PERSONAGEM NOVO ——— */}
+      {/* ——— PERSONAGEM NOVO ——— mesmo desenho em etapas de Vídeo e Imagem (2026-12-10). */}
       <div className="card" style={{ marginBottom: 24 }}>
-        <div className="body" style={{ gap: 14 }}>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <label style={{ ...fieldLabel, flex: "1 1 200px" }}>
-              <span style={capText}>Nome do personagem (vira o slug dos arquivos)</span>
-              <input
-                value={nome}
-                onChange={(e) => setNome(e.target.value)}
-                disabled={busy}
-                placeholder="ex.: raposa-capuz"
-                style={inputStyle}
-              />
-            </label>
+        <div className="body" style={{ gap: 18 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ ...ICONE_CARD, background: "rgba(226,74,49,.16)", color: "var(--peach)" }}><Gamepad2 size={18} /></span>
+            <strong style={{ fontSize: "1.02rem" }}>Personagem novo</strong>
           </div>
 
-          <textarea
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") gerar();
-            }}
-            disabled={busy}
-            rows={3}
-            placeholder="Ex.: uma raposa vermelha atarracada de capuz amarelo, botas de couro, estilo aventura"
-            style={{ width: "100%", resize: "vertical", ...inputStyle, lineHeight: 1.55, fontSize: ".95rem" }}
-          />
+          <Etapa n={1} icone={PenLine} titulo="Quem é o personagem" ajuda="O nome vira o nome dos arquivos">
+            <div style={GRADE}>
+              <Campo icone={Tag} rotulo="Nome" largo>
+                <input value={nome} onChange={(e) => setNome(e.target.value)} disabled={busy} placeholder="ex.: raposa-capuz" style={INP} />
+              </Campo>
+            </div>
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") gerar();
+              }}
+              disabled={busy}
+              rows={3}
+              placeholder="Ex.: uma raposa vermelha atarracada de capuz amarelo, botas de couro, estilo aventura"
+              style={{ ...INP, resize: "vertical", lineHeight: 1.55 }}
+            />
+          </Etapa>
 
           {/* Animações — o preço é por animação, então a seleção é o orçamento. */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={{ ...capText, color: "var(--text)", fontWeight: 600 }}>Animações</span>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Etapa n={2} icone={Layers} titulo="Animações" ajuda="Cada animação marcada é uma geração">
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {[...CORE_ACTIONS, ...(maisAcoes ? EXTRA_ACTIONS : [])].map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  onClick={() => toggleAcao(a)}
-                  disabled={busy}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: 999,
-                    fontSize: ".82rem",
-                    cursor: "pointer",
-                    border: `1px solid ${acoes.includes(a) ? "var(--red)" : "var(--line2)"}`,
-                    background: acoes.includes(a) ? "rgba(226,74,49,.16)" : "var(--bg2)",
-                    color: acoes.includes(a) ? "var(--text)" : "var(--muted)",
-                  }}
-                >
-                  {a}
+                <button key={a} type="button" onClick={() => toggleAcao(a)} disabled={busy} className={acoes.includes(a) ? "chip on" : "chip"}>
+                  {a}{acoes.includes(a) ? " ✓" : ""}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => setMaisAcoes((v) => !v)}
-                disabled={busy}
-                style={{ padding: "6px 12px", borderRadius: 999, fontSize: ".82rem", cursor: "pointer", border: "1px dashed var(--line2)", background: "transparent", color: "var(--muted)" }}
-              >
+              <button type="button" onClick={() => setMaisAcoes((v) => !v)} disabled={busy} className="chip" style={{ borderStyle: "dashed" }}>
                 {maisAcoes ? "menos ações" : "mais ações…"}
               </button>
             </div>
-          </div>
+          </Etapa>
 
-          <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-            <label style={fieldLabel}>
-              <span style={capText}>Tipo de jogo</span>
-              <select
-                value={gameView}
-                onChange={(e) => {
-                  setGameView(e.target.value);
-                  // Aventura enxerga o personagem de 3/4 — sudoeste é a direção que casa.
-                  if (e.target.value === "adventure" && direction === "w") setDirection("sw");
-                }}
-                disabled={busy}
-                style={selectStyle}
-              >
-                {GAME_VIEWS.map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            </label>
-            <label style={fieldLabel}>
-              <span style={capText}>Direção</span>
-              <select value={direction} onChange={(e) => setDirection(e.target.value)} disabled={busy} style={selectStyle}>
-                {DIRECTIONS.map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            </label>
-            <label style={fieldLabel}>
-              <span style={capText}>Estilo</span>
-              <select value={preset} onChange={(e) => setPreset(e.target.value)} disabled={busy} style={selectStyle}
-                title="Alta fidelidade: textura rica (padrão). Pixel retrô: silhueta compacta num grid de pixel real — melhor pra criaturas e personagens blocudos.">
-                {PRESETS.map(([v, l]) => (
-                  <option key={v} value={v}>{l}</option>
-                ))}
-              </select>
-            </label>
-            <label style={{ ...fieldLabel, flex: "1 1 220px" }}>
-              <span style={capText}>Contexto de movimento (opcional, até 130)</span>
-              <input
-                value={contexto}
-                onChange={(e) => setContexto(e.target.value.slice(0, 130))}
-                disabled={busy}
-                placeholder="ex.: caminhada lenta e relaxada, tronco ereto"
-                style={inputStyle}
-              />
-            </label>
-            <label
-              style={{ ...fieldLabel, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 7 }}
-              title="Personagem verde/teal/lima: troca o fundo de recorte pra magenta — senão o recorte come o personagem."
-            >
-              <input type="checkbox" checked={verde} onChange={(e) => setVerde(e.target.checked)} disabled={busy} />
-              <span style={{ fontSize: ".86rem" }}>🟢 Personagem verde</span>
-            </label>
-            <button
-              type="button"
-              className="btn ok auto"
-              onClick={gerar}
-              disabled={busy || keyMissing}
-           >
+          <Etapa n={3} icone={Shapes} titulo="Jogo e estilo">
+            <div style={GRADE}>
+              <Campo icone={Gamepad2} rotulo="Tipo de jogo">
+                <select
+                  value={gameView}
+                  onChange={(e) => {
+                    setGameView(e.target.value);
+                    // Aventura enxerga o personagem de 3/4 — sudoeste é a direção que casa.
+                    if (e.target.value === "adventure" && direction === "w") setDirection("sw");
+                  }}
+                  disabled={busy}
+                  style={SEL}
+                >
+                  {GAME_VIEWS.map(([v, l]) => (
+                    <option key={v} value={v}>{l}</option>
+                  ))}
+                </select>
+              </Campo>
+              <Campo icone={Compass} rotulo="Direção">
+                <select value={direction} onChange={(e) => setDirection(e.target.value)} disabled={busy} style={SEL}>
+                  {DIRECTIONS.map(([v, l]) => (
+                    <option key={v} value={v}>{l}</option>
+                  ))}
+                </select>
+              </Campo>
+              <Campo icone={Brush} rotulo="Estilo">
+                <select value={preset} onChange={(e) => setPreset(e.target.value)} disabled={busy} style={SEL}
+                  title="Alta fidelidade: textura rica (padrão). Pixel retrô: silhueta compacta num grid de pixel real — melhor pra criaturas e personagens blocudos.">
+                  {PRESETS.map(([v, l]) => (
+                    <option key={v} value={v}>{l}</option>
+                  ))}
+                </select>
+              </Campo>
+              <Campo icone={PenLine} rotulo="Movimento (opcional, até 130)" largo>
+                <input value={contexto} onChange={(e) => setContexto(e.target.value.slice(0, 130))} disabled={busy}
+                  placeholder="ex.: caminhada lenta e relaxada, tronco ereto" style={INP} />
+              </Campo>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button type="button" onClick={() => setVerde(!verde)} disabled={busy} className={verde ? "chip on" : "chip"}
+                title="Personagem verde/teal/lima: troca o fundo de recorte pra magenta — senão o recorte come o personagem.">
+                Personagem verde{verde ? " ✓" : ""}
+              </button>
+            </div>
+          </Etapa>
+
+          <div style={RODAPE}>
+            <button type="button" className="btn ok auto" onClick={gerar} disabled={busy || keyMissing}>
               {busy ? <span className="spinner" style={{ width: 15, height: 15 }} /> : <Gamepad2 size={16} />}
               {busy ? "Enfileirando…" : "Gerar sprite"}
             </button>
             {/* Preço escondido no Reachyn de uso interno (2026-12-10). */}
+            <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", flex: 1, minWidth: 220 }}>
+              Leva alguns minutos (uma geração por âncora e por animação). A lista abaixo acompanha sozinha; passo que falhar é estornado.
+            </span>
           </div>
-
-          <span style={capText}>
-            O job roda na nuvem e leva alguns minutos (uma geração por âncora e por animação).
-            A lista abaixo acompanha sozinha; passo que falhar é estornado.
-          </span>
         </div>
       </div>
 
@@ -696,17 +649,11 @@ export default function SpritePage() {
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                       <span style={capText}>Animações da variação:</span>
                       {CORE_ACTIONS.map((a) => (
-                        <button
+                        <button className={varAcoes.includes(a) ? "chip sm on" : "chip sm"}
                           key={a}
                           type="button"
                           onClick={() => setVarAcoes((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]))}
-                          style={{
-                            padding: "4px 10px", borderRadius: 999, fontSize: ".78rem", cursor: "pointer",
-                            border: `1px solid ${varAcoes.includes(a) ? "var(--red)" : "var(--line2)"}`,
-                            background: varAcoes.includes(a) ? "rgba(226,74,49,.16)" : "var(--bg2)",
-                            color: varAcoes.includes(a) ? "var(--text)" : "var(--muted)",
-                          }}
-                        >
+>
                           {a}
                         </button>
                       ))}

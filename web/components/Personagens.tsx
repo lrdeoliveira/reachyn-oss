@@ -176,7 +176,7 @@ export function Personagens() {
       // e por fim o 1º da lista. A base é a âncora de
       // identidade do personagem inteiro, então o padrão é o motor que as pranchas vão seguir.
       // (Antes procurava "img-ultra", que saiu do catálogo, e o padrão caía no 1º da lista.)
-      const best = ["img-google-nano2", "img-agy"].map((sl) => list.find((m: { slug: string }) => m.slug === sl)).find(Boolean) ?? list[0];
+      const best = ["img-google-nb3", "img-google-nano2", "img-agy"].map((sl) => list.find((m: { slug: string }) => m.slug === sl)).find(Boolean) ?? list[0];
       if (best) setImageModel((cur) => cur || best.slug);
     }).catch(() => {});
   }, [ligadasChave]); // máquina do estúdio ligou/desligou → a lista muda
@@ -1116,6 +1116,6 @@ function bibleList(label: string, vals: string[] | undefined, chip: React.CSSPro
 // slug pra nome de arquivo (download): tira acentos/símbolos → kebab-case.
 const slug = (s: string) => (s || "personagem").toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "personagem";
 
-// Botões da fileira do card: todos com a mesma altura dos selects compactos (30px), seja <button>
-// ou <label> de upload (2026-12-09, pedido do dono: botões e selects com tamanhos diferentes).
+// Botões da fileira do card: todos com a mesma altura dos selects compactos (30px), seja botão
+// ou label de upload (2026-12-09, pedido do dono: botões e selects com tamanhos diferentes).
 const card = { background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 14, padding: 16 } as const;

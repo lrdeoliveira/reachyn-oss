@@ -61,7 +61,7 @@ describe("padrão de interface", () => {
 
   it("todo <button> tem classe do padrão; os casos especiais ficam numa lista curta e explícita", () => {
     // Classes do padrão + as de peças que têm desenho próprio no CSS (barra lateral, avisos, canvas).
-    const classe = /className=(\{[^}]*)?["`](btn|chip|seg-item|linkbtn|menu-btn|logout|navgroup|toast-act|toast-x|jobs-btn|jobs-clear|jobs-x|board-cell|sobre-midia|aba|miniatura|cor)\b/;
+    const classe = /className=(\{[^}]*)?["`](btn|chip|seg-item|linkbtn|menu-btn|logout|navgroup|toast-act|toast-x|jobs-btn|jobs-clear|jobs-x|board-cell|sobre-midia|aba|miniatura|cor|fechar|rede|mini|celula|quadro|trecho|seletor)\b/;
     const semPadrao = botoes().filter((b) => !classe.test(b.tag)).map((b) => b.onde.replace(/:\d+$/, ""));
     const porArquivo = Object.fromEntries([...new Set(semPadrao)].sort().map((a) => [a, semPadrao.filter((x) => x === a).length]));
     // Teto por arquivo: só pode DIMINUIR. Botão novo nasce com classe do padrão.
@@ -70,39 +70,15 @@ describe("padrão de interface", () => {
 
   it("toda variação de botão e chip usada nas telas existe no CSS", () => {
     const css = readFileSync(join(RAIZ, "app/globals.css"), "utf8");
-    for (const sel of [".btn.sm", ".btn.xs", ".btn.auto", ".btn.icone", ".btn.ok", ".btn.edit", ".btn.no", ".btn.perigo", ".btn:disabled", ".chip.on", ".chip.sm", ".seg-item.on", ".linkbtn", ".campo"]) {
+    for (const sel of [".btn.sm", ".btn.xs", ".btn.auto", ".btn.icone", ".btn.ok", ".btn.edit", ".btn.no", ".btn.perigo", ".btn:disabled", ".chip.on", ".chip.sm", ".seg-item.on", ".linkbtn", ".campo", ".fechar", ".miniatura", ".sobre-midia", ".aba.on", ".rede.on", ".seletor.aberto"]) {
       expect(css, `falta ${sel} no globals.css`).toContain(sel);
     }
   });
 });
 
-// Botões de desenho próprio que ainda NÃO têm classe (medido em 2026-12-10: 54 em 26 arquivos).
-// São controles sobre mídia (fechar, ampliar, setas), miniaturas clicáveis, abas e o player.
-// Ao padronizar um arquivo, baixe o número dele aqui; aumentar é reprovação.
+// Única exceção: a tela de erro global, que renderiza o próprio <html> sem o globals.css e por isso
+// precisa do estilo inline. Eram 54 botões sem classe em 26 arquivos (2026-12-10); os de desenho
+// próprio (fechar, miniatura, controle sobre mídia, aba, rede, seletor) ganharam classe no CSS.
 const TETO: Record<string, number> = {
-   "app/(dash)/3d/page.tsx": 1,
-   "app/(dash)/galeria/page.tsx": 2,
-   "app/(dash)/paleta-de-cores/page.tsx": 1,
-   "app/(dash)/sprite/MotorLocal.tsx": 3,
-   "app/(dash)/sprite/page.tsx": 4,
-   "app/global-error.tsx": 1,
-   "components/AbasCriar.tsx": 1,
-   "components/Editor.tsx": 2,
-   "components/EscolherImagem.tsx": 1,
-   "components/GalleryPicker.tsx": 1,
-   "components/HistoricoDeVersoes.tsx": 1,
-   "components/InpaintModal.tsx": 1,
-   "components/NetworkPreview.tsx": 3,
-   "components/OnboardingChecklist.tsx": 1,
-   "components/Personagens.tsx": 1,
-   "components/PromptPicker.tsx": 1,
-   "components/RichTextArea.tsx": 1,
-   "components/Selecao.tsx": 1,
-   "components/StoryboardPlayer.tsx": 5,
-   "components/Studio.tsx": 4,
-   "components/biblioteca/Cenarios.tsx": 1,
-   "components/biblioteca/Elementos.tsx": 1,
-   "components/escaleta/EscaletaPanel.tsx": 1,
-   "components/roteiro/RoteiroCanvas.tsx": 2,
-   "components/roteiro/SceneNode.tsx": 10,
+  "app/global-error.tsx": 1,
 };

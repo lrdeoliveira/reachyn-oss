@@ -24,6 +24,7 @@ import { IMAGE_STYLES } from "@/lib/imageStyles";
 import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
 import { emOrdem } from "@/lib/ordem";
 import { confirmar, pedirTexto } from "@/components/ui/Dialogo";
+import { useFecharComEsc } from "@/components/ui/Modal";
 import {
   carregar, salvarDebounced, salvarAgora, doPlano, novaCena, caminhoPrincipal, roteiroTexto,
   type SceneNode as TSceneNode, type SceneData, type RoteiroDoc,
@@ -484,6 +485,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
   // "Criar filme": a ideia em texto vira o roteiro inteiro (plano do engine) — é por onde se
   // começa um filme do zero, sem digitar cena por cena.
   const [planoAberto, setPlanoAberto] = useState(false);
+  useFecharComEsc(() => { if (lightbox) setLightbox(null); else if (!planejando) setPlanoAberto(false); }, planoAberto || !!lightbox);
   const [ideia, setIdeia] = useState("");
   const [nCenas, setNCenas] = useState(6);
   const [durCena, setDurCena] = useState("5");
@@ -842,10 +844,10 @@ function Canvas({ embutido }: { embutido?: boolean }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={styleRefUrl} alt="imagem-chave de estilo" style={{ width: 26, height: 26, objectFit: "cover", borderRadius: 6 }} />
             chave de estilo
-            <button onClick={() => setEscolhendoEstilo(true)} title="Trocar a imagem-chave"
-              style={{ background: "none", border: "none", color: "var(--peach)", cursor: "pointer", padding: 0, fontSize: 12 }}>trocar</button>
-            <button onClick={() => setStyleRefUrl("")} title="Tirar a imagem-chave (o payload volta ao de antes)"
-              style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: 0, fontSize: 12, lineHeight: 1 }}>✕</button>
+            <button className="linkbtn" onClick={() => setEscolhendoEstilo(true)} title="Trocar a imagem-chave"
+              style={{ fontSize: 12 }}>trocar</button>
+            <button className="fechar herda" onClick={() => setStyleRefUrl("")} title="Tirar a imagem-chave (o payload volta ao de antes)"
+>✕</button>
           </span>
         ) : (
           <button onClick={() => setEscolhendoEstilo(true)} className="btn no sm"

@@ -89,7 +89,7 @@ export function RichTextArea({ value, onChange, placeholder, limit }: { value: s
         )}
         {emoji && (
           <div style={{ position: "absolute", top: 34, left: 0, zIndex: 10, background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 10, padding: 8, display: "grid", gridTemplateColumns: "repeat(8,1fr)", gap: 4, width: 300, boxShadow: "0 10px 30px rgba(0,0,0,.4)" }}>
-            {EMOJIS.map((em) => <button key={em} type="button" onMouseDown={(e) => { e.preventDefault(); insert(em); }} style={{ background: "none", border: 0, cursor: "pointer", fontSize: "1.2rem", padding: 3 }}>{em}</button>)}
+            {EMOJIS.map((em) => <button className="fechar" key={em} type="button" onMouseDown={(e) => { e.preventDefault(); insert(em); }} style={{ fontSize: "1.2rem", padding: 3 }}>{em}</button>)}
           </div>
         )}
       </div>

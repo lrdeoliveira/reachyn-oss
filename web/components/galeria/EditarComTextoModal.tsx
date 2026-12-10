@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { Console, Engine, sfetch, type GenModelInfo } from "@/lib/api";
 import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 const ASPECTS: [string, string][] = [
   ["1:1", "Quadrado 1:1"], ["4:5", "Retrato 4:5"], ["9:16", "Retrato 9:16"], ["3:4", "Retrato 3:4"],
@@ -28,6 +29,7 @@ export function EditarComTextoModal({ url, draftId, onClose, onDone }: {
   onClose: () => void;
   onDone: () => void;
 }) {
+  useFecharComEsc(onClose);
   const [ordem, setOrdem] = useState("");
   const [aspect, setAspect] = useState("1:1");
   const [modelos, setModelos] = useState<GenModelInfo[]>([]);

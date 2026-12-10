@@ -613,8 +613,8 @@ export function MotorLocal() {
                   const idx = i + 1;
                   const ord = sel.indexOf(idx);
                   return (
-                    <button key={idx} type="button" onClick={() => toggleFrame(idx)} title={`pose ${idx}`}
-                      style={{ position: "relative", border: ord >= 0 ? "2px solid var(--red)" : "1px solid transparent", background: ord >= 0 ? "rgba(226,74,49,.22)" : "transparent", cursor: "pointer", padding: 0 }}>
+                    <button className={ord >= 0 ? "quadro on" : "quadro"} key={idx} type="button" onClick={() => toggleFrame(idx)} title={`pose ${idx}`}
+>
                       {ord >= 0 && (
                         <span style={{ position: "absolute", top: 2, right: 2, minWidth: 18, height: 18, borderRadius: 999, background: "var(--red)", color: "#fff", fontSize: ".68rem", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>
                           {ord + 1}
@@ -646,7 +646,7 @@ export function MotorLocal() {
                   Ache um pose neutra, siga até ela repetir (= um ciclo) e clique 8-12 frames espaçados por igual, NA ORDEM.
                   Selecionados: {sel.length ? sel.join(" → ") : "nenhum"}
                   {sel.length > 0 && (
-                    <button type="button" onClick={() => setSel([])} style={{ marginLeft: 8, background: "none", border: "none", color: "var(--red)", cursor: "pointer", fontSize: ".78rem" }}>
+                    <button className="linkbtn" type="button" onClick={() => setSel([])} style={{ marginLeft: 8, fontSize: ".78rem" }}>
                       limpar
                     </button>
                   )}
@@ -659,19 +659,12 @@ export function MotorLocal() {
                       const idx = i + 1;
                       const ord = sel.indexOf(idx);
                       return (
-                        <button
+                        <button className={ord >= 0 ? "quadro on" : "quadro"}
                           key={idx}
                           type="button"
                           onClick={() => toggleFrame(idx)}
                           title={`frame ${idx}`}
-                          style={{
-                            position: "relative",
-                            border: ord >= 0 ? "2px solid var(--red)" : "1px solid transparent",
-                            background: ord >= 0 ? "rgba(226,74,49,.22)" : "transparent",
-                            cursor: "pointer",
-                            padding: 0,
-                          }}
-                        >
+>
                           {ord >= 0 && (
                             <span style={{ position: "absolute", top: 2, right: 2, minWidth: 18, height: 18, borderRadius: 999, background: "var(--red)", color: "#fff", fontSize: ".68rem", fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>
                               {ord + 1}

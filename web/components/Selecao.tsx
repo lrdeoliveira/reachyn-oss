@@ -73,17 +73,9 @@ export function Selecao({ value, onChange, opcoes, placeholder = "Escolher…", 
 
   return (
     <div ref={raiz} style={{ position: "relative", display: "inline-block", minWidth: larguraMinima, maxWidth: "100%", ...style }}>
-      <button type="button" role="combobox" aria-haspopup="listbox" aria-expanded={aberto} aria-controls={undefined}
+      <button className={["seletor", compacto ? "compacto" : "", atual ? "" : "vazio", aberto ? "aberto" : ""].filter(Boolean).join(" ")} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={aberto} aria-controls={undefined}
         title={title} disabled={disabled} onClick={() => (aberto ? setAberto(false) : abrir())} onKeyDown={tecla}
-        style={{
-          width: "100%", display: "flex", alignItems: "center", gap: 9, textAlign: "left",
-          background: compacto ? "var(--panel2)" : "var(--bg2)", color: atual ? "var(--text)" : "var(--muted)",
-          // Contorno no padrão dos campos do app (2026-12-09): --line, vermelho quando aberto/em foco.
-          border: `1px solid ${aberto ? "var(--red)" : compacto ? "var(--line2)" : "var(--line)"}`, borderRadius: 10,
-          padding: compacto ? "0 12px" : "10px 12px", height: compacto ? 36 : undefined, boxSizing: "border-box",
-          fontSize: compacto ? ".85rem" : ".95rem", fontFamily: "inherit",
-          cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.55 : 1,
-        }}>
+>
         {atual?.icon && <FontAwesomeIcon icon={atual.icon} fixedWidth style={{ color: "var(--peach)", fontSize: ".9em" }} />}
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{atual?.label ?? placeholder}</span>
         {atual?.detalhe && <span style={{ color: "var(--muted)", fontSize: ".78em", whiteSpace: "nowrap" }}>{atual.detalhe}</span>}

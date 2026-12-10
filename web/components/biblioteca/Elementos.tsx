@@ -175,8 +175,8 @@ export function Elementos() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={zoom.image_url} alt={zoom.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
           <div style={{ position: "absolute", top: 16, left: 20, color: "#fff", fontSize: ".85rem", fontWeight: 700 }}>{zoom.name}</div>
-          <button type="button" onClick={() => setZoom(null)} title="Fechar (Esc)"
-            style={{ position: "absolute", top: 12, right: 16, background: "none", border: "none", color: "#fff", cursor: "pointer", padding: 6, lineHeight: 0 }}>
+          <button className="fechar claro" type="button" onClick={() => setZoom(null)} title="Fechar (Esc)"
+            style={{ position: "absolute", top: 12, right: 16 }}>
             <X size={22} />
           </button>
         </div>

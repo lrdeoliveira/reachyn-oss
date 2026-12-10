@@ -152,8 +152,8 @@ export function Cenarios() {
           <div style={{ position: "absolute", top: 16, left: 20, color: "#fff", fontSize: ".85rem", fontWeight: 700, textShadow: "0 1px 3px rgba(0,0,0,.8)" }}>
             {zoom.name}
           </div>
-          <button type="button" onClick={() => setZoom(null)} title="Fechar (Esc)"
-            style={{ position: "absolute", top: 12, right: 16, background: "none", border: "none", color: "#fff", cursor: "pointer", padding: 6, lineHeight: 0 }}>
+          <button className="fechar claro" type="button" onClick={() => setZoom(null)} title="Fechar (Esc)"
+            style={{ position: "absolute", top: 12, right: 16 }}>
             <X size={22} />
           </button>
         </div>

@@ -2,11 +2,13 @@
 
 import { sfetch } from "@/lib/api";
 import { useEffect, useState } from "react";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 type P = { id: number; title: string; content: string; kind?: string | null };
 
 // Modal pra escolher um prompt salvo (aba Prompts) e carregá-lo num campo. Reutilizável.
 export function PromptPicker({ onPick, onClose }: { onPick: (content: string, p: P) => void; onClose: () => void }) {
+  useFecharComEsc(onClose);
   const [items, setItems] = useState<P[]>([]);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
@@ -38,7 +40,7 @@ export function PromptPicker({ onPick, onClose }: { onPick: (content: string, p:
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {filtered.map((p) => (
-              <button key={p.id} onClick={() => onPick(p.content || "", p)} style={{ textAlign: "left", background: "var(--bg2)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 12px", cursor: "pointer", color: "var(--text)" }}>
+              <button className="miniatura" key={p.id} onClick={() => onPick(p.content || "", p)} style={{ textAlign: "left", padding: "10px 12px", color: "var(--text)" }}>
                 <strong style={{ fontSize: ".9rem", display: "block", marginBottom: 4 }}>{p.title || "(sem título)"}</strong>
                 <span className="txt" style={{ color: "var(--muted)", fontSize: ".8rem", display: "block", whiteSpace: "pre-wrap", maxHeight: 60, overflow: "hidden" }}>{p.content}</span>
               </button>

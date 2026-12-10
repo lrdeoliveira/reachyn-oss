@@ -575,13 +575,13 @@ export default function GaleriaPage() {
                     </span>
                   )}
                   {!isBroken && !unavailable && (isImageLike(it) || isVideoLike(it)) && (
-                    <button
+                    <button className="sobre-midia"
                       type="button"
                       onClick={() => setViewer(it)}
                       title="Ver maior"
                       aria-label="Ver maior"
-                      style={{ position: "absolute", top: 8, right: 8, zIndex: 3, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 6, borderRadius: 8, border: "1px solid rgba(255,255,255,.25)", background: "rgba(0,0,0,.55)", color: "#fff", cursor: "pointer" }}
-                    >
+                      style={{ position: "absolute", top: 8, right: 8, zIndex: 3 }}
+>
                       <Maximize2 size={15} strokeWidth={1.8} />
                     </button>
                   )}
@@ -806,18 +806,12 @@ export default function GaleriaPage() {
                         const codigo = luz.light_source[0] + altura + lado;
                         const ativo = luz.light_source === codigo;
                         return (
-                          <button
+                          <button className={ativo ? "celula on" : "celula"}
                             key={codigo}
                             type="button"
                             onClick={() => setLuz((l) => ({ ...l, light_source: codigo }))}
                             title={`${altura === "u" ? "alta" : altura === "d" ? "baixa" : "na altura do rosto"}, ${lado === "l" ? "pela esquerda" : lado === "r" ? "pela direita" : "central"}`}
-                            style={{
-                              width: 30, height: 30, borderRadius: 6, cursor: "pointer",
-                              border: ativo ? "1px solid #ffd479" : "1px solid rgba(255,255,255,.18)",
-                              background: ativo ? "rgba(255,212,121,.25)" : "rgba(255,255,255,.05)",
-                              color: "inherit", fontSize: ".8rem", lineHeight: 1,
-                            }}
-                          >{ativo ? "☀" : ""}</button>
+>{ativo ? "☀" : ""}</button>
                         );
                       }),
                     )}

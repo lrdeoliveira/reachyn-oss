@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { sfetch } from "@/lib/api";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 type Ficha = { id: number; name: string };
 
@@ -21,6 +22,7 @@ export function QuadroParaBaseModal({ url, onClose, onDone }: {
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
+  useFecharComEsc(onClose);
   const [alvo, setAlvo] = useState<"character" | "scenario">("character");
   const [fracao, setFracao] = useState(0);
   const [nome, setNome] = useState("");

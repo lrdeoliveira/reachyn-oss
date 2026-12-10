@@ -11,6 +11,7 @@ import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { useEffect, useMemo, useState } from "react";
 import { Console, type Voice } from "@/lib/api";
 import { FALA_CPS } from "@/lib/roteiro";
+import { useFecharComEsc } from "@/components/ui/Modal";
 
 export const MAX_VOZES_AMOSTRA = 6;
 
@@ -55,6 +56,7 @@ export function PainelGanchos({ aberto, onFechar, ideia, abertura, resto, duraca
   duracao: string;    // duração do clipe da 1ª cena ("5" | "10")
   onAplicar: (texto: string) => void;
 }) {
+  useFecharComEsc(onFechar, aberto);
   const [ganchos, setGanchos] = useState<{ kind: string; text: string }[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
@@ -142,6 +144,7 @@ export function PainelVozes({ aberto, onFechar, vozes, texto, voiceId, audioMode
   audioModel?: string;  // modelo de narração escolhido na barra
   onEscolher: (id: string) => void;
 }) {
+  useFecharComEsc(onFechar, aberto);
   const [marcadas, setMarcadas] = useState<string[]>([]);
   const [amostras, setAmostras] = useState<{ voice_id: string; url: string }[]>([]);
   const [falharam, setFalharam] = useState<string[]>([]);

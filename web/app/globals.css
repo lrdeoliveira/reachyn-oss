@@ -154,7 +154,8 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{ outline:2px sol
 .jobs-badge{ margin-left:auto; background:linear-gradient(135deg,var(--red),var(--red2)); color:#fff; font-size:.7rem; font-weight:800;
   min-width:19px; height:19px; border-radius:999px; display:grid; place-items:center; padding:0 5px; }
 .jobs-badge.ok{ background:rgba(63,185,80,.25); color:var(--green); }
-.jobs-panel{ position:absolute; bottom:calc(100% + 8px); left:0; width:min(320px,78vw); z-index:90; background:var(--panel2);
+/* Abre para BAIXO: o botão fica no topo da lateral (para cima saía da tela). */
+.jobs-panel{ position:absolute; top:calc(100% + 8px); left:0; max-height:min(70vh,560px); overflow-y:auto; width:min(320px,78vw); z-index:90; background:var(--panel2);
   border:1px solid var(--line2); border-radius:12px; box-shadow:0 14px 44px rgba(0,0,0,.5); padding:10px; display:flex; flex-direction:column; gap:6px; }
 .jobs-head{ display:flex; align-items:center; justify-content:space-between; padding:2px 4px 6px; font-size:.85rem; }
 .jobs-clear{ background:none; border:0; color:var(--muted); font-size:.72rem; cursor:pointer; font-family:inherit; }
@@ -256,3 +257,41 @@ button.jobs-go{ background:none; border:0; padding:0; cursor:pointer; font-famil
 button.jobs-go:hover{ color:var(--red); text-decoration:underline; }
 button.jobs-go:disabled{ opacity:.5; cursor:not-allowed; }
 .jobs-item.canceled .jobs-dot{ background:var(--muted); }
+
+/* ── Botões de desenho próprio (2026-12-10) ─────────────────────────────────────────────────
+   Controles que não são .btn/.chip: fechar, miniatura clicável, controle sobre mídia, aba,
+   pílula de rede, seletor. Antes cada tela repetia o estilo inline; posição e cor dinâmica
+   continuam no style, o desenho mora aqui. */
+.fechar{ display:inline-grid; place-items:center; padding:4px; border:0; background:none; color:var(--muted); cursor:pointer; line-height:1; font:inherit; border-radius:6px; transition:.16s; }
+.fechar:hover{ color:var(--text); }
+.fechar.claro{ color:#fff; }
+.fechar.herda{ color:inherit; padding:0; font-size:11px; }
+.fechar:disabled{ opacity:.5; cursor:not-allowed; }
+.miniatura{ padding:0; border:1px solid var(--line2); border-radius:10px; overflow:hidden; background:var(--bg2); color:inherit; cursor:pointer; font:inherit; transition:border-color .16s; }
+.miniatura:hover{ border-color:var(--peach); }
+.miniatura.on{ border-color:var(--red); }
+.sobre-midia{ display:inline-grid; place-items:center; width:28px; height:28px; padding:0; border-radius:50%; border:1px solid rgba(255,255,255,.22); background:rgba(0,0,0,.6); color:#fff; cursor:pointer; font:inherit; line-height:1; transition:background .16s; }
+.sobre-midia:hover{ background:rgba(0,0,0,.85); }
+.sobre-midia.sm{ width:18px; height:18px; font-size:.62rem; }
+.sobre-midia.lg{ width:38px; height:38px; }
+.sobre-midia.q{ width:auto; height:auto; padding:4px; border-radius:8px; line-height:0; }
+.sobre-midia.destaque{ width:46px; height:46px; background:var(--red); border-color:transparent; }
+.aba{ padding:6px 14px; border-radius:8px; border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:.84rem; transition:.16s; }
+.aba:hover{ color:var(--text); }
+.aba.on{ background:var(--panel2); color:var(--text); font-weight:700; }
+.cor{ border:0; padding:0; cursor:pointer; }
+.rede{ padding:5px 12px; border-radius:16px; font:inherit; font-size:.8rem; cursor:pointer; text-transform:capitalize; border:1px solid var(--rede,var(--line)); background:color-mix(in srgb, var(--rede,var(--line)) 13%, transparent); color:var(--text); transition:.16s; }
+.rede.on{ background:var(--rede,var(--line)); color:#fff; font-weight:700; }
+.rede.travada{ border-style:dashed; border-color:var(--line); background:var(--bg2); color:var(--muted); opacity:.6; text-transform:none; }
+.mini{ display:inline-flex; align-items:center; justify-content:center; gap:3px; height:22px; min-width:22px; padding:0 7px; border-radius:999px; border:1px solid currentColor; background:transparent; color:var(--muted); cursor:pointer; font:inherit; font-size:.7rem; font-weight:600; }
+.mini:disabled{ cursor:wait; opacity:.7; }
+.celula{ width:30px; height:30px; padding:0; border-radius:6px; border:1px solid rgba(255,255,255,.18); background:rgba(255,255,255,.05); color:inherit; cursor:pointer; font-size:.8rem; line-height:1; }
+.celula.on{ border-color:#ffd479; background:rgba(255,212,121,.25); }
+.quadro{ position:relative; padding:0; cursor:pointer; border:1px solid transparent; background:transparent; }
+.quadro.on{ border:2px solid var(--red); background:rgba(226,74,49,.22); }
+.trecho{ height:6px; padding:0; border:0; border-radius:3px; cursor:pointer; background:rgba(255,255,255,.22); position:relative; overflow:hidden; }
+.seletor{ width:100%; display:flex; align-items:center; gap:9px; text-align:left; background:var(--bg2); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:10px 12px; box-sizing:border-box; font-size:.95rem; font-family:inherit; cursor:pointer; }
+.seletor.compacto{ background:var(--panel2); border-color:var(--line2); padding:0 12px; height:36px; font-size:.85rem; }
+.seletor.vazio{ color:var(--muted); }
+.seletor.aberto{ border-color:var(--red); }
+.seletor:disabled{ cursor:not-allowed; opacity:.55; }

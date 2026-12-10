@@ -97,8 +97,8 @@ export function StoryboardPlayer({ cenas, onClose }: { cenas: Cena[]; onClose: (
           cena {i + 1} de {cenas.length} · {mmss(decorrido)} / {mmss(total)}
           {cenas.some((c) => c.data.audioUrl && !durAudio[c.id]) ? " (estimado)" : ""}
         </span>
-        <button type="button" onClick={onClose} title="Fechar (Esc)"
-          style={{ marginLeft: "auto", background: "none", border: "none", color: "#fff", cursor: "pointer", padding: 4, lineHeight: 0 }}>
+        <button className="fechar claro" type="button" onClick={onClose} title="Fechar (Esc)"
+          style={{ marginLeft: "auto" }}>
           <X size={20} />
         </button>
       </div>
@@ -136,8 +136,8 @@ export function StoryboardPlayer({ cenas, onClose }: { cenas: Cena[]; onClose: (
         {cenas.map((c, idx) => {
           const prog = idx < i ? 1 : idx > i ? 0 : Math.min(1, passado / duracao(c));
           return (
-            <button key={c.id} type="button" onClick={() => irPara(idx)} title={`${c.data.titulo || `Cena ${idx + 1}`} · ${Math.round(duracao(c))}s`}
-              style={{ flex: duracao(c), height: 6, padding: 0, border: "none", borderRadius: 3, cursor: "pointer", background: "rgba(255,255,255,.22)", position: "relative", overflow: "hidden" }}>
+            <button className="trecho" key={c.id} type="button" onClick={() => irPara(idx)} title={`${c.data.titulo || `Cena ${idx + 1}`} · ${Math.round(duracao(c))}s`}
+              style={{ flex: duracao(c) }}>
               <span style={{ position: "absolute", inset: 0, width: `${prog * 100}%`, background: "var(--red, #e0575b)" }} />
             </button>
           );
@@ -146,12 +146,12 @@ export function StoryboardPlayer({ cenas, onClose }: { cenas: Cena[]; onClose: (
 
       {/* controles */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14, padding: "12px 16px 18px" }}>
-        <button type="button" onClick={() => irPara(i - 1)} title="Cena anterior (←)" style={ctrl}><SkipBack size={18} /></button>
-        <button type="button" onClick={() => setTocando((t) => !t)} title={tocando ? "Pausar (espaço)" : "Tocar (espaço)"}
-          style={{ ...ctrl, background: "var(--red, #e0575b)", borderColor: "transparent", width: 46, height: 46 }}>
+        <button className="sobre-midia lg" type="button" onClick={() => irPara(i - 1)} title="Cena anterior (←)"><SkipBack size={18} /></button>
+        <button className="sobre-midia destaque" type="button" onClick={() => setTocando((t) => !t)} title={tocando ? "Pausar (espaço)" : "Tocar (espaço)"}
+>
           {tocando ? <Pause size={20} /> : <Play size={20} />}
         </button>
-        <button type="button" onClick={() => irPara(i + 1)} title="Próxima cena (→)" style={ctrl}><SkipForward size={18} /></button>
+        <button className="sobre-midia lg" type="button" onClick={() => irPara(i + 1)} title="Próxima cena (→)"><SkipForward size={18} /></button>
       </div>
 
       <audio ref={audioRef}

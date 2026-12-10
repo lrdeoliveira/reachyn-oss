@@ -107,11 +107,11 @@ export type ModelLike = {
  */
 const NOMES_DESCRITIVOS: Record<string, string> = {
   // Imagem
-  "img-google-nano2": "Nano Banana (Imagem padrão · aceita referência)",
+  "img-google-nano2": "Nano Banana (Econômico · aceita referência)",
   // gemini-2.5-flash-image é o Nano Banana 1 (estava rotulado como "Nano Banana 2" por engano).
-  "gemini-2.5-flash-image": "Nano Banana (Imagem padrão · aceita referência)",
+  "gemini-2.5-flash-image": "Nano Banana (Econômico · aceita referência)",
   // Google direto, cadastrados em 2026-12-09 (migration nano_banana_google_direto).
-  "gemini-nano-banana-3": "Nano Banana 3 (Mais preciso · aceita referência)",
+  "gemini-nano-banana-3": "Nano Banana 3 (Imagem padrão · aceita referência)",
   "gemini-nano-banana-2.1": "Nano Banana 2.1 (Rápido · aceita referência)",
   "gemini-3.1-flash-image": "Nano Banana 2 (Qualidade · aceita referência)",
   "gemini-3.1-flash-lite-image": "Nano Banana 2 Lite (Econômico · aceita referência)",
@@ -125,7 +125,7 @@ const NOMES_DESCRITIVOS: Record<string, string> = {
   "MiniMax-H3-Image": "MiniMax H3 Image (2K · Formato livre)",
   "MiniMax-H3-Image-Highspeed": "MiniMax H3 Image Rápido (2K · Formato livre)",
   "img-cli-cursor": "Cursor (Rascunho Rápido · Assinatura)",
-  "img-referencia": "Âncora de personagem (Referência i2i)",
+  "img-referencia": "Nano Banana (Âncora de personagem · Referência i2i)",
   "img-padrao": "MiniMax API (Contingência)",
   "img-realista": "Seedream 4.5 (Model Sheet)",
 
