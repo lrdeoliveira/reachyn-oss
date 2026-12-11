@@ -2191,11 +2191,14 @@ class FilmController extends Controller implements HasMiddleware
 
                 return response()->json(['ok' => false, 'error' => 'Este plano não tem locução — replaneje o filme pra gerar o roteiro de narração.'], 422);
             }
-            $am = GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
+            // O modelo de voz ESCOLHIDO na tela (audioModel), como nas Histórias; sem escolha, o 1º.
+            $am = (is_string($r->input('audioModel')) && $r->input('audioModel') !== ''
+                ? GenModel::resolveSelectable((string) $r->input('audioModel'), 'audio', $t->plan) : null)
+                ?? GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
             $aq = $this->quality($am, (string) $r->input('audioQuality'));
             $payload['narration'] = true;
             $payload['script'] = $script;
-            $payload['voiceId'] = (string) ($r->input('voice_id') ?: $t->voice_id);
+            $payload['voiceId'] = GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: $t->voice_id), (string) ($film['lang'] ?? ($t->content_lang ?? 'pt-BR')));
             $payload['subtitles'] = filter_var($r->input('subtitles', true), FILTER_VALIDATE_BOOLEAN);
             if ($am) {
                 $payload['ttsModel'] = $am->provider_model_id;

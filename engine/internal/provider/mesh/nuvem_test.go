@@ -117,3 +117,36 @@ func TestEhNuvem(t *testing.T) {
 		}
 	}
 }
+
+func TestMalhaNuvem_SaldoZeradoComHTTP403EhCotaELimpo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":2010,"status":"error","message":"Insufficient balance","suggestion":"Please top up your balance","request_id":"abc123"}`))
+	}))
+	t.Cleanup(srv.Close)
+	antes := tripoBase
+	tripoBase = srv.URL
+	t.Cleanup(func() { tripoBase = antes })
+
+	_, _, err := New("").WithNuvem("k", "").MalhaNuvem(context.Background(), "tripo", "https://s3.exemplo/img.jpg")
+	if err == nil || gerr.KindOf(err) != gerr.Quota {
+		t.Fatalf("saldo zerado (403) deveria ser Quota, veio %v (kind %v)", err, gerr.KindOf(err))
+	}
+	// O detalhe (log) guarda o corpo; a classe Quota vira mensagem genérica na borda.
+	if !strings.Contains(gerr.Detail(err), "Insufficient balance") {
+		t.Fatalf("o detalhe do log deveria guardar a resposta do provedor: %s", gerr.Detail(err))
+	}
+}
+
+func TestMalhaNuvem_ChaveRecusadaNaoVazaProvedorNemJSON(t *testing.T) {
+	provedorFalso(t, "certa")
+	_, _, err := New("").WithNuvem("errada", "").MalhaNuvem(context.Background(), "tripo", "https://s3.exemplo/img.jpg")
+	if err == nil {
+		t.Fatal("esperava erro")
+	}
+	for _, proibido := range []string{"Tripo", "Meshy", "{", "request_id"} {
+		if strings.Contains(err.Error(), proibido) {
+			t.Fatalf("mensagem pública vaza %q: %s", proibido, err.Error())
+		}
+	}
+}

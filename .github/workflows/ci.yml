@@ -124,13 +124,13 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: npm ci
         run: npm ci
-      - name: eslint (informativo — NÃO bloqueia)
+      - name: eslint (bloqueia em erro; avisos passam)
         # Débito preexistente medido em 2026-07-15: 78 problemas (46 errors, 32 warnings).
         # Concentrado em react-hooks/set-state-in-effect (24), react-hooks/refs (12) e
         # @next/next/no-img-element (28 warn). Como gate, o CI nasceria vermelho e seria
         # ignorado — então reporta no log, igual ao semgrep do security-audit.yml.
         # Quando zerar: tirar o `|| true` e virar gate de verdade.
-        run: npx eslint || true
+        run: npx eslint
       - name: next build
         # O web não tem suíte de testes — o build É o gate (pega erro de TS/import/rota).
         env:

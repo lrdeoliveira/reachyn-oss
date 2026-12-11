@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
-import { Sprite, ApiError, type SpriteJob, type SpriteMe } from "@/lib/api";
+import { Sprite, ApiError, sfetch, type SpriteJob, type SpriteMe } from "@/lib/api";
 import { Brush, ChevronDown, ChevronUp, Compass, ExternalLink, Gamepad2, Layers, PenLine, Plus, RefreshCcw, Save, Shapes, Shirt, Tag } from "lucide-react";
 import { MotorLocal } from "./MotorLocal";
 import { AssetStudio } from "./AssetStudio";
@@ -95,6 +95,13 @@ export default function SpritePage() {
   // ——— saldo + aviso de contrato (notice do serviço) ———
   const [me, setMe] = useState<SpriteMe | null>(null);
   const [keyMissing, setKeyMissing] = useState(false);
+  // Só o operador vê o detalhe do fornecedor (link da página viva do job, créditos).
+  const [operador, setOperador] = useState(false);
+  useEffect(() => {
+    sfetch("/api/me").then((r) => r.json()).then((u) => {
+      if (u?.role === "operator" || u?.role === "admin") setOperador(true);
+    }).catch(() => {});
+  }, []);
 
   // ——— form de personagem novo ———
   const [nome, setNome] = useState("");
@@ -134,7 +141,7 @@ export default function SpritePage() {
       .then((m) => {
         setMe(m);
         setKeyMissing(false);
-        if (m.notice) toast.ok(m.notice); // atualização de contrato do serviço — repassar, não engolir
+        // `notice` é aviso interno do fornecedor (white-label): nunca vai para a tela.
       })
       .catch((e) => {
         if (e instanceof ApiError && e.status === 422) setKeyMissing(true);
@@ -214,7 +221,6 @@ export default function SpritePage() {
       if (verde) payload.chroma = "#FF00FF";
       if (contexto.trim()) payload.actionContext = contexto.trim().slice(0, 130);
       const r = await Sprite.create(payload);
-      if (r.notice) toast.ok(r.notice);
       toast.ok("Na fila!");
       setPrompt("");
       carregarJobs();
@@ -503,9 +509,9 @@ export default function SpritePage() {
                 {badge.label}
               </span>
               {!done && d.progress?.total ? (
-                <span style={capText}>{(d.progress.index ?? 0) + 1}/{d.progress.total} · {d.progress.step ?? ""}</span>
+                <span style={capText}>{(d.progress.index ?? 0) + 1}/{d.progress.total} · {d.progress.stepId ?? ""}</span>
               ) : null}
-              {typeof d.creditsDebited === "number" && (
+              {operador && typeof d.creditsDebited === "number" && (
                 <span style={capText}>
                   {d.creditsDebited - (d.creditsRefunded ?? 0)} créditos{(d.creditsRefunded ?? 0) > 0 ? ` (${d.creditsRefunded} estornados)` : ""}
                 </span>
@@ -567,19 +573,21 @@ export default function SpritePage() {
                       {d.type !== "action" && (
                         <>
                           <button type="button" className="btn sm" onClick={() => setQuickForm(quickForm === "acao" ? "" : "acao")}>
-                            <Plus size={14} /> Nova animação (100)
+                            <Plus size={14} /> Nova animação
                           </button>
                           <button type="button" className="btn sm" onClick={() => setQuickForm(quickForm === "variacao" ? "" : "variacao")}>
-                            <Shirt size={14} /> Variação (60+)
+                            <Shirt size={14} /> Variação
                           </button>
                         </>
                       )}
                     </>
                   )}
-                  <a className="btn sm" href={RUN_PAGE + j.id} target="_blank" rel="noreferrer"
-                    title="Página viva do job: progresso passo a passo e o seletor de quadros (re-picks grátis)">
-                    <ExternalLink size={14} /> Acompanhar / ajustar quadros
-                  </a>
+                  {operador && (
+                    <a className="btn sm" href={RUN_PAGE + j.id} target="_blank" rel="noreferrer"
+                      title="Página viva do job: progresso passo a passo e o seletor de quadros (re-picks grátis)">
+                      <ExternalLink size={14} /> Acompanhar / ajustar quadros
+                    </a>
+                  )}
                 </div>
 
                 {/* Animação avulsa: reusa a âncora deste job — 1 geração, e o slot padrão fica livre. */}

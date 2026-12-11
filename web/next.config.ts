@@ -22,8 +22,9 @@ const devOnly = (...v: (string | undefined)[]) => (isDev ? v.filter(Boolean) as 
 const csp = [
   "default-src 'self'",
   ["img-src 'self'", MEDIA_ORIGIN, "data: blob:"].join(" "),
-  // eleven-public-prod: as amostras grátis das vozes do narrador (NarradorSeletor, 2026-12-10). Só esse caminho.
-  ["media-src 'self'", MEDIA_ORIGIN, "blob:", "https://storage.googleapis.com/eleven-public-prod/"].join(" "),
+  // Amostras grátis das vozes do narrador (NarradorSeletor): eleven-public-prod (2026-12-10) e voice_preview
+  // da HeyGen Voice (2026-12-11). Só esses caminhos.
+  ["media-src 'self'", MEDIA_ORIGIN, "blob:", "https://storage.googleapis.com/eleven-public-prod/", "https://resource2.heygen.ai/voice_preview/"].join(" "),
   "style-src 'self' 'unsafe-inline'",
   ["script-src 'self' 'unsafe-inline'", ...devOnly("'unsafe-eval'")].join(" "),
   [

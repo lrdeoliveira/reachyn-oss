@@ -279,11 +279,69 @@ export function SlideEditorial({
   // Opacidade do bloco i no revelado por camadas (1 = visível). Ver SlideContent.reveal.
   const op = (i: number) => (slide.reveal == null || i < slide.reveal ? 1 : 0)
   const progresso = Math.max(0.08, Math.min(1, slide.index / Math.max(1, slide.total)))
-  // Sobre foto, o texto sempre corre em claro com gradiente de proteção — contraste é regra, não estilo.
-  const sobreFoto = Boolean(slide.imageUrl) && (capa || tone === 'dark')
+  const temFoto = Boolean(slide.imageUrl)
+  // MIOLO COM FOTO = foto nítida em cima + PAINEL sólido embaixo com o texto (2026-12-11).
+  // Até aqui um véu creme cobria a foto inteira (72 a 98% de opacidade): a imagem paga sumia nos
+  // slides 2 a N e a metade de cima ficava vazia. Agora o véu não existe: a foto aparece inteira
+  // onde não há texto, e o texto mora num painel da cor do tom, com a emenda em degradê.
+  const painel = temFoto && !capa && !assinatura
+  // Na capa o texto corre em claro sobre a foto escurecida — contraste é regra, não estilo.
+  const sobreFoto = temFoto && capa
   const fg = sobreFoto ? '#ffffff' : c.fg
   const body = sobreFoto ? 'rgba(255,255,255,0.82)' : c.body
   const meta = sobreFoto ? 'rgba(255,255,255,0.6)' : c.meta
+  // Cabeçalho do miolo fica SOBRE a foto: claro, com uma sombra leve no topo para não depender dela.
+  const metaTopo = painel ? 'rgba(255,255,255,0.92)' : meta
+  // Story/Reels (9:16): a interface do aplicativo cobre o topo e a base. O texto respeita a zona segura.
+  const alto = h / w > 1.6
+  const padTopo = alto ? px(200) : px(46)
+  const padBase = alto ? px(320) : px(64)
+  // Âncora longa desce um degrau para o painel não engolir a foto.
+  const ancora = blocos[0] ?? ''
+  const tamAncora = ancora.length > 120 ? px(56) : ancora.length > 80 ? px(62) : px(68)
+  const rgb = tone === 'dark' ? '20,18,16' : '241,236,227'
+
+  const rodape = (
+    <div style={{ display: 'flex', flexDirection: 'column', marginTop: px(34) }}>
+      {slide.signature ? (
+        <div style={{ display: 'flex', color: meta, fontSize: px(23), fontWeight: 400, marginBottom: px(16) }}>
+          {slide.signature}
+        </div>
+      ) : null}
+      <div style={{ display: 'flex', width: '100%', height: px(5), backgroundColor: c.rule, borderRadius: px(3) }}>
+        <div style={{ display: 'flex', width: Math.round((w - pad * 2) * progresso), height: px(5), backgroundColor: kit.primary, borderRadius: px(3) }} />
+      </div>
+    </div>
+  )
+
+  const tag = slide.tag ? (
+    <div style={{ display: 'flex', color: kit.primary, fontSize: px(26), fontWeight: 700, letterSpacing: px(3), textTransform: 'uppercase' }}>
+      {slide.tag}
+    </div>
+  ) : null
+
+  // Texto do miolo (âncora + contexto + extra). O mesmo bloco serve ao painel e ao slide sem foto.
+  const miolo = (
+    <div style={{ display: 'flex', flexDirection: 'column' }}>
+      {/* NÍVEL 1 — âncora: o primeiro bloco é o que o olho vê primeiro. */}
+      {blocos[0] ? (
+        <div style={{ display: 'flex', opacity: op(0) }}>
+          <Realce texto={blocos[0]} accent={accent} cor={fg} corAccent={kit.primary} size={tamAncora} weight={900} lh={1.06} s={s} />
+        </div>
+      ) : null}
+      {/* NÍVEL 2 — contexto: explica a âncora, peso claramente menor. 40px é o piso de leitura no celular. */}
+      {blocos[1] ? (
+        <div style={{ display: 'flex', marginTop: px(28), opacity: op(1) }}>
+          <Realce texto={blocos[1]} accent={accent} cor={body} corAccent={kit.primary} size={px(40)} weight={400} lh={1.32} s={s} />
+        </div>
+      ) : null}
+      {blocos.length > 2 ? (
+        <div style={{ display: 'flex', marginTop: px(18), opacity: op(2) }}>
+          <Realce texto={blocos.slice(2).join(' ')} accent={accent} cor={body} corAccent={kit.primary} size={px(36)} weight={400} lh={1.32} s={s} />
+        </div>
+      ) : null}
+    </div>
+  )
 
   return (
     <div style={{ width: w, height: h, display: 'flex', position: 'relative', backgroundColor: c.bg, fontFamily: 'Inter' }}>
@@ -292,16 +350,19 @@ export function SlideEditorial({
         <img src={slide.imageUrl} width={w} height={h} style={{ objectFit: 'cover', position: 'absolute', top: 0, left: 0 }} alt="" />
       ) : null}
 
-      {/* Gradiente de proteção: forte na base (onde o texto mora), leve no topo (barra da marca). */}
+      {/* Proteção: na capa o degradê escuro segura a manchete; no miolo só uma sombra no topo
+          (para o nome da marca); na assinatura o fundo fica quase chapado, a marca é a protagonista. */}
       {slide.imageUrl ? (
         <div
           style={{
             position: 'absolute', top: 0, left: 0, width: w, height: h, display: 'flex',
             background: capa
               ? 'linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.08) 30%, rgba(0,0,0,0.72) 62%, rgba(0,0,0,0.92) 100%)'
-              : tone === 'dark'
-                ? 'linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.42) 40%, rgba(0,0,0,0.88) 100%)'
-                : 'linear-gradient(180deg, rgba(241,236,227,0.72) 0%, rgba(241,236,227,0.92) 45%, rgba(241,236,227,0.98) 100%)',
+              : painel
+                ? 'linear-gradient(180deg, rgba(0,0,0,0.46) 0%, rgba(0,0,0,0) 20%, rgba(0,0,0,0) 100%)'
+                : tone === 'dark'
+                  ? 'linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.42) 40%, rgba(0,0,0,0.88) 100%)'
+                  : 'linear-gradient(180deg, rgba(241,236,227,0.86) 0%, rgba(241,236,227,0.94) 45%, rgba(241,236,227,0.98) 100%)',
           }}
         />
       ) : null}
@@ -309,20 +370,15 @@ export function SlideEditorial({
       {/* Accent bar — fio da cor da marca atravessando o topo. Repete em todos os slides. */}
       <div style={{ position: 'absolute', top: 0, left: 0, width: w, height: px(7), display: 'flex', backgroundColor: kit.primary }} />
 
-      <div
-        style={{
-          position: 'relative', display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
-          width: w, height: h, paddingTop: px(46), paddingLeft: pad, paddingRight: pad, paddingBottom: px(64),
-        }}
-      >
-        {/* NÍVEL 3 — metadado: barra da marca + tag funcional. Organiza sem competir. */}
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
+      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', width: w, height: h }}>
+        {/* NÍVEL 3 — metadado: nome da marca. Organiza sem competir. */}
+        <div style={{ display: 'flex', flexDirection: 'column', paddingTop: padTopo, paddingLeft: pad, paddingRight: pad }}>
           <div style={{ display: 'flex', alignItems: 'center' }}>
-            <div style={{ display: 'flex', color: meta, fontSize: px(21), fontWeight: 700, letterSpacing: px(2), textTransform: 'uppercase' }}>
+            <div style={{ display: 'flex', color: metaTopo, fontSize: px(24), fontWeight: 700, letterSpacing: px(2), textTransform: 'uppercase' }}>
               {kit.name}
             </div>
             {kit.handle ? (
-              <div style={{ display: 'flex', color: meta, fontSize: px(21), fontWeight: 400, marginLeft: px(16) }}>
+              <div style={{ display: 'flex', color: metaTopo, fontSize: px(24), fontWeight: 400, marginLeft: px(16) }}>
                 {kit.handle}
               </div>
             ) : null}
@@ -332,91 +388,65 @@ export function SlideEditorial({
               <img src={kit.logoUrl} width={px(64)} height={px(64)} style={{ width: px(64), height: px(64), objectFit: 'contain', marginLeft: 'auto' }} alt="" />
             ) : null}
           </div>
-          {slide.tag ? (
-            <div style={{ display: 'flex', marginTop: px(34) }}>
-              <div
-                style={{
-                  display: 'flex', color: kit.primary, fontSize: px(22), fontWeight: 700,
-                  letterSpacing: px(3), textTransform: 'uppercase',
-                }}
-              >
-                {slide.tag}
-              </div>
-            </div>
-          ) : null}
+          {!painel && tag ? <div style={{ display: 'flex', marginTop: px(34) }}>{tag}</div> : null}
         </div>
 
         {assinatura ? (
-          // Slide de assinatura: a marca é o protagonista visual, o CTA vem abaixo em hierarquia
-          // menor. Opticamente um pouco abaixo do centro — parece mais premium que centralizado.
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, marginBottom: px(40) }}>
+          // ASSINATURA = chamada para ação. A frase do plano é a protagonista; a marca assina
+          // embaixo, dentro de uma pílula na cor da marca. Antes era o nome gigante e a frase
+          // em cinza de 38px: o último slide não pedia nada a ninguém.
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, paddingLeft: pad, paddingRight: pad }}>
             {kit.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={kit.logoUrl} width={px(360)} height={px(360)} style={{ width: px(360), height: px(360), objectFit: 'contain' }} alt="" />
-            ) : (
-              <div style={{ display: 'flex', color: fg, fontSize: px(96), fontWeight: 900, letterSpacing: px(-3), textAlign: 'center' }}>
-                {kit.name.toUpperCase()}
-              </div>
-            )}
+              <img src={kit.logoUrl} width={px(200)} height={px(200)} style={{ width: px(200), height: px(200), objectFit: 'contain', marginBottom: px(48) }} alt="" />
+            ) : null}
             {blocos[0] ? (
-              <div style={{ display: 'flex', color: body, fontSize: px(38), fontWeight: 700, marginTop: px(44), textAlign: 'center', opacity: op(0) }}>
+              <div style={{ display: 'flex', justifyContent: 'center', textAlign: 'center', color: fg, fontSize: blocos[0].length > 70 ? px(60) : px(72), fontWeight: 900, lineHeight: 1.08, letterSpacing: px(-1), opacity: op(0) }}>
                 {blocos[0]}
               </div>
             ) : null}
-            {kit.handle ? (
-              <div style={{ display: 'flex', color: meta, fontSize: px(24), fontWeight: 400, marginTop: px(20) }}>{kit.handle}</div>
+            {blocos[1] ? (
+              <div style={{ display: 'flex', justifyContent: 'center', textAlign: 'center', color: body, fontSize: px(40), fontWeight: 400, lineHeight: 1.3, marginTop: px(28), opacity: op(1) }}>
+                {blocos[1]}
+              </div>
             ) : null}
+            <div style={{ display: 'flex', alignItems: 'center', marginTop: px(64), backgroundColor: kit.primary, borderRadius: px(60), paddingTop: px(22), paddingBottom: px(22), paddingLeft: px(48), paddingRight: px(48) }}>
+              <div style={{ display: 'flex', color: '#ffffff', fontSize: px(36), fontWeight: 700, letterSpacing: px(1) }}>
+                {kit.handle ? 'Siga ' + kit.handle : kit.name.toUpperCase()}
+              </div>
+            </div>
+          </div>
+        ) : painel ? (
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+            {/* A foto aparece aqui, sem nada por cima. */}
+            <div style={{ display: 'flex', flex: 1, minHeight: px(alto ? 520 : 360) }} />
+            {/* Emenda: a foto se dissolve no painel em vez de terminar numa linha dura. */}
+            <div style={{ display: 'flex', width: w, height: px(150), background: `linear-gradient(180deg, rgba(${rgb},0) 0%, rgba(${rgb},0.86) 70%, rgba(${rgb},1) 100%)` }} />
+            <div style={{ display: 'flex', flexDirection: 'column', width: w, backgroundColor: c.bg, paddingLeft: pad, paddingRight: pad, paddingBottom: padBase }}>
+              {tag ? <div style={{ display: 'flex', marginBottom: px(22) }}>{tag}</div> : null}
+              {miolo}
+              {rodape}
+            </div>
           </div>
         ) : (
-          // Conteúdo ancorado no terço INFERIOR; o topo fica como respiro. O `marginTop: auto`
-          // empurra o bloco pra baixo — sem ele o texto flutua no meio do slide e o princípio do
-          // terço inferior vira só comentário.
-          <div style={{ display: 'flex', flexDirection: 'column', marginTop: 'auto' }}>
-            {/* NÍVEL 1 — âncora: o primeiro bloco é o que o olho vê primeiro. */}
-            {blocos[0] ? (
-              <div style={{ display: 'flex', opacity: op(0) }}>
-                <Realce
-                  texto={capa && blocos[1] ? blocos[0] : blocos[0]}
-                  accent={capa ? [] : accent}
-                  cor={capa ? meta : fg}
-                  corAccent={kit.primary}
-                  size={capa ? px(30) : px(62)}
-                  weight={capa ? 700 : 900}
-                  lh={capa ? 1.2 : 1.06}
-                  s={s}
-                />
+          // Capa (texto sobre a foto) e slide sem foto: conteúdo ancorado embaixo.
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, justifyContent: 'flex-end', paddingLeft: pad, paddingRight: pad, paddingBottom: padBase }}>
+            {capa ? (
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {/* Chapéu pequeno + manchete grande. Com um bloco só, ele É a manchete. */}
+                {blocos[1] ? (
+                  <div style={{ display: 'flex', opacity: op(0) }}>
+                    <Realce texto={blocos[0]} accent={[]} cor={meta} corAccent={kit.primary} size={px(34)} weight={700} lh={1.2} s={s} />
+                  </div>
+                ) : null}
+                <div style={{ display: 'flex', marginTop: blocos[1] ? px(20) : 0, opacity: op(blocos[1] ? 1 : 0) }}>
+                  <Realce texto={blocos[1] ?? blocos[0] ?? ''} accent={accent} cor={fg} corAccent={kit.primary} size={px(88)} weight={900} lh={1.02} s={s} />
+                </div>
               </div>
-            ) : null}
-            {capa && blocos[1] ? (
-              <div style={{ display: 'flex', marginTop: px(20), opacity: op(1) }}>
-                <Realce texto={blocos[1]} accent={accent} cor={fg} corAccent={kit.primary} size={px(88)} weight={900} lh={1.02} s={s} />
-              </div>
-            ) : null}
-            {/* NÍVEL 2 — contexto: explica a âncora, peso claramente menor. */}
-            {!capa && blocos[1] ? (
-              <div style={{ display: 'flex', marginTop: px(28), opacity: op(1) }}>
-                <Realce texto={blocos[1]} accent={accent} cor={body} corAccent={kit.primary} size={px(36)} weight={400} lh={1.34} s={s} />
-              </div>
-            ) : null}
-            {!capa && blocos.length > 2 ? (
-              <div style={{ display: 'flex', marginTop: px(18), opacity: op(2) }}>
-                <Realce texto={blocos.slice(2).join(' ')} accent={accent} cor={body} corAccent={kit.primary} size={px(32)} weight={400} lh={1.34} s={s} />
-              </div>
-            ) : null}
+            ) : miolo}
+            {rodape}
           </div>
         )}
-
-        {/* Rodapé: assinatura de detalhe + barra de progresso. Sem número, sem seta de swipe. */}
-        <div style={{ display: 'flex', flexDirection: 'column', marginTop: px(34) }}>
-          {slide.signature ? (
-            <div style={{ display: 'flex', color: meta, fontSize: px(19), fontWeight: 400, marginBottom: px(16) }}>
-              {slide.signature}
-            </div>
-          ) : null}
-          <div style={{ display: 'flex', width: '100%', height: px(4), backgroundColor: c.rule, borderRadius: px(2) }}>
-            <div style={{ display: 'flex', width: Math.round((w - pad * 2) * progresso), height: px(4), backgroundColor: kit.primary, borderRadius: px(2) }} />
-          </div>
-        </div>
       </div>
     </div>
   )

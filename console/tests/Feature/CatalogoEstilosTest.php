@@ -85,7 +85,7 @@ class CatalogoEstilosTest extends TestCase
     public function test_tecnicas_do_catalogo_existem_no_engine(): void
     {
         $validas = ['realista', '3d', 'anime', 'comic', 'aquarela', 'cyberpunk', 'minimalista', 'produto', 'pintura', 'pixel',
-            'epico', 'macro', 'livro', 'arquitetura', 'editorial', 'claymation', 'colagem', 'vintage'];
+            'epico', 'macro', 'livro', 'arquitetura', 'editorial', 'claymation', 'colagem', 'vintage', 'ilustracao'];
         foreach (EstiloCatalogo::todos() as $e) {
             if ($e['imagem'] !== null) {
                 $this->assertContains($e['tecnica'], $validas, $e['id']);

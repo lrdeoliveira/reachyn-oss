@@ -94,6 +94,9 @@ services:
   engine:                          # Go — sem ports (interno, console alcança via engine:8080)
     build: ./engine
     env_file: .env
+    environment:
+      MOTION_RENDERER_URL: http://motion-renderer:3985
+      MOTION_RENDERER_TOKEN: ${MOTION_RENDERER_TOKEN:-${FFMPEG_SERVICE_TOKEN:-dev-motion-token}}
     depends_on:
       postgres: {condition: service_healthy}
     networks: [reachyn-dev]
@@ -205,6 +208,16 @@ services:
     environment:
       CAPTION_SERVICE_TOKEN: ${CAPTION_SERVICE_TOKEN:-dev-caption-token}
       CAPTION_RENDER_CONCURRENCY: "2"
+    networks: [reachyn-dev]
+
+  motion-renderer:                 # cards programáticos HTML/SVG → MP4 (Chromium headless + FFmpeg)
+    build: ./media/motion-renderer
+    shm_size: 512m
+    environment:
+      MOTION_RENDERER_TOKEN: ${MOTION_RENDERER_TOKEN:-${FFMPEG_SERVICE_TOKEN:-dev-motion-token}}
+      FFMPEG_SERVICE_TOKEN: ${FFMPEG_SERVICE_TOKEN:?defina FFMPEG_SERVICE_TOKEN}
+      MEDIA_FFMPEG_URL: http://ffmpeg-service:7788
+      MOTION_MAX_CONCURRENT: "2"
     networks: [reachyn-dev]
 
   bgutil-pot:                      # PO token do YouTube (sidecar do ffmpeg-service)

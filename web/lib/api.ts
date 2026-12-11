@@ -353,7 +353,7 @@ export type SpriteJob = {
   creditsDebited?: number;
   creditsRefunded?: number;
   // progress pode ser null num job terminado — decidir por status/steps, nunca por ele.
-  progress?: { step?: string; index?: number; total?: number } | null;
+  progress?: { stepId?: string; status?: string; index?: number; total?: number } | null;
 };
 export type SpriteMe = { planCredits?: number; topupCredits?: number; total?: number; notice?: string };
 
@@ -450,12 +450,12 @@ export const Console = {
    *  `scripts` = a fala de CADA cena, alinhada a clipUrls (cena muda vai como ""): a locução é
    *  ancorada no início da sua cena e o trecho estica se a fala não couber. `script` (texto
    *  emendado) é o modo corrido antigo — vale só como reserva, porque cola tudo no segundo 0. */
-  assemble: (args: { clipUrls: string[]; imageUrls?: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; subtitles?: boolean }) =>
+  assemble: (args: { clipUrls: string[]; imageUrls?: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; audioModel?: string; subtitles?: boolean }) =>
     gen<{ url?: string; queued?: boolean; draftId?: number }>("/assemble", args),
   videoModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=video&all=1"),
   imageModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=image&all=1"),
   // Vozes ElevenLabs pra narração. Degrada com graça: sem chave válida vem { voices: [] }.
-  voices: () => api<{ ok?: boolean; voices: Voice[] }>("/studio/voices"),
+  voices: (audioModel?: string) => api<{ ok?: boolean; own?: boolean; voices: Voice[] }>(`/studio/voices${audioModel ? `?audioModel=${encodeURIComponent(audioModel)}` : ""}`),
   // 🔊 Amostras de voz: a primeira frase de `text` em até 6 vozes. A rodada custa UMA narração
   // e não cria rascunho na galeria. Voz que falha volta em `failed`.
   voiceSamples: (text: string, voiceIds: string[], audioModel?: string) =>

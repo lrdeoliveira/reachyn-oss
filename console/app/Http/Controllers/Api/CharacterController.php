@@ -42,7 +42,9 @@ class CharacterController extends Controller implements HasMiddleware
     // não tem o modelo, cai no custo fixo por tipo (CREDIT_COST) — fallback seguro.
     // Base do personagem = a ÂNCORA de identidade de todo o model sheet e das cenas — fallback no
     // TOPO do catálogo (qualidade > custo; gera 1× por personagem). Cliente pode escolher outro.
-    private const MODEL_T2I = 'img-ultra';       // imagem-base (text-to-image)
+    // imagem-base (text-to-image): o padrão do catálogo. O `img-ultra` antigo foi desativado e
+    // resolvia para null em silêncio (image_model ficava vazio e o engine usava o default sem registrar).
+    private const MODEL_T2I = GenModel::DEFAULT_T2I;
 
     private const MODEL_I2I = 'img-referencia';  // edição da base + figurino manual (i2i default)
 
@@ -80,6 +82,19 @@ class CharacterController extends Controller implements HasMiddleware
     private function character(Request $r, int|string $id): Character
     {
         return Character::where('id', $id)->where('tenant_id', $this->tenant($r)->id)->firstOrFail();
+    }
+
+    /** 422 com a lista quando `style` vem fora do catálogo (antes virava "realista" em silêncio). */
+    private function exigirEstiloValido(Request $r): void
+    {
+        $style = $r->input('style');
+        if (is_string($style) && trim($style) !== '' && ! in_array($style, AssetPrompt::STYLES, true)) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'ok' => false,
+                'error' => "Estilo \"{$style}\" não existe. Use um destes: ".implode(', ', AssetPrompt::STYLES).'.',
+                'styles' => AssetPrompt::STYLES,
+            ], 422));
+        }
     }
 
     private function normStyle(?string $style): string
@@ -120,6 +135,7 @@ class CharacterController extends Controller implements HasMiddleware
     /** POST /api/characters { name?, description?, style? } → cria um personagem (sem gerar nada). */
     public function store(Request $r): JsonResponse
     {
+        $this->exigirEstiloValido($r);
         $data = $r->validate([
             'name' => 'nullable|string|max:80',
             'description' => 'nullable|string|max:2000',
@@ -150,6 +166,7 @@ class CharacterController extends Controller implements HasMiddleware
     public function update(Request $r, string $id): JsonResponse
     {
         $c = $this->character($r, $id);
+        $this->exigirEstiloValido($r);
         $data = $r->validate([
             'name' => 'nullable|string|max:80',
             'description' => 'nullable|string|max:2000',
@@ -382,6 +399,7 @@ class CharacterController extends Controller implements HasMiddleware
         if ($desc === '') {
             return response()->json(['ok' => false, 'error' => 'Descreva o personagem antes de gerar a referência.'], 422);
         }
+        $this->exigirEstiloValido($r);
         $style = $this->normStyle($r->input('style') ?: $c->style);
         // Modelo da BASE: request explícito > o SALVO no personagem (regenerar reusa a escolha
         // original — pedido dono) > fallback topo. O slug usado é PERSISTIDO no personagem.

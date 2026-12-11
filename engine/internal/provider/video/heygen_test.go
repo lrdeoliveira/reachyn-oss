@@ -605,3 +605,38 @@ func TestHeygenTranslateVideo(t *testing.T) {
 		t.Errorf("erro vazou nome do provedor: %v", err)
 	}
 }
+
+// Video 1: duração inteira 5..30, imagem em `image:{type,url}` e avatar sem foto = erro (2026-12-11).
+func TestHeygenVideoBodyContrato(t *testing.T) {
+	b := heygenVideoBody("um farol", "9:16", "10", "")
+	if b["mode"] != "text_to_video" || b["duration"] != 10 || b["resolution"] != "768p" {
+		t.Fatalf("t2v errado: %#v", b)
+	}
+	if _, tem := b["image"]; tem {
+		t.Fatal("t2v não leva imagem")
+	}
+	b = heygenVideoBody("um farol", "9:16", "", "https://x/a.png")
+	img, _ := b["image"].(map[string]any)
+	if b["mode"] != "image_to_video" || img["type"] != "url" || img["url"] != "https://x/a.png" || b["duration"] != 5 {
+		t.Fatalf("i2v errado: %#v", b)
+	}
+	for in, want := range map[string]int{"3": 5, "8.4": 8, "45": 30, "abc": 5, "6s": 6} {
+		if got := heygenDuracao(in); got != want {
+			t.Fatalf("heygenDuracao(%q)=%d, quer %d", in, got, want)
+		}
+	}
+}
+
+func TestHeygenAvatarSemFotoNaoViraVideo1(t *testing.T) {
+	chamou := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { chamou = true }))
+	defer srv.Close()
+	c := New("").WithHeygen("k")
+	c.heygenBase = srv.URL
+	if _, err := c.HeygenVideo(context.Background(), "heygen-avatar-6-turbo", "oi", "9:16", "5", nil); err == nil {
+		t.Fatal("avatar sem foto devia falhar")
+	}
+	if chamou {
+		t.Fatal("não podia chamar o provedor")
+	}
+}

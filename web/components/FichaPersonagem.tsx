@@ -55,6 +55,16 @@ function parseFicha(raw: string): Dict | null {
 
 const inputStyle: React.CSSProperties = INP;
 
+function Secao({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginTop: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: ".82rem", color: "var(--peach)", marginBottom: 8 }}>{titulo}</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{children}</div>
+    </div>
+  );
+}
+
+
 export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: unknown) => void }) {
   const toast = useToast();
   const [archetype, setArchetype] = useState(char.archetype ?? "");
@@ -201,23 +211,19 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
   }
 
   // helpers de render
-  const Campo = ({ label, path }: { label: string; path: string[] }) => (
-    <label style={{ display: "block", flex: 1, minWidth: 140 }}>
+  // Funções que DEVOLVEM o campo (chamadas como `campo(...)`), não componentes: um componente
+  // declarado aqui dentro nasce de novo a cada tecla e o campo perde o foco no meio da digitação.
+  const campo = (label: string, path: string[]) => (
+    <label key={path.join(".")} style={{ display: "block", flex: 1, minWidth: 140 }}>
       <span style={{ fontSize: ".74rem", color: "var(--muted)", display: "block", marginBottom: 3 }}>{label}</span>
       <input value={get(path)} onChange={set(path)} style={inputStyle} />
     </label>
   );
-  const Area = ({ label, path, rows = 2 }: { label: string; path: string[]; rows?: number }) => (
-    <label style={{ display: "block" }}>
+  const area = (label: string, path: string[], rows = 2) => (
+    <label key={path.join(".")} style={{ display: "block" }}>
       <span style={{ fontSize: ".74rem", color: "var(--muted)", display: "block", marginBottom: 3 }}>{label}</span>
       <textarea value={get(path)} onChange={set(path)} rows={rows} style={{ ...inputStyle, resize: "vertical" }} />
     </label>
-  );
-  const Secao = ({ titulo, children }: { titulo: string; children: React.ReactNode }) => (
-    <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginTop: 12 }}>
-      <div style={{ fontWeight: 700, fontSize: ".82rem", color: "var(--peach)", marginBottom: 8 }}>{titulo}</div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>{children}</div>
-    </div>
   );
   const linha = { display: "flex", gap: 10, flexWrap: "wrap" as const };
 
@@ -258,37 +264,37 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
       </Secao>
 
       <Secao titulo="Desejo (McKee)">
-        <div style={linha}><Campo label="Objetivo (concreto)" path={["desejo", "objetivo"]} /><Campo label="Subjetivo (interno)" path={["desejo", "subjetivo"]} /></div>
+        <div style={linha}>{campo("Objetivo (concreto)", ["desejo", "objetivo"])}{campo("Subjetivo (interno)", ["desejo", "subjetivo"])}</div>
       </Secao>
 
       <Secao titulo="Conflito">
-        <div style={linha}><Campo label="Tipo (interno/externo)" path={["conflito", "tipo"]} /><Campo label="Natureza (psico/social/…)" path={["conflito", "natureza"]} /></div>
-        <Area label="Descrição do conflito" path={["conflito", "descricao"]} />
+        <div style={linha}>{campo("Tipo (interno/externo)", ["conflito", "tipo"])}{campo("Natureza (psico/social/…)", ["conflito", "natureza"])}</div>
+        {area("Descrição do conflito", ["conflito", "descricao"])}
       </Secao>
 
       <Secao titulo="Antagonista (o oposto que quer o mesmo)">
-        <Area label="Quem/o que se opõe e por quê" path={["antagonista"]} />
+        {area("Quem/o que se opõe e por quê", ["antagonista"])}
       </Secao>
 
       <Secao titulo="Físico">
-        <div style={linha}><Campo label="Apelido" path={["fisico", "apelido"]} /><Campo label="Idade" path={["fisico", "idade"]} /><Campo label="Sexo" path={["fisico", "sexo"]} /></div>
-        <Area label="Aparência (cabelo, porte, marcas)" path={["fisico", "aparencia"]} />
-        <div style={linha}><Campo label="Voz — timbre" path={["fisico", "voz", "timbre"]} /><Campo label="Voz — ritmo" path={["fisico", "voz", "ritmo"]} /></div>
-        <div style={linha}><Campo label="Voz — tique de fala" path={["fisico", "voz", "tique"]} /><Campo label="Vocabulário / jargão" path={["fisico", "voz", "vocabulario"]} /></div>
+        <div style={linha}>{campo("Apelido", ["fisico", "apelido"])}{campo("Idade", ["fisico", "idade"])}{campo("Sexo", ["fisico", "sexo"])}</div>
+        {area("Aparência (cabelo, porte, marcas)", ["fisico", "aparencia"])}
+        <div style={linha}>{campo("Voz — timbre", ["fisico", "voz", "timbre"])}{campo("Voz — ritmo", ["fisico", "voz", "ritmo"])}</div>
+        <div style={linha}>{campo("Voz — tique de fala", ["fisico", "voz", "tique"])}{campo("Vocabulário / jargão", ["fisico", "voz", "vocabulario"])}</div>
       </Secao>
 
       <Secao titulo="Psicológico">
-        <Area label="Personalidade" path={["psicologico", "personalidade"]} />
-        <Area label="Passado / histórico" path={["psicologico", "passado"]} />
-        <div style={linha}><Campo label="Valores" path={["psicologico", "valores"]} /></div>
-        <Area label="Reflexo no físico (personalidade → figurino/trejeitos)" path={["psicologico", "reflexo_fisico"]} />
+        {area("Personalidade", ["psicologico", "personalidade"])}
+        {area("Passado / histórico", ["psicologico", "passado"])}
+        <div style={linha}>{campo("Valores", ["psicologico", "valores"])}</div>
+        {area("Reflexo no físico (personalidade → figurino/trejeitos)", ["psicologico", "reflexo_fisico"])}
       </Secao>
 
       <Secao titulo="Arco (perguntas de desenvolvimento)">
-        <div style={linha}><Campo label="Quer a longo prazo" path={["arco", "quer_longo"]} /><Campo label="Quer agora" path={["arco", "quer_agora"]} /></div>
-        <div style={linha}><Campo label="O que atrapalha" path={["arco", "obstaculo"]} /><Campo label="Como tenta superar" path={["arco", "como_supera"]} /></div>
-        <div style={linha}><Campo label="Nova situação" path={["arco", "nova_situacao"]} /><Campo label="Como muda os objetivos" path={["arco", "muda_objetivo"]} /></div>
-        <div style={linha}><Campo label="Do que se afasta/aproxima" path={["arco", "afasta_aproxima"]} /><Campo label="Como enfrenta depois" path={["arco", "enfrenta_depois"]} /></div>
+        <div style={linha}>{campo("Quer a longo prazo", ["arco", "quer_longo"])}{campo("Quer agora", ["arco", "quer_agora"])}</div>
+        <div style={linha}>{campo("O que atrapalha", ["arco", "obstaculo"])}{campo("Como tenta superar", ["arco", "como_supera"])}</div>
+        <div style={linha}>{campo("Nova situação", ["arco", "nova_situacao"])}{campo("Como muda os objetivos", ["arco", "muda_objetivo"])}</div>
+        <div style={linha}>{campo("Do que se afasta/aproxima", ["arco", "afasta_aproxima"])}{campo("Como enfrenta depois", ["arco", "enfrenta_depois"])}</div>
       </Secao>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 16, flexWrap: "wrap" }}>

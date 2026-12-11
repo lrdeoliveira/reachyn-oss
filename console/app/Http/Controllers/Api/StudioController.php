@@ -33,10 +33,12 @@ use App\Support\EngineClient;
 use App\Support\Esteira;
 use App\Support\EstiloCatalogo;
 use App\Support\FormatVariant;
+use App\Support\FundoTransparente;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
 use App\Support\MotionPrompt;
 use App\Support\Networks;
+use App\Support\RoteiroValidator;
 use App\Support\SinalDeUso;
 use App\Support\Skills;
 use App\Support\TextoFalado;
@@ -271,7 +273,7 @@ class StudioController extends Controller implements HasMiddleware
         return implode("\n\n", $parts);
     }
 
-    /** POST /api/studio/music { draftId, prompt, lyrics?, instrumental? } → gera UMA faixa (MiniMax;
+    /** POST /api/studio/music { draftId, prompt, lyrics?, instrumental?, seconds?, model? } → gera UMA faixa (Lyria do Google por padrão;
      *  music-2.6-free é grátis na API) e anexa à galeria do rascunho como áudio (kind=audio, a galeria
      *  renderiza com <audio controls>). Assíncrono (worker → engine /v1/music). Cobrança PROVISÓRIA no
      *  bucket 'image' (barato; o provedor é grátis) — bucket/pricing próprio de música vem depois. */
@@ -290,9 +292,11 @@ class StudioController extends Controller implements HasMiddleware
         // Modelo do ComfyUI pelo slug do catálogo (máquina local, GPU pequena ou servidor remoto, 2026-12-09): vai ao engine o
         // provider_model_id ("yue2"). resolveSelectable respeita quem pode ver (só operador).
         $comfyGm = $model !== '' ? GenModel::resolveSelectable($model, 'audio', $t->plan) : null;
-        if ($comfyGm && in_array($comfyGm->provider, ['comfy', 'comfyui'], true) && $comfyGm->slug === $model) {
+        if ($comfyGm && in_array($comfyGm->provider, ['comfy', 'comfyui', 'google'], true) && $comfyGm->slug === $model) {
             $model = (string) $comfyGm->provider_model_id;
         }
+        // Onde a música é gerada vai para a peça (a galeria mostra). Sem escolha = Lyria 3 Pro.
+        $motorMusica = $comfyGm?->display_name ?? GenModel::resolveSelectable('audio-lyria-pro', 'audio', $t->plan)?->display_name;
         $isLocalFree = in_array($model, ['yue2', 'comfy', 'audio-local-yue2'], true)
             || str_ends_with($model, ':yue2');
         // RESERVE-THEN-CONSUME no bucket 'audio' (0 crédito quando geração local YuE2).
@@ -301,10 +305,17 @@ class StudioController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido.'], 402);
         }
         $payload = ['prompt' => $prompt, 'lyrics' => $lyrics, 'instrumental' => $instrumental];
+        // Duração: o motor entrega a faixa do tamanho que quiser (~3 min). Com `seconds`, o job
+        // corta no fim com fade. 0 = faixa inteira.
+        $segundos = (int) $r->input('seconds', 0);
+        if (in_array($segundos, [15, 30, 60, 90, 120], true)) {
+            $payload['_max_seconds'] = $segundos;
+            $payload['seconds'] = $segundos; // sugestão ao modelo; o corte exato é no job
+        }
         if ($model !== '') {
             $payload['model'] = $isLocalFree && ! str_contains($model, ':') ? 'yue2' : $model;
         }
-        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/music', $payload, 'audio', $cost, 'music', [], null, 'audio');
+        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/music', $payload, 'audio', $cost, 'music', [], null, 'audio', 0, $motorMusica);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Música em geração — aparece na galeria em instantes.']);
     }
@@ -325,14 +336,14 @@ class StudioController extends Controller implements HasMiddleware
         // Modelo/qualidade da narração (catálogo kind=audio): tier escolhido = bitrate + preço.
         $am = $this->audioModel($r, $t->plan);
         $aq = $this->videoQuality($am, $r);
-        $aCost = ($aq['p'] ?? null) ?? $am?->cost_credits;
+        $aCost = GenPayload::custoNarracao($am, $aq, $text); // por caractere quando o modelo cobra assim
         // RESERVE-THEN-CONSUME (AUD-002) — bucket 'audio' (separado de imagem), o mesmo do preview de
         // narração de Histórias (storyAudio) e da música (studioMusic). Custo = tier do catálogo.
         if (! $this->usage->tryConsume($t, 'audio', 1, $aCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
-        $voiceId = (string) ($r->input('voice_id') ?: $t->voice_id);
         $lang = (string) ($r->input('lang') ?: ($t->content_lang ?? 'pt-BR'));
+        $voiceId = GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: $t->voice_id), $lang);
         // ⏱️ timestamps=true → o engine devolve também words [{word,start,end}] + duration: o
         // relógio real da fala, pra sincronizar legenda/corte em montagem EXTERNA à nossa.
         $quer = $r->boolean('timestamps');
@@ -346,6 +357,8 @@ class StudioController extends Controller implements HasMiddleware
 
             return response()->json(['ok' => false, 'error' => 'geração de narração falhou'], 502);
         }
+        // Volume de entrega: a voz saía com pico em 0 dBFS (geral de 2026-12-11). Falhou = original.
+        $url = GenerateVideoJob::cortarAudio($url, 0);
         $media = $this->attach($d, 'audio', $url, ['style' => 'narracao']);
 
         $out = ['ok' => true, 'draftId' => $d->id, 'url' => $url, 'media' => $media, 'falado' => $voz['texto'], 'avisos' => $voz['avisos']];
@@ -1086,6 +1099,326 @@ class StudioController extends Controller implements HasMiddleware
         return $out;
     }
 
+    /**
+     * ✅ Gate rápido de conformidade ("nunca diga", abertura forte, fecho sem ressalva e limite de fala)
+     * para rodar antes da etapa de Mídia sem gastar créditos de IA/GPU.
+     */
+    public function revisarRoteiro(Request $r): JsonResponse
+    {
+        $validated = $r->validate([
+            'scripts' => 'required|array|min:1|max:30',
+            'scripts.*' => 'nullable|string|max:1200',
+            'nuncaDiga' => 'nullable|array|max:100',
+            'nuncaDiga.*' => 'string|max:120',
+            'maxCharsPerScene' => 'nullable|integer|min:40|max:1200',
+        ]);
+
+        /** @var list<string> $scripts */
+        $scripts = array_values(array_map(
+            static fn (mixed $s): string => (string) ($s ?? ''),
+            (array) $validated['scripts'],
+        ));
+        /** @var list<string> $nuncaDiga */
+        $nuncaDiga = array_values(array_map(
+            static fn (mixed $s): string => (string) $s,
+            (array) ($validated['nuncaDiga'] ?? []),
+        ));
+        $maxChars = (int) ($validated['maxCharsPerScene'] ?? 260);
+
+        return response()->json(RoteiroValidator::revisarConformidade($scripts, $nuncaDiga, $maxChars));
+    }
+
+    /**
+     * 🎨 Extrator de Estilo do Canal ("alfaiate na vitrine"): recebe 1–3 clipes do acervo,
+     * extrai keyframes via ffmpeg-service (/frames-at) e devolve StyleSpec estruturado.
+     */
+    public function extrairEstilo(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $validated = $r->validate([
+            'videoUrls' => 'required|array|min:1|max:3',
+            'videoUrls.*' => 'required|string|max:2048',
+            'hint' => 'nullable|string|max:400',
+            'profileId' => 'nullable|integer',
+            'saveToProfile' => 'nullable|boolean',
+        ]);
+
+        $urls = [];
+        foreach ((array) $validated['videoUrls'] as $raw) {
+            $url = self::ownMediaUrl((string) $raw);
+            if ($url === null) {
+                return response()->json(['ok' => false, 'error' => 'Os vídeos de referência precisam ser do seu acervo — suba o arquivo primeiro.'], 422);
+            }
+            $ext = strtolower((string) pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
+            if (! in_array($ext, ['mp4', 'mov', 'webm', 'm4v'], true)) {
+                return response()->json(['ok' => false, 'error' => 'Apenas arquivos de vídeo (MP4, MOV, WebM, M4V) são aceitos na extração de estilo.'], 422);
+            }
+            $urls[] = $url;
+        }
+
+        $res = EngineClient::make(180)->post('/v1/style/extract', [
+            'videoUrls' => $urls,
+            'hint' => trim((string) ($validated['hint'] ?? '')),
+        ]);
+        if (! $res->successful()) {
+            return response()->json([
+                'ok' => false,
+                'error' => (string) ($res->json('error') ?? 'Falha ao extrair estilo dos vídeos.'),
+            ], $res->status() >= 400 && $res->status() < 500 ? $res->status() : 502);
+        }
+
+        $spec = CanalDoPerfil::normalizarStyleSpec($res->json('styleSpec'));
+        if ($spec === null) {
+            return response()->json(['ok' => false, 'error' => 'Especificação de estilo vazia.'], 502);
+        }
+
+        $profile = null;
+        if (! empty($validated['profileId']) || filter_var($validated['saveToProfile'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $profile = CanalDoPerfil::perfil($t->id, $validated['profileId'] ?? null);
+            if ($profile !== null) {
+                $canal = CanalDoPerfil::de($profile);
+                $canal['style_spec'] = $spec;
+                $profile->forceFill(['canal' => CanalDoPerfil::normalizar($canal)])->save();
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'style_spec' => $spec,
+            'frames_analyzed' => (int) ($res->json('framesAnalyzed') ?? 0),
+            'prompt' => (string) ($res->json('prompt') ?? ''),
+            'tema_legenda' => $profile !== null ? CanalDoPerfil::temaLegenda($profile) : [
+                'subtitle_color' => (string) $spec['paleta']['text'],
+                'subtitle_accent_color' => (string) $spec['paleta']['accent'],
+                'subtitle_border_color' => (string) $spec['paleta']['bg'],
+            ],
+            'profile_id' => $profile?->id,
+        ]);
+    }
+
+    /**
+     * 🔧 Refino focal de um único elemento do StyleSpec (ex.: "paleta", "camera", "bolhinhas").
+     */
+    public function refinarEstilo(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $validated = $r->validate([
+            'element' => 'required|string|max:120',
+            'instruction' => 'required|string|max:500',
+            'profileId' => 'nullable|integer',
+            'spec' => 'nullable|array',
+        ]);
+
+        $profile = CanalDoPerfil::perfil($t->id, $validated['profileId'] ?? null);
+        $currentSpec = CanalDoPerfil::normalizarStyleSpec(
+            $validated['spec'] ?? ($profile !== null ? (CanalDoPerfil::de($profile)['style_spec'] ?? null) : null)
+        );
+        if ($currentSpec === null) {
+            return response()->json(['ok' => false, 'error' => 'Nenhum estilo encontrado para refinar — extraia um estilo primeiro.'], 422);
+        }
+
+        $res = EngineClient::make(90)->post('/v1/style/refine', [
+            'spec' => $currentSpec,
+            'element' => trim((string) $validated['element']),
+            'instruction' => trim((string) $validated['instruction']),
+        ]);
+        if (! $res->successful()) {
+            return response()->json([
+                'ok' => false,
+                'error' => (string) ($res->json('error') ?? 'Falha ao refinar estilo.'),
+            ], $res->status() >= 400 && $res->status() < 500 ? $res->status() : 502);
+        }
+
+        $updated = CanalDoPerfil::normalizarStyleSpec($res->json('styleSpec'));
+        if ($updated === null) {
+            return response()->json(['ok' => false, 'error' => 'Especificação refinada inválida.'], 502);
+        }
+
+        if ($profile !== null) {
+            $canal = CanalDoPerfil::de($profile);
+            $canal['style_spec'] = $updated;
+            $profile->forceFill(['canal' => CanalDoPerfil::normalizar($canal)])->save();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'style_spec' => $updated,
+            'prompt' => (string) ($res->json('prompt') ?? ''),
+            'tema_legenda' => $profile !== null ? CanalDoPerfil::temaLegenda($profile) : [
+                'subtitle_color' => (string) $updated['paleta']['text'],
+                'subtitle_accent_color' => (string) $updated['paleta']['accent'],
+                'subtitle_border_color' => (string) $updated['paleta']['bg'],
+            ],
+            'profile_id' => $profile?->id,
+        ]);
+    }
+
+    /**
+     * 🧪 Validação barata (preview de ~10s) usando o StyleSpec salvo no perfil antes de montar um vídeo inteiro.
+     */
+    public function testarEstilo(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $validated = $r->validate([
+            'profileId' => 'nullable|integer',
+            'spec' => 'nullable|array',
+            'tema' => 'nullable|string|max:240',
+            'aspect' => 'nullable|string|in:16:9,9:16',
+        ]);
+
+        $profile = CanalDoPerfil::perfil($t->id, $validated['profileId'] ?? null);
+        $spec = CanalDoPerfil::normalizarStyleSpec(
+            $validated['spec'] ?? ($profile !== null ? (CanalDoPerfil::de($profile)['style_spec'] ?? null) : null)
+        );
+        if ($spec === null) {
+            return response()->json(['ok' => false, 'error' => 'Nenhum estilo salvo para testar — extraia um estilo primeiro.'], 422);
+        }
+
+        if (! $this->usage->tryConsume($t, 'short', 1)) {
+            return response()->json(['ok' => false, 'error' => 'Teste de estilo não está incluído no seu plano (ou o limite acabou).'], 402);
+        }
+
+        $tema = trim((string) ($validated['tema'] ?? '')) ?: 'Teste visual rápido do estilo do canal em 10 segundos';
+        $aspect = (string) ($validated['aspect'] ?? '16:9');
+        $d = Draft::create(['tenant_id' => $t->id, 'keyword' => 'teste-estilo-10s']);
+
+        $stylePrompt = $profile !== null && empty($validated['spec'])
+            ? CanalDoPerfil::promptDoEstilo($profile)
+            : trim((string) ($spec['diretriz_imagem'] ?? '')).' '.trim((string) ($spec['diretriz_video'] ?? ''));
+
+        $payload = [
+            'prompt' => trim($tema.' — '.$stylePrompt),
+            'scenes' => 2,
+            'aspect' => $aspect,
+            'narration' => false,
+            'subtitles' => false,
+            'music' => false,
+            'subtitleColor' => (string) $spec['paleta']['text'],
+            'subtitleAccentColor' => (string) $spec['paleta']['accent'],
+            'subtitleBorderColor' => (string) $spec['paleta']['bg'],
+        ];
+
+        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/video', $payload, 'short', 1, 'teste-estilo', [], null, 'video');
+
+        return response()->json([
+            'ok' => true,
+            'draftId' => $d->id,
+            'message' => 'Preview de 10s em geração — confira na Galeria antes de produzir o vídeo completo.',
+        ]);
+    }
+
+    /**
+     * 🖼️ Validação ultrarrápida (1 único quadro) do StyleSpec antes do preview de 10s.
+     */
+    public function testarEstiloQuadro(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $validated = $r->validate([
+            'profileId' => 'nullable|integer',
+            'spec' => 'nullable|array',
+            'tema' => 'nullable|string|max:240',
+            'aspect' => 'nullable|string|in:16:9,9:16,1:1',
+        ]);
+
+        $profile = CanalDoPerfil::perfil($t->id, $validated['profileId'] ?? null);
+        $spec = CanalDoPerfil::normalizarStyleSpec(
+            $validated['spec'] ?? ($profile !== null ? (CanalDoPerfil::de($profile)['style_spec'] ?? null) : null)
+        );
+        if ($spec === null) {
+            return response()->json(['ok' => false, 'error' => 'Nenhum estilo salvo para testar — extraia um estilo primeiro.'], 422);
+        }
+
+        if (! $this->usage->tryConsume($t, 'image', 1)) {
+            return response()->json(['ok' => false, 'error' => 'Limite de imagens do plano atingido.'], 402);
+        }
+
+        $tema = trim((string) ($validated['tema'] ?? '')) ?: 'Cena representativa do estilo visual do canal';
+        $aspect = (string) ($validated['aspect'] ?? '16:9');
+        $d = Draft::create(['tenant_id' => $t->id, 'keyword' => 'teste-estilo-quadro']);
+
+        $stylePrompt = $profile !== null && empty($validated['spec'])
+            ? CanalDoPerfil::promptDoEstilo($profile)
+            : trim((string) ($spec['diretriz_imagem'] ?? ''));
+
+        GenerateImageJob::dispatch($d->id, $t->id, trim($tema.' — '.$stylePrompt), $aspect, '', '', 'teste-estilo');
+
+        return response()->json([
+            'ok' => true,
+            'draftId' => $d->id,
+            'message' => 'Quadro-teste em geração — compare lado a lado na Galeria antes de rodar vídeo.',
+        ]);
+    }
+
+    /**
+     * 🔎 Sugestor de temas de alta busca via YouTube Autocomplete (zero custo de IA/API),
+     * filtrando automaticamente temas que já estão no backlog do canal.
+     */
+    public function sugerirTemas(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $validated = $r->validate([
+            'seed' => 'required|string|max:120',
+            'lang' => 'nullable|string|max:10',
+            'profileId' => 'nullable|integer',
+            'limit' => 'nullable|integer|min:1|max:40',
+        ]);
+
+        $profile = CanalDoPerfil::perfil($t->id, $validated['profileId'] ?? null);
+        $backlog = $profile !== null ? (array) (CanalDoPerfil::de($profile)['backlog'] ?? []) : [];
+
+        $res = EngineClient::make(20)->post('/v1/topics/suggest', [
+            'seed' => trim((string) $validated['seed']),
+            'lang' => (string) ($validated['lang'] ?? 'pt'),
+            'exclude' => array_values($backlog),
+            'limit' => (int) ($validated['limit'] ?? 20),
+        ]);
+        if (! $res->successful()) {
+            return response()->json([
+                'ok' => false,
+                'error' => (string) ($res->json('error') ?? 'Falha ao buscar sugestões de temas.'),
+            ], 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'topics' => (array) ($res->json('topics') ?? []),
+            'excluded_from_backlog' => count($backlog),
+        ]);
+    }
+
+    /**
+     * 🎞️ Busca de B-roll (vídeos) e imagens livres de direitos (Pixabay) para baratear a produção.
+     */
+    public function stockSearch(Request $r): JsonResponse
+    {
+        $validated = $r->validate([
+            'provider' => 'nullable|string|in:pixabay,adobe',
+            'query' => 'required|string|max:120',
+            'kind' => 'nullable|string|in:video,image',
+            'orientation' => 'nullable|string|in:horizontal,vertical',
+            'perPage' => 'nullable|integer|min:1|max:24',
+        ]);
+
+        $res = EngineClient::make(25)->post('/v1/stock/search', [
+            'provider' => (string) ($validated['provider'] ?? 'pixabay'),
+            'query' => trim((string) $validated['query']),
+            'kind' => (string) ($validated['kind'] ?? 'video'),
+            'orientation' => (string) ($validated['orientation'] ?? ''),
+            'perPage' => (int) ($validated['perPage'] ?? 12),
+        ]);
+        if (! $res->successful()) {
+            return response()->json([
+                'ok' => false,
+                'error' => (string) ($res->json('error') ?? 'Banco de mídia indisponível.'),
+            ], $res->status() >= 400 && $res->status() < 500 ? $res->status() : 502);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'items' => (array) ($res->json('items') ?? []),
+        ]);
+    }
+
     public function voxMontar(Request $r): JsonResponse
     {
         $t = $this->tenant($r);
@@ -1131,28 +1464,42 @@ class StudioController extends Controller implements HasMiddleware
         $draftId = $r->input('draftId');
         $d = $draftId ? $this->draft($r, $draftId) : Draft::create(['tenant_id' => $t->id, 'keyword' => 'vox-montagem']);
 
+        $aspect = in_array($r->input('aspect'), ['9:16', '16:9'], true) ? (string) $r->input('aspect') : '9:16';
+
+        // 📰 VOX: valida cenas e voz ANTES de debitar créditos — evita cobrar e estornar em erro de entrada.
+        $isVoxStory = $r->input('style') === 'vox' && ($cenas = self::cenasVoxProntas($d)) !== null;
+        $voxNarration = false;
+        $voxVoiceId = null;
+        if ($isVoxStory) {
+            $voxNarration = filter_var($r->input('narration', true), FILTER_VALIDATE_BOOLEAN);
+            $voxBlockers = RoteiroValidator::blockers(RoteiroValidator::validarCenasVox($cenas, $voxNarration));
+            if ($voxBlockers !== []) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => $voxBlockers[0]['message'],
+                    'issues' => $voxBlockers,
+                ], 422);
+            }
+            $voxVoiceId = $voxNarration ? $this->voiceIdEscolhida($r, $t) : null;
+            if ($voxVoiceId === false) {
+                return response()->json(['ok' => false, 'error' => 'Voz de narração inválida — escolha um narrador da lista.'], 422);
+            }
+        }
+
         // Mesmo preço da montagem da aba Filme: 1 short (a trilha gerada já está no bucket).
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return response()->json(['ok' => false, 'error' => 'Montagem de vídeo não está incluída no seu plano (ou o limite acabou).'], 402);
         }
 
-        $aspect = in_array($r->input('aspect'), ['9:16', '16:9'], true) ? (string) $r->input('aspect') : '9:16';
-
         // 📰 VOX: as cenas aprovadas do storyboard salvo montam com o MESMO acabamento do filme
         // completo do formato (2ª arte por cena, SFX, corte com rastro, tipografia animada) via
         // /v1/voxassemble. A fonte é o rascunho (verdade do servidor), não a lista do navegador.
-        if ($r->input('style') === 'vox' && ($cenas = self::cenasVoxProntas($d)) !== null) {
-            $narration = filter_var($r->input('narration', true), FILTER_VALIDATE_BOOLEAN);
-            $voiceId = $narration ? $this->voiceIdEscolhida($r, $t) : null;
-            if ($voiceId === false) {
-                $this->usage->refund($t, 'short', 1);
-
-                return response()->json(['ok' => false, 'error' => 'Voz de narração inválida — escolha um narrador da lista.'], 422);
-            }
+        if ($isVoxStory) {
             $payload = [
                 'cenas' => $cenas, 'aspect' => $aspect, 'lang' => (string) ($d->story['vox']['lang'] ?? 'pt-BR'),
-                'narration' => $narration, 'voiceId' => (string) ($voiceId ?? ''),
-                'subtitles' => $narration && filter_var($r->input('subtitles', false), FILTER_VALIDATE_BOOLEAN),
+                'narration' => $voxNarration, 'voiceId' => (string) ($voxVoiceId ?? ''),
+                'ttsModel' => (string) $this->modeloVozPedido($r, $t)?->provider_model_id,
+                'subtitles' => $voxNarration && filter_var($r->input('subtitles', false), FILTER_VALIDATE_BOOLEAN),
                 'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
                 'musicPrompt' => mb_substr(trim((string) $r->input('musicPrompt', '')), 0, 300),
             ] + $capaEFaixa;
@@ -1214,6 +1561,9 @@ class StudioController extends Controller implements HasMiddleware
                 $payload['scripts'] = $scripts;
                 $payload['narration'] = true;
                 $payload['voiceId'] = $voiceId;
+                if ($am = $this->modeloVozPedido($r, $t)) {
+                    $payload['ttsModel'] = $am->provider_model_id;
+                }
                 // Legenda word-level só existe COM narração (é o áudio que dá os tempos) — o
                 // ffmpeg-service já impõe isso (`subtitles and narration`); dizer aqui evita
                 // mandar um estilo de legenda que ninguém leria.
@@ -1448,7 +1798,7 @@ class StudioController extends Controller implements HasMiddleware
      * O respiro extra vai pro ÚLTIMO quadro de capa e de assinatura: a capa é o gancho (decide o
      * scroll) e o CTA precisa assentar antes do corte final.
      */
-    public static function carrosselDuracaoBloco(string $bloco, string $papel, bool $ultimo): float
+    public static function carrosselDuracaoBloco(string $bloco, string $papel, bool $ultimo, bool $comFala = true): float
     {
         $palavras = count(preg_split('/\s+/u', trim($bloco), -1, PREG_SPLIT_NO_EMPTY) ?: []);
         $respiro = $ultimo ? match ($papel) {
@@ -1456,6 +1806,12 @@ class StudioController extends Controller implements HasMiddleware
             'assinatura' => 1.0,
             default => 0.0,
         } : 0.0;
+
+        if (! $comFala) {
+            // Vídeo MUDO: ninguém espera a voz, só lê. 3,6 palavras/s é ritmo de locução e deixava
+            // 9 slides com 83 s (2026-12-11). Leitura silenciosa corre a ~5 palavras/s.
+            return round(min(6.0, max(1.6, 0.6 + $palavras / 5.0 + $respiro)), 2);
+        }
 
         return round(min(9.0, max(2.0, 0.8 + $palavras / self::CARROSSEL_LEITURA_PPS + $respiro)), 2);
     }
@@ -1497,6 +1853,14 @@ class StudioController extends Controller implements HasMiddleware
             return response()->json([
                 'ok' => false,
                 'error' => 'Renderize o carrossel antes: o vídeo precisa de pelo menos 2 slides prontos.',
+            ], 422);
+        }
+        if (($c['mode'] ?? 'editorial') !== 'editorial') {
+            // No arte-total o texto já está DENTRO da imagem: o vídeo recompõe o texto por cima do
+            // fundo e escreveria tudo duas vezes.
+            return response()->json([
+                'ok' => false,
+                'error' => 'O vídeo do carrossel funciona no acabamento Editorial. Neste carrossel o texto faz parte da imagem.',
             ], 422);
         }
         if (! Composer::disponivel()) {
@@ -1569,16 +1933,27 @@ class StudioController extends Controller implements HasMiddleware
             $partes[] = 'Subject: an editorial photograph that illustrates "'.mb_substr((string) ($c['topic'] ?? ''), 0, 160).'"';
         }
         $prompt = implode('. ', $partes);
-        if ($evitar = trim((string) ($img['avoid'] ?? ''))) {
+        $evitar = trim((string) ($img['avoid'] ?? ''));
+        if ($mode !== 'editorial') {
+            // Arte-total pede o texto DENTRO da imagem. O brief costuma trazer "no text, no
+            // lettering" no `avoid`: as duas ordens juntas faziam slide sair sem texto (2026-12-11).
+            $evitar = trim((string) preg_replace('/\b(no|without|avoid)?\s*(any\s+)?(text|lettering|letters|typography|captions?|words|writing)\b[^,.;]*[,.;]?/i', '', $evitar), " ,.;");
+        }
+        if ($evitar !== '') {
             $prompt .= '. AVOID: '.$evitar;
         }
         if ($mode === 'editorial') {
             // O texto é composto por cima. Letra gerada aqui vira ruído sob o texto real.
-            $prompt .= '. This image is a BACKGROUND PLATE: render NO text, NO lettering, NO captions, NO logos, NO watermarks and NO user interface anywhere in the frame. Leave the lower two thirds visually calm so typography can be composed on top.';
+            $prompt .= '. This image is a BACKGROUND PLATE: render NO text, NO lettering, NO captions, NO logos, NO watermarks and NO user interface anywhere in the frame. '.((string) ($slide['role'] ?? '') === 'capa'
+                ? 'Keep the lower half darker and visually calm so a headline can be composed on top.'
+                : 'Place the main subject in the UPPER half of the frame, fully visible and not cropped at the top: the lower half will be covered by a text panel, so keep it calm and free of anything important.');
         } else {
             $blocks = array_values(array_filter(array_map(fn ($b) => trim((string) $b), (array) ($slide['blocks'] ?? []))));
             if ($blocks !== []) {
-                $prompt .= '. Render this exact text inside the image as crisp, correctly spelled typography, without paraphrasing or omitting any block: "'.implode('" / "', $blocks).'"';
+                $prompt .= '. Render this exact text inside the image as crisp, correctly spelled typography, without paraphrasing or omitting any block: "'.implode('" / "', $blocks).'"'
+                    .'. Typography rules: one bold sans-serif family for the whole piece; the FIRST block is the largest element, later blocks clearly smaller; '
+                    .(($c['tone'] ?? 'light') === 'dark' ? 'white text on a dark, low-detail area' : 'dark text on a light, low-detail area')
+                    .' with strong contrast; generous margins, nothing touching the edges.';
             }
         }
 
@@ -1961,6 +2336,19 @@ class StudioController extends Controller implements HasMiddleware
     {
         // ?lang=en-US traz as vozes de inglês (narração em inglês, 2026-12-10); sem nada, as de PT-BR.
         $lang = in_array($r->query('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->query('lang') : 'pt-BR';
+        // ?audioModel=<slug> de um modelo com vozes próprias no catálogo (HeyGen Voice): a lista sai
+        // dele, filtrada pelo idioma. `own` avisa a tela que "Padrão da conta" não vale aqui.
+        if ($r->filled('audioModel')) {
+            $am = GenModel::resolveSelectable((string) $r->query('audioModel'), 'audio', $this->tenant($r)->plan);
+            $proprias = self::vozesDoModelo($am);
+            if ($proprias !== null) {
+                $prefixo = strtolower(substr($lang, 0, 2));
+                $vozes = array_values(array_filter($proprias, fn ($v) => str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo)));
+                usort($vozes, fn ($a, $b) => strcasecmp((string) $a['name'], (string) $b['name']));
+
+                return response()->json(['ok' => true, 'own' => true, 'voices' => $vozes]);
+            }
+        }
         $res = $this->engine()->get('/v1/voices', ['lang' => $lang]);
         if (! $res->successful()) {
             return response()->json(['ok' => false, 'error' => 'não foi possível listar as vozes agora', 'voices' => []]);
@@ -1971,6 +2359,18 @@ class StudioController extends Controller implements HasMiddleware
         usort($vozes, fn ($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
 
         return response()->json(['ok' => true, 'voices' => $vozes]);
+    }
+
+    /** Vozes cadastradas no próprio modelo (capabilities.<provider>.voices: [{id,name,language,...}]).
+     *  null = o modelo usa as vozes da conta do provedor padrão. */
+    private static function vozesDoModelo(?GenModel $am): ?array
+    {
+        $vs = $am?->capabilities[$am->provider]['voices'] ?? null;
+        if (! is_array($vs) || ! $vs) {
+            return null;
+        }
+
+        return array_values(array_filter($vs, fn ($v) => is_array($v) && is_string($v['id'] ?? null) && $v['id'] !== ''));
     }
 
     /** Quantas vozes cabem numa rodada de amostras e o tamanho máximo da frase de cada uma. */
@@ -2001,7 +2401,9 @@ class StudioController extends Controller implements HasMiddleware
         }
 
         // Ids vêm do navegador: formato conferido e, quando o provedor responde, só os que ele lista.
-        $permitidas = $this->voiceIdsDisponiveis();
+        // Modelo com vozes próprias no catálogo (HeyGen): só as dele.
+        $vozesDoModelo = self::vozesDoModelo($this->audioModel($r, $t->plan));
+        $permitidas = $vozesDoModelo !== null ? array_column($vozesDoModelo, 'id') : $this->voiceIdsDisponiveis();
         $ids = [];
         foreach ((array) $r->input('voice_ids') as $id) {
             $id = is_string($id) ? trim($id) : '';
@@ -2022,7 +2424,7 @@ class StudioController extends Controller implements HasMiddleware
 
         $am = $this->audioModel($r, $t->plan);
         $aq = $this->videoQuality($am, $r);
-        $aCost = ($aq['p'] ?? null) ?? $am?->cost_credits;
+        $aCost = GenPayload::custoNarracao($am, $aq, str_repeat($text, count($ids))); // a rodada inteira
         if (! $this->usage->tryConsume($t, 'audio', 1, $aCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
@@ -2131,6 +2533,14 @@ class StudioController extends Controller implements HasMiddleware
     {
         $padrao = (string) ($t->voice_id ?? '');
         $pedida = trim((string) $r->input('voice_id', ''));
+        // Modelo de voz escolhido com vozes próprias (HeyGen Voice): a voz vale se for dele; senão,
+        // a 1ª do idioma. A allowlist do provedor padrão não se aplica a essas vozes.
+        $am = $this->modeloVozPedido($r, $t);
+        if ($am && self::vozesDoModelo($am) !== null) {
+            $lang = in_array($r->input('lang'), ['pt-BR', 'en-US'], true) ? (string) $r->input('lang') : (string) ($t->content_lang ?? 'pt-BR');
+
+            return GenPayload::vozParaModelo($am, $pedida, $lang);
+        }
         if ($pedida === '' || $pedida === $padrao) {
             return $padrao;
         }
@@ -2145,6 +2555,16 @@ class StudioController extends Controller implements HasMiddleware
         }
 
         return in_array($pedida, $ids, true) ? $pedida : false;
+    }
+
+    /** Modelo de narração pedido EXPLICITAMENTE (`audioModel`); null = sem escolha (o serviço usa o
+     *  padrão, como sempre). Diferente de audioModel(), não cai no 1º do catálogo: rotas que nunca
+     *  mandaram modelo seguem iguais quando a tela não escolhe. */
+    private function modeloVozPedido(Request $r, Tenant $t): ?GenModel
+    {
+        $slug = $r->input('audioModel');
+
+        return is_string($slug) && trim($slug) !== '' ? GenModel::resolveSelectable($slug, 'audio', $t->plan) : null;
     }
 
     /** PATCH /api/studio/research { draftId, summary } → edita o resumo de referência. */
@@ -2899,13 +3319,13 @@ class StudioController extends Controller implements HasMiddleware
         // Modelo/qualidade da narração (catálogo kind=audio): tier escolhido = bitrate + preço.
         $am = $this->audioModel($r, $t->plan);
         $aq = $this->videoQuality($am, $r);
-        $aCost = ($aq['p'] ?? null) ?? $am?->cost_credits;
+        $aCost = GenPayload::custoNarracao($am, $aq, (string) $scenes[$i]['voiceover']);
         // RESERVE-THEN-CONSUME (AUD-002): o preview de narração também gasta crédito de IA (TTS) — bucket 'audio'.
         if (! $this->usage->tryConsume($t, 'audio', 1, $aCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
-        $voiceId = (string) ($r->input('voice_id') ?: $t->voice_id);
         $lang = (string) ($story['lang'] ?? ($t->content_lang ?? 'pt-BR'));
+        $voiceId = GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: $t->voice_id), $lang);
         $fala = TextoFalado::falado((string) $scenes[$i]['voiceover'], Pronuncia::dicionario($t->id, $this->perfilDaVoz($r, $t)?->id), $lang);
         $res = $this->engine()->post('/v1/tts', array_merge(['text' => $fala ?: $scenes[$i]['voiceover'], 'voiceId' => $voiceId, 'lang' => $lang], $this->ttsParams($r, $am, $aq)));
         $url = $res->successful() ? (string) $res->json('url') : '';
@@ -3110,7 +3530,9 @@ class StudioController extends Controller implements HasMiddleware
                     // o que já está nos clipes. Só entra se o operador pedir.
                     'music' => (bool) $r->input('music', false),
                 ]);
-            $url = $res->successful() ? trim((string) $res->json('url')) : '';
+            // O /concat-clips responde `video_url` (não `url`): ler o campo errado fazia TODA junção
+            // terminar em 502 com o vídeo já montado e órfão no storage (2026-12-11).
+            $url = $res->successful() ? trim((string) ($res->json('video_url') ?: $res->json('url'))) : '';
             if ($url === '') {
                 Log::warning('motion-join: concat falhou', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 200)]);
 
@@ -3983,6 +4405,10 @@ class StudioController extends Controller implements HasMiddleware
                 $payload = array_merge($payload, GenPayload::imagePayloadBase($logoGm, $logoQ));
             }
             $url = $this->engine()->post('/v1/image', $payload)->json('url');
+            // Logo sai PNG transparente: o prompt pede fundo branco liso e ele é recortado.
+            if (is_string($url) && $url !== '') {
+                $url = self::semFundo($url);
+            }
             if (! $url) {
                 $this->usage->refund($t, 'image', $weight, $logoCost);
 
@@ -4205,6 +4631,7 @@ class StudioController extends Controller implements HasMiddleware
             // repassava o corpo cru e, sem seletor, ia VAZIA — o engine narrava com a voz padrão
             // dele em vez da voz da conta.
             'voiceId' => $voiceId,
+            'ttsModel' => (string) $this->modeloVozPedido($r, $t)?->provider_model_id, // vazio = voz padrão
             'lang' => $lang,
             'subtitles' => $subtitles,
             'music' => $music,
@@ -4351,7 +4778,19 @@ class StudioController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para vídeo.'], 402);
         }
 
-        $prompt = MotionPrompt::build((string) $r->input('description', ''), $estrutura, $segundos, $frases, $tecnica);
+        // Imagem TRAZIDA pelo usuário (foto, slide): anima no lugar, sem trava de técnica.
+        $propria = $r->boolean('ownImage');
+        $aspect = $r->input('aspect') === '16:9' ? '16:9' : '9:16';
+        // O motor de vídeo devolve o clipe NA PROPORÇÃO DA IMAGEM: um slide 4:5 saía 4:5 e era
+        // cortado nas laterais ao juntar. A tela entra já no formato pedido (inteira, fundo borrado).
+        $tela = self::telaNoFormato($tela, $aspect);
+        $prompt = MotionPrompt::build((string) $r->input('description', ''), $estrutura, $segundos, $frases, $tecnica, $propria);
+        // TEXTO NA TELA por código: o modelo não escreve letra nenhuma; o título entra por cima do
+        // clipe pronto, nítido (ver GenerateVideoJob, `_acabar`).
+        $titulos = self::titulosDoMotion($r->input('titulos'), $segundos);
+        if ($titulos !== null) {
+            $prompt .= "\nDo NOT draw, add or animate any text, letters or numbers: a title is composited on top afterwards.";
+        }
 
         $payload = [
             'prompt' => $prompt,
@@ -4361,9 +4800,12 @@ class StudioController extends Controller implements HasMiddleware
             'music' => false,
             'duration' => $duration,
             'style' => $tecnica,
-            'aspect' => $r->input('aspect') === '16:9' ? '16:9' : '9:16',
+            'aspect' => $aspect,
             'imageUrl' => $tela,    // ⬅️ o coração do card: anima A PARTIR do quadro aprovado
             'gen_lines' => $this->videoGenLine($videoModel, $chosenQ),
+            // Acabamento depois do clipe: títulos por código (se houver) + volume normalizado
+            // (o som do clipe saía quase mudo). Fica fora do corpo mandado ao engine.
+            '_acabar' => ['titulos' => $titulos],
         ];
 
         GenerateVideoJob::dispatch(
@@ -4384,6 +4826,34 @@ class StudioController extends Controller implements HasMiddleware
         ]);
     }
 
+    /**
+     * Devolve a tela no formato do clipe. Se a proporção já bate (até 3%), é a mesma URL; senão,
+     * uma cópia 1080x1920 / 1920x1080 com a imagem INTEIRA sobre fundo borrado (FormatVariant).
+     * Qualquer falha devolve a original: melhor um clipe na proporção da imagem do que clipe nenhum.
+     */
+    private static function telaNoFormato(string $url, string $aspect): string
+    {
+        [$w, $h] = $aspect === '16:9' ? [1920, 1080] : [1080, 1920];
+        try {
+            $raw = (string) Http::timeout(25)->get($url)->body();
+            $dim = $raw !== '' ? @getimagesizefromstring($raw) : false;
+            if (! $dim || $dim[0] < 1 || $dim[1] < 1) {
+                return $url;
+            }
+            $alvo = $w / $h;
+            if (abs(($dim[0] / $dim[1]) - $alvo) / $alvo <= 0.03) {
+                return $url;
+            }
+            $bytes = FormatVariant::render($raw, $w, $h);
+
+            return $bytes === null ? $url : self::storeMedia($bytes, 'jpg', 'image');
+        } catch (\Throwable $e) {
+            Log::warning('motion-clip: nao foi possivel ajustar a tela ao formato', ['error' => $e->getMessage()]);
+
+            return $url;
+        }
+    }
+
     /** Scaffold de LOGOTIPO por preset. `$subject` é o conceito do usuário (ex: "uma raposa para
      *  marca de tecnologia"); o preset define o LOOK. Texto em IA é fraco → presets são icônicos
      *  (o de lettering pede letras curtas/nítidas). O estilo 'logo' (engine) faz o resto do tratamento. */
@@ -4398,7 +4868,52 @@ class StudioController extends Controller implements HasMiddleware
             'lettering' => 'A clean lettermark/monogram logo of %s. Bold geometric letterforms, tight kerning, iconic wordmark; keep any letters short, crisp and correctly spelled.',
         ];
 
-        return sprintf($tpl[$preset] ?? $tpl['minimalista'], $subject);
+        return sprintf($tpl[$preset] ?? $tpl['minimalista'], $subject)
+            .' Centered, isolated on a plain flat solid white background, no shadow, no texture, no mockup, no scenery.';
+    }
+
+    /**
+     * Títulos do Motion (texto por código por cima do clipe). Aceita {linhas: [título, apoio?],
+     * posicao}. Tempos: o título entra a 0,4 s e o apoio a 1 s; os dois saem 0,2 s antes do fim.
+     *
+     * @return array<string,mixed>|null
+     */
+    public static function titulosDoMotion(mixed $v, int|float $segundos): ?array
+    {
+        $linhas = is_array($v) ? (array) ($v['linhas'] ?? []) : [];
+        $linhas = array_values(array_filter(array_map(
+            fn ($l) => mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) $l)), 0, 90),
+            array_slice($linhas, 0, 2)
+        ), fn ($l) => $l !== ''));
+        if ($linhas === []) {
+            return null;
+        }
+        $fim = max(1.0, (float) $segundos - 0.2);
+        $itens = [];
+        foreach ($linhas as $i => $texto) {
+            $itens[] = ['texto' => $texto, 'inicio' => $i === 0 ? 0.4 : 1.0, 'fim' => $fim, 'papel' => $i === 0 ? 'titulo' : 'apoio'];
+        }
+        $pos = in_array($v['posicao'] ?? '', ['cima', 'meio', 'baixo'], true) ? $v['posicao'] : 'baixo';
+
+        return ['itens' => $itens, 'posicao' => $pos, 'cor' => '#FFFFFF', 'destaque' => '#E8323C', 'faixa' => true];
+    }
+
+    /**
+     * Recorta o fundo liso da imagem e grava como PNG transparente (FundoTransparente). Qualquer
+     * falha devolve a URL original: melhor a peça com fundo do que perder uma geração paga.
+     */
+    public static function semFundo(string $url): string
+    {
+        try {
+            $bytes = Http::timeout(30)->get($url)->body();
+            $png = $bytes !== '' ? FundoTransparente::aplicar($bytes) : null;
+
+            return $png !== null ? self::storeMedia($png, 'png', 'image') : $url;
+        } catch (\Throwable $e) {
+            Log::warning('semFundo: recorte falhou', ['error' => $e->getMessage()]);
+
+            return $url;
+        }
     }
 
     /** Transições entre cenas/trechos (F1) — kinds permitidos (espelha TRANSITIONS do
@@ -4724,9 +5239,13 @@ class StudioController extends Controller implements HasMiddleware
             // 360 > 300 do engine > 280 do bridge (cursor): cada elo de fora dá folga pro de
             // dentro, pra que o erro venha explicado de quem sabe o motivo, não como timeout seco.
             $url = $this->engine()->timeout(360)->post('/v1/image', [
-                'prompt' => 'Keep the EXACT same subject completely unchanged. ONLY replace the entire '
-                    .'background with a plain seamless solid light-gray studio backdrop; remove all scenery, '
-                    .'furniture, decorations and anything behind. Even studio lighting, no cast shadows.',
+                // Isola SÓ o assunto principal: antes a mesa, a janela e os objetos ficavam, e sem fundo
+                // liso não há o que recortar para a transparência (geral de 2026-12-11).
+                'prompt' => 'Cut out ONLY the single main subject and keep it EXACTLY unchanged (same pose, '
+                    .'face, clothing, colors and size). Remove EVERYTHING else: tables, desks, windows, walls, '
+                    .'lamps, cups, plants, furniture, props and floor. Place the subject alone on a plain '
+                    .'seamless solid light-gray background (#D6D6D8), flat and uniform to every edge of the '
+                    .'frame. Even studio lighting, no cast shadows, no reflections, no vignette.',
                 // Preserva o formato de quem entrou: tirar o fundo de uma foto 9:16 devolvia
                 // quadrado e cortava o assunto. Ver aspectOfImage().
                 'aspect' => self::aspectOfImage($src),
@@ -4734,6 +5253,11 @@ class StudioController extends Controller implements HasMiddleware
                 'imageUrls' => [$src],
                 'anchorIdentity' => true,
             ])->json('url');
+            // O modelo devolve o assunto sobre cinza liso, sem alfa: o cinza é recortado aqui e a
+            // peça vira PNG transparente. Se o recorte não for possível, fica a versão em cinza.
+            if (is_string($url) && $url !== '') {
+                $url = self::semFundo($url);
+            }
         } else { // upscale/upscale_pro → topaz (o recraft crisp-upscale também está fora)
             // ✨ Melhorar (op=upscale) vai primeiro para o SeedVR2 do GPU pequena (2×, grátis, ~4 min,
             // 2026-12-05). Entra em 1024 de propósito: 1024 → 2048 cabe no tempo; 1536 → 3072 no
@@ -5655,7 +6179,9 @@ class StudioController extends Controller implements HasMiddleware
     {
         // AUD-006: nunca produzir extensão/Content-Type executável (svg/html/xml…).
         $ext = strtolower(trim($ext, '. '));
-        $allowed = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mov', 'm4a', 'mp3'];
+        // glb/fbx: malha 3D (binária, não executa no navegador). Sem elas o .glb animado da aba
+        // Animação era guardado como .jpg e o programa de animação recusava o arquivo (2026-12-11).
+        $allowed = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mov', 'm4a', 'mp3', 'glb', 'fbx'];
         if (! in_array($ext, $allowed, true)) {
             $ext = in_array($kind, ['video', 'dub'], true) ? 'mp4' : 'jpg';
         }
@@ -5683,7 +6209,9 @@ class StudioController extends Controller implements HasMiddleware
     public static function storeUploadedFile(UploadedFile $file, string $ext, string $kind): string
     {
         $ext = strtolower(trim($ext, '. '));
-        $allowed = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mov', 'm4a', 'mp3'];
+        // glb/fbx: malha 3D (binária, não executa no navegador). Sem elas o .glb animado da aba
+        // Animação era guardado como .jpg e o programa de animação recusava o arquivo (2026-12-11).
+        $allowed = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'mp4', 'mov', 'm4a', 'mp3', 'glb', 'fbx'];
         if (! in_array($ext, $allowed, true)) {
             $ext = in_array($kind, ['video', 'dub'], true) ? 'mp4' : 'jpg';
         }
@@ -5963,7 +6491,11 @@ class StudioController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'video', $n * $unit)) {
             return response()->json(['ok' => false, 'error' => 'Clipar vídeo não está incluído no seu plano (ou saldo insuficiente para a quantidade pedida).'], 402);
         }
-        $clips = $this->engine()->post('/v1/clip', ['videoUrl' => $videoUrl, 'n' => $n])->json() ?? [];
+        $res = $this->engine()->post('/v1/clip', ['videoUrl' => $videoUrl, 'n' => $n]);
+        $clips = $res->successful() ? ($res->json() ?? []) : [];
+        if (! is_array($clips) || ! array_is_list($clips)) {
+            $clips = [];
+        }
 
         $media = $d->media ?? [];
         $added = 0;
@@ -5980,6 +6512,16 @@ class StudioController extends Controller implements HasMiddleware
         $notGenerated = $n - $added;
         if ($notGenerated > 0) {
             $this->usage->refund($t, 'video', $notGenerated * $unit);
+        }
+
+        if ($added === 0) {
+            // Nada saiu: dizer o motivo em vez de "0 short(s) gerado(s)" e a tela esperando à toa.
+            $motivo = mb_strtolower((string) ($res->json('error') ?? ''));
+            $erro = str_contains($motivo, 'transcri')
+                ? 'Não encontramos fala neste vídeo. Os cortes são escolhidos pelo que é dito: use um vídeo com alguém falando.'
+                : 'Não foi possível cortar este vídeo. Nada foi cobrado.';
+
+            return response()->json(['ok' => false, 'error' => $erro, 'draftId' => $d->id], 422);
         }
 
         return response()->json(['ok' => true, 'message' => "{$added} short(s) gerado(s).", 'media' => $media, 'draftId' => $d->id]);

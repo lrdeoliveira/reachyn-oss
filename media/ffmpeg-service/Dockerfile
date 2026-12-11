@@ -16,7 +16,7 @@ COPY requirements.txt .
 # CVE-2026-24049 no wheel) — atualiza ANTES de instalar as deps.
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel  && pip install --no-cache-dir -r requirements.txt
 
-COPY server.py pronuncia.py mixagem.py ./
+COPY server.py pronuncia.py mixagem.py legendas_ass.py cenas_cortes.py voz_heygen.py ./
 
 # AUD-017: rodar como usuário não-root.
 # O serviço escreve em MEDIA_BASE (/srv/reachyn-media/{videos,audio}) e em /tmp (scratch ffmpeg),

@@ -8,6 +8,7 @@ import { useMaquina } from "@/lib/maquina";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { faChild, faChildDress, faCloud, faCube, faIdCard, faLaptop, faMars, faMicrochip, faPalette, faPaw, faPerson, faPersonDress, faShapes, faVenus, faWandMagicSparkles } from "@fortawesome/free-solid-svg-icons";
 import { sfetch } from "@/lib/api";
+import { fichaMudou, respostaPerdida } from "@/lib/fichaExtraida";
 import { TextModelSelect } from "@/components/TextModelSelect";
 import { PromptPicker } from "@/components/PromptPicker";
 import { FichaPersonagem } from "@/components/FichaPersonagem";
@@ -618,22 +619,52 @@ export function Personagens() {
   async function extrairDaBase(c: Character) {
     if (c.status) { setMsg("⏳ Já existe uma geração em andamento para este personagem."); return; }
     setMsg("🧬 Lendo a foto e escrevendo a identidade…");
+    const antes = { lock: c.lock, bible: c.bible };
+    // Resposta perdida no caminho (Cloudflare 524 em ~100 s; a extração leva ~2 min e o servidor
+    // termina e grava mesmo assim): relê o personagem até a ficha aparecer, em vez de dizer "erro".
+    const conferirGravada = async (): Promise<boolean> => {
+      setMsg("⏳ A leitura está demorando mais que o normal. Conferindo se a ficha já foi gravada…");
+      for (let i = 0; i < 12; i++) {
+        await new Promise((ok) => setTimeout(ok, 10000));
+        try {
+          const lr = await sfetch("/api/characters");
+          const lista = await lr.json();
+          const novo = Array.isArray(lista) ? (lista as Character[]).find((x) => x.id === c.id) : undefined;
+          if (novo && fichaMudou(antes, novo)) {
+            upsert(novo);
+            setMsg("✅ Identidade extraída da foto (lock + bíblia). A resposta demorou, mas a ficha foi gravada. O model sheet sai no botão dele, quando você quiser.");
+            return true;
+          }
+        } catch { /* tenta de novo */ }
+      }
+      return false;
+    };
+    let r: Response;
     try {
-      const r = await sfetch(`/api/characters/${c.id}/extract`, {
+      r = await sfetch(`/api/characters/${c.id}/extract`, {
         // Molde vazio = deixa a detecção decidir pelo que a vision viu. Escolhido = manda esse,
         // que é a saída pra quando a detecção erra a categoria (o sujeito ambíguo na foto).
         method: "POST", body: JSON.stringify({ lang: "pt-BR", textModel: c.text_model || undefined, molde: moldeExtrair[c.id] || undefined }),
       });
-      const d = await r.json();
-      if (!r.ok || !d?.ok) { setMsg("❌ " + (d?.error || d?.message || "não foi possível extrair da foto")); return; }
-      upsert(d.character as Character);
-      // Dizer QUAL molde entrou importa: é o que explica a descrição que apareceu no personagem —
-      // e avisa quando nenhum casou (bicho, criatura), caso em que só a identidade foi escrita.
-      const m = typeof d.molde === "string" ? d.molde.replace("Molde: ", "") : null;
-      setMsg(m
-        ? `✅ Identidade + descrição extraídas da foto (molde: ${m}). O model sheet sai no botão dele, quando você quiser.`
-        : "✅ Identidade extraída da foto (lock + bíblia). Nenhum molde casou com este sujeito, então a descrição ficou como estava.");
-    } catch { setMsg("❌ não foi possível extrair agora."); }
+    } catch {
+      if (await conferirGravada()) return;
+      setMsg("❌ não foi possível extrair agora."); return;
+    }
+    let d: { ok?: boolean; error?: string; message?: string; character?: Character; molde?: unknown } | null = null;
+    try { d = await r.json(); } catch { d = null; }
+    if (respostaPerdida(r.status, d !== null) && !(r.ok && d?.ok)) {
+      if (await conferirGravada()) return;
+      setMsg("❌ A leitura não terminou a tempo. Atualize a página em alguns minutos: se a ficha foi gravada, ela aparece sozinha.");
+      return;
+    }
+    if (!r.ok || !d?.ok) { setMsg("❌ " + (d?.error || d?.message || "não foi possível extrair da foto")); return; }
+    upsert(d.character as Character);
+    // Dizer QUAL molde entrou importa: é o que explica a descrição que apareceu no personagem —
+    // e avisa quando nenhum casou (bicho, criatura), caso em que só a identidade foi escrita.
+    const m = typeof d.molde === "string" ? d.molde.replace("Molde: ", "") : null;
+    setMsg(m
+      ? `✅ Identidade + descrição extraídas da foto (molde: ${m}). O model sheet sai no botão dele, quando você quiser.`
+      : "✅ Identidade extraída da foto (lock + bíblia). Nenhum molde casou com este sujeito, então a descrição ficou como estava.");
   }
   // NOVO personagem a partir de uma FOTO: cria a ficha e sobe a imagem como base. Só isso — nada de
   // IA aqui. A leitura da foto e o model sheet ficam nos botões do card, cada um uma decisão.

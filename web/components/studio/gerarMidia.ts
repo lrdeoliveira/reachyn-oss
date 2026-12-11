@@ -7,6 +7,7 @@ import { resolverEstilo } from "@/lib/estilos";
 import { legendaPayload } from "@/components/EstiloLegenda";
 import type { ContextoMidia } from "./tipos";
 import type { ModelosDeMidia } from "./useModelosDeMidia";
+import { modeloEscolhido } from "@/components/Modelo";
 import type { EstilosDeMidia } from "./useEstilosDeMidia";
 import type { Referencias } from "./useReferencias";
 import type { FormImagem, FormVideo } from "./useFormularios";
@@ -207,6 +208,8 @@ export async function gerarMidia(
   // v2: qualidade (resolução) escolhida — define o preço e a resolução da geração.
   if (!v.premium && videoQuality) body.quality = videoQuality;
   if (v.narration && v.voice_id) body.voice_id = v.voice_id;
+  // 🎙️ Modelo de voz escolhido no narrador (vazio = o servidor usa o padrão, como antes).
+  if (v.narration && modeloEscolhido("audio")) body.audioModel = modeloEscolhido("audio");
   // Legenda ligada (modo Padrão) → manda o estilo escolhido; o vídeo já sai com a legenda certa.
   if (v.subtitles && !v.premium) {
     // Mesmos nomes de campo do EstiloLegenda (legendaPayload), na mesma ordem.

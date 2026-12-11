@@ -109,4 +109,31 @@ class MeshMotivoTest extends TestCase
         $this->assertNull($c->mesh_status);
         $this->assertNull($c->mesh_msg, 'Motivo é da rodada, não do asset — senão o erro velho cola na malha nova.');
     }
+
+    public function test_falta_de_saldo_da_nuvem_vira_mensagem_limpa(): void
+    {
+        Http::fake(['*/v1/mesh/generate' => Http::response(['error' => 'o provedor de mídia está sem saldo ou cota — recarregue para continuar gerando'], 402)]);
+
+        $c = $this->personagem();
+        (new GenerateMeshJob('character', $c->id, $c->tenant_id, ['imageUrl' => 'https://s3.example.com/public/x.jpg']))
+            ->handle(app(\App\Services\UsageService::class));
+
+        $c->refresh();
+        $this->assertSame('erro', $c->mesh_status);
+        $this->assertSame('O serviço de 3D na nuvem está sem saldo. Avise o suporte.', $c->mesh_msg);
+    }
+
+    public function test_mensagem_com_fornecedor_json_ou_request_id_nunca_chega_a_tela(): void
+    {
+        $cru = 'malha 3D (Tripo): chave recusada (HTTP 403): {"code":2010,"message":"Insufficient balance","request_id":"abc"}';
+        Http::fake(['*/v1/mesh/generate' => Http::response(['error' => $cru], 422)]);
+
+        $c = $this->personagem();
+        (new GenerateMeshJob('character', $c->id, $c->tenant_id, ['imageUrl' => 'https://s3.example.com/public/x.jpg']))
+            ->handle(app(\App\Services\UsageService::class));
+
+        $c->refresh();
+        $this->assertSame(GenerateMeshJob::MOTIVO_GENERICO, $c->mesh_msg);
+        $this->assertStringNotContainsString('Tripo', (string) $c->mesh_msg);
+    }
 }

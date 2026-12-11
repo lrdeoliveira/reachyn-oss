@@ -45,8 +45,12 @@ export const INFO_MODELOS: Record<string, InfoModelo> = {
     limite: "A assinatura atual dá poucos clipes por dia.",
     tempo: "~3 min (194 s, teste de 05/12)",
   },
-  "vid-heygen-video": { uso: "Cena fotorrealista." },
-  "vid-heygen-avatar": { uso: "Apresentador falando para a câmera, com a boca sincronizada à narração.", limite: "O mais caro do catálogo." },
+  "vid-heygen-video": { uso: "Cena fotorrealista, de 5 ou 10 segundos, em 768p.", limite: "Cobrado por segundo de vídeo." },
+  "vid-heygen-avatar": { uso: "Apresentador falando para a câmera, com a boca sincronizada à narração.", limite: "Substituído pelo Avatar 6." },
+  "vid-heygen-avatar-6-turbo": { uso: "Apresentador principal: fala para a câmera com a boca sincronizada, até 2K.", limite: "Cobrado por segundo de fala." },
+  "vid-heygen-avatar-6-pro": { uso: "Apresentador com mais qualidade de rosto, em 2K.", limite: "O dobro do Turbo por segundo." },
+  "audio-heygen-voice-1": { uso: "Narração com vozes em português e inglês.", limite: "Cobrada por caractere; use as vozes da lista do modelo." },
+  "audio-heygen-voice-1-turbo": { uso: "Narração mais rápida e barata, vozes em português e inglês.", limite: "Cobrada por caractere; use as vozes da lista do modelo." },
 
   // ——— Áudio ———
   "audio-narracao-v3": { uso: "Narração mais expressiva: a emoção do roteiro vira entonação.", limite: "Só no seu plano. A conta cobra por caractere.", tempo: "poucos segundos (teste de 05/12)" },

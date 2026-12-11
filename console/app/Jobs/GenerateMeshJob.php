@@ -79,7 +79,7 @@ class GenerateMeshJob implements ShouldQueue
             // manda a frase que resolve. Guardá-la é o que separa "falhou, tente de novo" (que faz
             // o usuário reclicar num problema que não está na geração) de "isto aqui não fecha,
             // ajuste X". Em 5xx a mensagem é genérica de propósito, então não vale a pena mostrar.
-            $motivo = $res->status() < 500 ? trim((string) $res->json('error')) : '';
+            $motivo = self::motivoPublico($res->status(), (string) $res->json('error'));
             Log::warning('GenerateMeshJob: geração sem URL', [
                 'tipo' => $this->tipo, 'id' => $this->donoId, 'status' => $res->status(), 'motivo' => $motivo,
             ]);
@@ -111,6 +111,32 @@ class GenerateMeshJob implements ShouldQueue
         }
 
         GaleriaMalha::publica($this->tenantId, $this->tipo, $this->donoId, $dono->name ?? null, $url);
+    }
+
+    public const MOTIVO_SEM_SALDO = 'O serviço de 3D na nuvem está sem saldo. Avise o suporte.';
+
+    public const MOTIVO_GENERICO = 'Não foi possível gerar a malha agora. Avise o suporte se continuar.';
+
+    /**
+     * O que pode ir para `mesh_msg` (e, dali, para a tela do cliente). White-label: nada de nome
+     * de fornecedor, JSON cru nem request_id — o texto original fica só no log (já gravado acima).
+     * 402 = falta de saldo/cota do serviço de nuvem; 5xx = genérico do engine, sem valor na tela
+     * (volta vazio e a tela usa a frase dela).
+     */
+    public static function motivoPublico(int $status, string $erro): string
+    {
+        $erro = trim($erro);
+        if ($status === 402) {
+            return self::MOTIVO_SEM_SALDO;
+        }
+        if ($status >= 500 || $erro === '') {
+            return '';
+        }
+        if (preg_match('/tripo|meshy|spriterrific|request_id|insufficient|https?:\/\/|[{}]|HTTP \d{3}/i', $erro)) {
+            return self::MOTIVO_GENERICO;
+        }
+
+        return $erro;
     }
 
     /** Falha DEFINITIVA (exceção, timeout do worker): estorna e deixa o estado visível na tela. */

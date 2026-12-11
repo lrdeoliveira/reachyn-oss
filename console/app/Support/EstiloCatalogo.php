@@ -75,6 +75,11 @@ final class EstiloCatalogo
             if (self::direcao($e['id'], $kind) === null) {
                 continue;
             }
+            // Formato é peça de vídeo: a direção de imagem dele serve aos quadros das cenas
+            // (CenaController), não ao seletor de estilo da imagem avulsa.
+            if ($kind !== 'video' && $e['familia'] === self::FAMILIA_FORMATO) {
+                continue;
+            }
             $porFamilia[$e['familia']][] = [
                 'id' => $e['id'],
                 'titulo' => $e['titulo'],

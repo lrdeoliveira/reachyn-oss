@@ -219,13 +219,15 @@ export function Carrossel({
     }
   }
 
+  // Vídeo com narração por padrão: sem voz ele é um slideshow mudo e perde para o próprio carrossel.
+  const [comVoz, setComVoz] = useState(true);
   async function virarVideo() {
     const did = draftId || "";
     if (!did) { setMsg("❌ Gere o plano primeiro."); return; }
     setBusy("video"); setMsg("🎬 Montando o vídeo do carrossel…");
     const r = await sfetch("/api/studio/carousel-video", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ draftId: did, narration: false }),
+      body: JSON.stringify({ draftId: did, narration: comVoz }),
     });
     const d = await r.json();
     if (!d.ok) { setBusy(""); setMsg("❌ " + (d.message || d.error)); return; }
@@ -313,6 +315,12 @@ export function Carrossel({
             title="Monta os slides já renderizados num vídeo, na ordem. Não gera imagem nova.">
             {busy === "video" ? "🎬 Montando…" : "🎬 Juntar num vídeo"}
           </button>
+        )}
+        {temPlano && lista.some((sl) => sl.image_url) && (
+          <label className="txt" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: ".8rem", cursor: "pointer" }}
+            title="Com narração, uma voz lê cada bloco e o ritmo segue a fala. Sem narração, o vídeo sai mudo e mais curto.">
+            <input type="checkbox" checked={comVoz} onChange={(e) => setComVoz(e.target.checked)} /> Vídeo com narração
+          </label>
         )}
         {temPlano && (
           <span className="txt" style={{ fontSize: ".76rem", color: "var(--muted)" }}>

@@ -27,6 +27,9 @@ type Client struct {
 	mmx *MinimaxClient
 	// 🎙️ Google Gemini TTS (Google AI Studio / Gemini API). Chave via env GOOGLE_API_KEY / GEMINI_API_KEY.
 	googleKey string
+	// 🎙️ HeyGen Voice 1 (texto para fala). Mesma chave do vídeo/avatar (HEYGEN_API_KEY). Ver heygen.go.
+	heygenKey  string
+	heygenBase string
 }
 
 func New(key string) *Client {

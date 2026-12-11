@@ -147,7 +147,7 @@ export function QuadroParaBaseModal({ url, onClose, onDone }: {
             mostrar campo que não faz nada ensina o usuário a desconfiar da tela. */}
         {!fichaId && (
           <label className="txt" style={{ fontSize: ".82rem" }}>
-            Nome da ficha nova <span style={{ color: "var(--muted)" }}>(vazio = "Do vídeo")</span>
+            Nome da ficha nova <span style={{ color: "var(--muted)" }}>(vazio = “Do vídeo”)</span>
             <input
               value={nome}
               onChange={(e) => setNome(e.target.value)}

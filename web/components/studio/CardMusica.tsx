@@ -9,7 +9,7 @@ import { CARD as card } from "./tipos";
 import type { Musica } from "./useMusica";
 
 export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: string | null; anyBusy: boolean }) {
-  const { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicModel, setMusicModel, musicasDisponiveis, gerarMusica } = musica;
+  const { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicSeconds, setMusicSeconds, musicModel, setMusicModel, musicasDisponiveis, gerarMusica } = musica;
   return (
     <div style={{ ...card, borderColor: "rgba(236,72,153,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -24,8 +24,9 @@ export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: st
           <div style={GRADE}>
             <Campo icone={Cpu} rotulo="Modelo">
               <select value={musicModel} onChange={(e) => setMusicModel(e.target.value)} disabled={anyBusy} title="Modelo da música" style={SEL}>
-                <option value="">Padrão (nuvem)</option>
-                {musicasDisponiveis.map((m) => <option key={m.slug} value={m.slug}>{nomeModelo(m)}</option>)}
+                {/* O padrão é o Lyria 3 Pro (decisão de 2026-12-11): não repete o mesmo modelo na lista. */}
+                <option value="">Padrão — Lyria 3 Pro</option>
+                {musicasDisponiveis.filter((m) => m.slug !== "audio-lyria-pro").map((m) => <option key={m.slug} value={m.slug}>{nomeModelo(m)}</option>)}
               </select>
             </Campo>
           </div>
@@ -34,6 +35,15 @@ export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: st
           <button type="button" onClick={() => setMusicInstrumental(!musicInstrumental)} className={musicInstrumental ? "chip on" : "chip"} title="Sem vocais (só instrumental)">
             <Music size={14} /> Instrumental{musicInstrumental ? " ✓" : ""}
           </button>
+          <select value={musicSeconds} onChange={(e) => setMusicSeconds(Number(e.target.value))} disabled={anyBusy} style={{ ...SEL, width: "auto" }}
+            title="Tamanho da faixa. A música é gerada e cortada nesse tempo, com o volume baixando no fim.">
+            <option value={15}>15 segundos</option>
+            <option value={30}>30 segundos</option>
+            <option value={60}>1 minuto</option>
+            <option value={90}>1 min 30 s</option>
+            <option value={120}>2 minutos</option>
+            <option value={0}>Faixa inteira (~3 min)</option>
+          </select>
         </div>
       </Etapa>
       <div style={RODAPE}>

@@ -8,6 +8,7 @@
 // pra montar no editor local — a montagem automática sai quebrada, decisão do dono).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
+import { useModeloVoz } from "@/components/NarradorSeletor";
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, addEdge,
   useNodesState, useEdgesState, type Connection, type Edge,
@@ -164,9 +165,17 @@ function Canvas({ embutido }: { embutido?: boolean }) {
 
   // Vozes da narração. Sem chave válida vem lista vazia — o seletor some e a narração segue
   // saindo na voz padrão, em vez de travar o fluxo por causa de um enfeite.
+  // Segue o MODELO de voz escolhido: HeyGen Voice traz as vozes dele (sem "voz padrão").
+  const modeloVoz = useModeloVoz();
+  const [vozPropria, setVozPropria] = useState(false);
   useEffect(() => {
-    Console.voices().then((r) => setVozes(r.voices ?? [])).catch(() => {});
-  }, []);
+    Console.voices(modeloVoz || undefined).then((r) => {
+      const vs = r.voices ?? [];
+      setVozes(vs);
+      setVozPropria(Boolean(r.own));
+      if (r.own && vs.length) setVoiceId((cur) => (vs.some((v) => v.id === cur) ? cur : vs[0].id));
+    }).catch(() => {});
+  }, [modeloVoz]);
 
   // hidrata do localStorage uma vez, pós-mount
   useEffect(() => {
@@ -658,6 +667,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         // Mesma voz das prévias por cena: a locução contínua da montagem precisa soar como a
         // que você ouviu no card, não como um terceiro locutor.
         voiceId: voiceId || undefined,
+        audioModel: modeloEscolhido("audio") || undefined,
         subtitles: legendar,
         // Trilha: a direção musical que o plano escreveu para ESTE filme.
         music: !!musicPrompt,
@@ -867,7 +877,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
             title="Voz da narração — vale pro filme inteiro (prévia da cena e locução da montagem)"
             style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line2)", borderRadius: 8, padding: "6px 8px", fontSize: 12, fontFamily: "inherit", maxWidth: 170 }}
           >
-            <option value="">🎙️ voz padrão</option>
+            {!vozPropria && <option value="">🎙️ voz padrão</option>}
             {vozes.map((v) => (
               <option key={v.id} value={v.id}>🎙️ {v.name}</option>
             ))}

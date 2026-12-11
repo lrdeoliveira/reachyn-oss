@@ -5,8 +5,8 @@
 // post ficam com a grafia original) e a velocidade da narração por formato (short mais rápido).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BookA, Gauge, Plus, SpellCheck, Trash2, UserRound } from "lucide-react";
-import { Voz, type DadosVoz, type Previa, type Pronuncia } from "@/lib/pronuncia";
+import { BookA, Check, Gauge, Plus, SpellCheck, Trash2, UserRound, Volume2 } from "lucide-react";
+import { Voz, type DadosVoz, type OpcaoPronunciaAb, type Previa, type Pronuncia } from "@/lib/pronuncia";
 import { AvisosVoz } from "@/components/AvisosVoz";
 import { Campo, Etapa, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { confirmar, pedirTexto } from "@/components/ui/Dialogo";
@@ -25,6 +25,8 @@ export function PronunciaVoz() {
   const [longo, setLongo] = useState("");
   const [teste, setTeste] = useState("");
   const [previa, setPrevia] = useState<Previa | null>(null);
+  const [abBusy, setAbBusy] = useState(false);
+  const [abOpcoes, setAbOpcoes] = useState<{ palavra: string; opcoes: OpcaoPronunciaAb[] } | null>(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -103,6 +105,41 @@ export function PronunciaVoz() {
     }
   }
 
+  async function testar3Pronuncias() {
+    const p = palavra.trim();
+    if (!p) return toast.err("Digite a palavra escrita antes de testar as 3 pronúncias.");
+    setAbBusy(true);
+    try {
+      const res = await Voz.testarAb(p, fala.trim() || undefined, escopo);
+      setAbOpcoes({ palavra: res.palavra, opcoes: res.opcoes });
+    } catch (e) {
+      toast.err(erro(e, "Não foi possível gerar os 3 áudios de pronúncia."));
+    } finally {
+      setAbBusy(false);
+    }
+  }
+
+  async function escolherVencedora(palavraAlvo: string, falaVencedora: string) {
+    setBusy(true);
+    try {
+      const existente = lista.find((item) => item.palavra.toLowerCase() === palavraAlvo.toLowerCase());
+      if (existente) {
+        await Voz.editar(existente.id, { fala: falaVencedora });
+      } else {
+        await Voz.criar(palavraAlvo, falaVencedora, escopo);
+      }
+      setPalavra("");
+      setFala("");
+      setAbOpcoes(null);
+      toast.ok(`Pronúncia "${palavraAlvo} → ${falaVencedora}" salva.`);
+      await carregar();
+    } catch (e) {
+      toast.err(erro(e, "Não foi possível salvar a pronúncia escolhida."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const lim = dados?.limites ?? { min: 0.7, max: 1.2 };
   const padrao = dados?.velocidadePadrao ?? { curto: 1.15, longo: 1 };
 
@@ -131,6 +168,37 @@ export function PronunciaVoz() {
               onKeyDown={(e) => { if (e.key === "Enter") void adicionar(); }} />
             <button type="button" className="btn ok sm" onClick={adicionar} disabled={busy || !palavra.trim() || !fala.trim()}><Plus size={15} /> Adicionar</button>
           </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <button type="button" className="btn edit sm" onClick={testar3Pronuncias} disabled={busy || abBusy || !palavra.trim()}>
+              <Volume2 size={14} /> {abBusy ? "Gerando 3 áudios…" : "Testar 3 pronúncias"}
+            </button>
+            <span className="txt" style={{ fontSize: ".74rem", color: "var(--muted)" }}>
+              Ouça 3 variantes curtas e salve a melhor em 1 clique.
+            </span>
+          </div>
+          {abOpcoes && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 10, border: "1px solid var(--line)", borderRadius: 10 }}>
+              <strong style={{ fontSize: ".82rem" }}>A/B de pronúncia para &ldquo;{abOpcoes.palavra}&rdquo;</strong>
+              {abOpcoes.opcoes.map((op, i) => (
+                <div key={`${op.fala}-${i}`} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "6px 8px", borderRadius: 8, background: "rgba(255,255,255,.03)" }}>
+                  <span className="txt" style={{ minWidth: 110, fontSize: ".82rem" }}><strong>#{i + 1}</strong> {op.fala}</span>
+                  {op.audioUrl ? (
+                    <audio controls preload="none" src={op.audioUrl} style={{ height: 32, flex: "1 1 180px" }} />
+                  ) : (
+                    <span className="txt" style={{ fontSize: ".76rem", color: "var(--muted)", flex: 1 }}>{op.erro || "Sem áudio"}</span>
+                  )}
+                  <button
+                    type="button"
+                    className="btn ok xs"
+                    disabled={busy}
+                    onClick={() => escolherVencedora(abOpcoes.palavra, op.fala)}
+                  >
+                    <Check size={13} /> Usar esta
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <span className="txt" style={{ fontSize: ".74rem", color: "var(--muted)" }}>
             Acentue só o que a voz lê errado. Artigo e preposição (a, o, de, para…) não entram: acento neles muda o sentido.
           </span>

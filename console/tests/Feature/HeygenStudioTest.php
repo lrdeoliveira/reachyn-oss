@@ -39,13 +39,14 @@ class HeygenStudioTest extends TestCase
         $turbo = GenModel::where('slug', 'vid-heygen-avatar-6-turbo')->firstOrFail();
         $pro = GenModel::where('slug', 'vid-heygen-avatar-6-pro')->firstOrFail();
 
-        $this->assertSame('Avatar 6 Turbo (Apresentador · até 2K)', $turbo->display_name);
+        // Nome real e preço de 10 s em 1080p (migração de 2026-12-11: Avatar 6 é o principal).
+        $this->assertSame('HeyGen Avatar 6 Turbo (Apresentador · até 2K)', $turbo->display_name);
         $this->assertSame('video', $turbo->kind);
         $this->assertSame('image_to_video', $turbo->subtype);
         $this->assertSame('heygen', $turbo->provider);
         $this->assertSame('heygen-avatar-6-turbo', $turbo->provider_model_id);
-        $this->assertSame(45, (int) $turbo->cost_credits);
-        $this->assertSame(225000, (int) $turbo->cost_basis_micro);
+        $this->assertSame(100, (int) $turbo->cost_credits);
+        $this->assertSame(500000, (int) $turbo->cost_basis_micro);
         $this->assertTrue((bool) $turbo->is_active);
         $this->assertSame(4, (int) $turbo->sort_order);
         $this->assertSame(['1080p', '2k'], $turbo->capabilities['resolutions']);
@@ -53,10 +54,10 @@ class HeygenStudioTest extends TestCase
         $this->assertTrue((bool) $turbo->capabilities['refs']);
         $this->assertSame(1, (int) $turbo->capabilities['refs_max']);
 
-        $this->assertSame('Avatar 6 Pro (Apresentador · 2K Cinema)', $pro->display_name);
+        $this->assertSame('HeyGen Avatar 6 (Apresentador · 2K)', $pro->display_name);
         $this->assertSame('heygen-avatar-6', $pro->provider_model_id);
-        $this->assertSame(85, (int) $pro->cost_credits);
-        $this->assertSame(425000, (int) $pro->cost_basis_micro);
+        $this->assertSame(200, (int) $pro->cost_credits);
+        $this->assertSame(1000000, (int) $pro->cost_basis_micro);
         $this->assertTrue((bool) $pro->is_active);
         $this->assertSame(5, (int) $pro->sort_order);
     }
@@ -93,10 +94,11 @@ class HeygenStudioTest extends TestCase
         $engineIds = collect($res->json('engines'))->pluck('id')->all();
         $this->assertSame(['heygen-avatar-6-turbo', 'heygen-avatar-6', 'avatar_iv', 'avatar_v'], $engineIds);
 
-        // White-label: nenhum rótulo exibido ao cliente cita o nome do provedor.
-        foreach ($res->json('engines') as $eng) {
-            $this->assertStringNotContainsStringIgnoringCase('heygen', (string) $eng['label']);
-        }
+        // Nome REAL do modelo (decisão do produto, 2026-12-10/11) e preço por segundo, Avatar 6 Turbo primeiro.
+        $engines = $res->json('engines');
+        $this->assertSame('heygen-avatar-6-turbo', $engines[0]['id']);
+        $this->assertSame('HeyGen Avatar 6 Turbo · até 2K', $engines[0]['label']);
+        $this->assertEquals(['1080p' => 10, '2k' => 17.5], $engines[0]['creditsPorSegundo']);
 
         // Segunda chamada usa cache (não bate de novo no engine).
         $this->actingAs($user)->getJson('/api/studio/apresentadores')->assertOk();
@@ -169,7 +171,7 @@ class HeygenStudioTest extends TestCase
             'keyword' => 'Rascunho teste',
         ]);
 
-        // 1) Apresentador Avatar 6 Pro (85 créditos)
+        // 1) Apresentador Avatar 6 em 2K (145 créditos: 5 s de fala)
         $resAp = $this->actingAs($user)->postJson('/api/studio/apresentador', [
             'mode' => 'image',
             'imageUrl' => 'https://s3.example.com/public/reachyn/image/rosto.png',
@@ -188,7 +190,8 @@ class HeygenStudioTest extends TestCase
             return $job->jobId === $jobIdAp
                 && $job->tenantId === $user->tenant_id
                 && $job->draftId === $draft->id
-                && $job->creditCost === 85
+                // Por segundo: a fala tem menos de 5 s → cobra o mínimo de 5 s × US$ 0,145 × 200.
+                && $job->creditCost === 145
                 && str_contains((string) ($job->payload['script'] ?? ''), 'Rítchin')
                 && ($job->payload['resolution'] ?? '') === '2k';
         });
@@ -215,7 +218,7 @@ class HeygenStudioTest extends TestCase
         });
 
         $this->assertSame([
-            ['tenant_id' => $user->tenant_id, 'kind' => 'video', 'weight' => 1, 'cost' => 85],
+            ['tenant_id' => $user->tenant_id, 'kind' => 'video', 'weight' => 1, 'cost' => 145],
             ['tenant_id' => $user->tenant_id, 'kind' => 'video', 'weight' => 1, 'cost' => 70],
         ], $cobrancas);
     }

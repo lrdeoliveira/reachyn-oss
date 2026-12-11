@@ -70,7 +70,7 @@ export function Narracao() {
           <Link href="/pronuncia" prefetch={false} className="linkbtn" style={{ fontSize: ".76rem", alignSelf: "flex-start" }}>Dicionário de pronúncia e velocidade da voz</Link>
         </Etapa>
         <Etapa n={2} icone={Mic} titulo="Voz" ajuda="Ouça a amostra ou a primeira frase do seu texto antes de gerar">
-          <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={texto} disabled={busy}
+          <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={texto} disabled={busy} semModelo
             antes={
               <Campo icone={Languages} rotulo="Idioma">
                 <select value={lang} onChange={(e) => setLang(e.target.value)} disabled={busy} style={SEL}>

@@ -5,26 +5,20 @@
 // peça completa (voz + legenda + trilha) pelo /api/studio/vox-montar → /v1/filmassemble. Antes
 // ficava dentro do Filme e a tela tinha dois "Montar vídeo" fazendo coisas diferentes.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useJobs } from "@/lib/jobs";
 import { EstiloLegenda, useEstiloLegenda, legendaPayload } from "@/components/EstiloLegenda";
 import { GalleryPicker } from "@/components/GalleryPicker";
-import { DRAFT_KEY, dropzone, lbl, parseSRT, rotuloVoz, sel, ta, tetoChars, type Voz } from "@/components/video/VideoStudio";
+import { DRAFT_KEY, dropzone, lbl, parseSRT, sel, ta, tetoChars } from "@/components/video/VideoStudio";
+import { NarradorSeletor } from "@/components/NarradorSeletor";
+import { modeloEscolhido } from "@/components/Modelo";
 
 export function MontadorClipes() {
   const jobs = useJobs();
   const [estiloLegenda, ajustarLegenda] = useEstiloLegenda();
   const [montando, setMontando] = useState(false);
-  const [vozes, setVozes] = useState<Voz[]>([]);
   const [voz, setVoz] = useState("");
-  const [vozTenant, setVozTenant] = useState("");
-  useEffect(() => {
-    sfetch("/api/studio/voices").then((r) => r.json())
-      .then((d) => { if (d?.ok && Array.isArray(d.voices)) setVozes(d.voices as Voz[]); }).catch(() => {});
-    sfetch("/api/usage").then((r) => r.json())
-      .then((d) => { if (d?.ok) setVozTenant(String(d.voice_id ?? "")); }).catch(() => {});
-  }, []);
 
   // ── 🎬 MONTADOR — clipes prontos (gerados fora, ex.: Google Flow) → filme concatenado ──────
   // Sobe os MP4s pro nosso storage (/api/studio/upload), ordena, e /api/studio/vox-montar
@@ -177,6 +171,7 @@ export function MontadorClipes() {
                 scripts: clipes.map((c) => c.script.trim()),
                 durations: clipes.map((c) => c.dur),
                 ...(voz ? { voice_id: voz } : {}),
+                ...(modeloEscolhido("audio") ? { audioModel: modeloEscolhido("audio") } : {}),
                 ...(montLegenda ? { subtitles: true, ...legendaPayload(estiloLegenda) } : {}),
               }
             : {}),
@@ -339,14 +334,9 @@ export function MontadorClipes() {
         <GalleryPicker kind="image" onClose={() => setEscolhendoCapa(false)}
           onPick={(url) => { setCapaUrl(url); setEscolhendoCapa(false); }} />
       )}
-      {montNarracao && vozes.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <label className="txt" style={lbl}>Narrador</label>
-          <select value={voz} onChange={(e) => setVoz(e.target.value)} style={{ ...sel, width: "100%", maxWidth: 320 }}>
-            <option value="">🎙️ Padrão da conta{vozes.find((x) => x.id === vozTenant) ? ` — ${vozes.find((x) => x.id === vozTenant)!.name}` : ""}</option>
-            {vozes.filter((v) => v.id !== vozTenant).map((v) => <option key={v.id} value={v.id}>🎙️ {rotuloVoz(v)}</option>)}
-          </select>
-        </div>
+      {/* 🎙️ Mesmo narrador das outras telas: modelo da voz + narrador + ouvir antes. */}
+      {montNarracao && (
+        <NarradorSeletor lang="pt-BR" value={voz} onChange={setVoz} texto={clipes.map((c) => c.script).join(" ")} disabled={montando} />
       )}
       {montNarracao && (
         <p className="txt" style={{ color: "var(--muted)", margin: 0, fontSize: ".76rem" }}>

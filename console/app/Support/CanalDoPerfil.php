@@ -34,7 +34,7 @@ class CanalDoPerfil
     public const BACKLOG_MAX = 100;
 
     /**
-     * @return array{link_padrao:string,horarios:array<int,string>,tempo_max_fonte:int,estatico_max:int,silencio_max:int,mesmo_tipo_max:int,backlog:array<int,string>}
+     * @return array{link_padrao:string,horarios:array<int,string>,tempo_max_fonte:int,estatico_max:int,silencio_max:int,mesmo_tipo_max:int,backlog:array<int,string>,style_spec:array<string,mixed>|null}
      */
     public static function padrao(): array
     {
@@ -46,6 +46,7 @@ class CanalDoPerfil
             'silencio_max' => self::SILENCIO_MAX,
             'mesmo_tipo_max' => self::MESMO_TIPO_MAX,
             'backlog' => [],
+            'style_spec' => null,
         ];
     }
 
@@ -106,8 +107,126 @@ class CanalDoPerfil
             }
         }
         $out['backlog'] = $backlog;
+        $out['style_spec'] = self::normalizarStyleSpec($in['style_spec'] ?? null);
 
         return $out;
+    }
+
+    /**
+     * Sanitiza uma StyleSpec extraída pelo /v1/style/extract para persistência em `profiles.canal`.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function normalizarStyleSpec(mixed $in): ?array
+    {
+        if (! is_array($in) || $in === []) {
+            return null;
+        }
+        $hex = static function (mixed $v, string $fb): string {
+            $s = trim((string) (is_scalar($v) ? $v : ''));
+
+            return preg_match('/^#[0-9A-Fa-f]{6}$/', $s) ? strtoupper($s) : $fb;
+        };
+        $str = static function (mixed $v, int $max = 500): string {
+            return mb_substr(trim((string) (is_scalar($v) ? $v : '')), 0, $max);
+        };
+        $pal = is_array($in['paleta'] ?? null) ? $in['paleta'] : [];
+        $nao = [];
+        foreach ((array) ($in['nao_copiar'] ?? []) as $item) {
+            $t = $str($item, 120);
+            if ($t !== '') {
+                $nao[] = $t;
+            }
+            if (count($nao) >= 12) {
+                break;
+            }
+        }
+
+        return [
+            'nome' => $str($in['nome'] ?? '', 120) ?: 'Estilo do Canal',
+            'paleta' => [
+                'bg' => $hex($pal['bg'] ?? null, '#0B0F19'),
+                'primary' => $hex($pal['primary'] ?? null, '#1E293B'),
+                'accent' => $hex($pal['accent'] ?? null, '#F97316'),
+                'text' => $hex($pal['text'] ?? null, '#F8FAFC'),
+            ],
+            'iluminacao_textura' => $str($in['iluminacao_textura'] ?? ''),
+            'tipografia' => $str($in['tipografia'] ?? '', 300),
+            'ritmo_corte' => $str($in['ritmo_corte'] ?? '', 300),
+            'camera' => $str($in['camera'] ?? '', 300),
+            'transicoes' => $str($in['transicoes'] ?? '', 300),
+            'sfx' => $str($in['sfx'] ?? '', 300),
+            'diretriz_imagem' => $str($in['diretriz_imagem'] ?? '', 600),
+            'diretriz_video' => $str($in['diretriz_video'] ?? '', 600),
+            'assinatura_visual' => in_array(
+                strtolower(trim((string) ($in['assinatura_visual'] ?? 'nenhuma'))),
+                ['nenhuma', 'faixa_diagonal', 'barra_topo', 'moldura_editorial'],
+                true
+            ) ? strtolower(trim((string) ($in['assinatura_visual'] ?? 'nenhuma'))) : 'nenhuma',
+            'nao_copiar' => $nao,
+        ];
+    }
+
+    /** Bloco pronto de diretrizes visuais/câmera/paleta para injetar em prompts de imagem/vídeo. */
+    public static function promptDoEstilo(?Profile $p): string
+    {
+        $spec = self::de($p)['style_spec'] ?? null;
+        if (! is_array($spec)) {
+            return '';
+        }
+        $partes = [];
+        if (($spec['diretriz_imagem'] ?? '') !== '') {
+            $partes[] = 'Visual style: '.$spec['diretriz_imagem'];
+        } elseif (($spec['iluminacao_textura'] ?? '') !== '') {
+            $partes[] = 'Lighting & texture: '.$spec['iluminacao_textura'];
+        }
+        if (($spec['diretriz_video'] ?? '') !== '') {
+            $partes[] = 'Motion & camera: '.$spec['diretriz_video'];
+        } elseif (($spec['camera'] ?? '') !== '') {
+            $partes[] = 'Camera: '.$spec['camera'];
+        }
+        $pal = is_array($spec['paleta'] ?? null) ? $spec['paleta'] : [];
+        if ($pal !== []) {
+            $partes[] = sprintf(
+                'Palette: bg %s, primary %s, accent %s, text %s.',
+                (string) ($pal['bg'] ?? '#0B0F19'),
+                (string) ($pal['primary'] ?? '#1E293B'),
+                (string) ($pal['accent'] ?? '#F97316'),
+                (string) ($pal['text'] ?? '#F8FAFC'),
+            );
+        }
+
+        $sig = (string) ($spec['assinatura_visual'] ?? 'nenhuma');
+        $sigMap = [
+            'faixa_diagonal' => 'Brand visual signature: subtle diagonal accent stripe across the upper corner for instant feed recognition.',
+            'barra_topo' => 'Brand visual signature: clean top accent bar along the upper edge for instant feed recognition.',
+            'moldura_editorial' => 'Brand visual signature: thin editorial accent frame around the composition for instant feed recognition.',
+        ];
+        if (isset($sigMap[$sig])) {
+            $partes[] = $sigMap[$sig];
+        }
+
+        return implode(' ', $partes);
+    }
+
+    /**
+     * Cores extraídas do StyleSpec prontas para injetar em legendas ASS e motion_card.
+     *
+     * @return array<string, string>
+     */
+    public static function temaLegenda(?Profile $p): array
+    {
+        $spec = self::de($p)['style_spec'] ?? null;
+        if (! is_array($spec) || ! is_array($spec['paleta'] ?? null)) {
+            return [];
+        }
+        $pal = $spec['paleta'];
+
+        return [
+            'subtitle_color' => (string) ($pal['text'] ?? '#F8FAFC'),
+            'subtitle_accent_color' => (string) ($pal['accent'] ?? '#F97316'),
+            'subtitle_border_color' => (string) ($pal['bg'] ?? '#0B0F19'),
+        ];
     }
 
     /**

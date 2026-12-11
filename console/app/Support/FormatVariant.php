@@ -40,6 +40,9 @@ final class FormatVariant
     /** Quantas passadas de blur no fundo. 6 já borra o suficiente pra não competir com a frente. */
     private const BLUR_PASSES = 6;
 
+    /** O fundo é borrado numa miniatura 1/N do quadro e ampliado de volta (borrado de verdade). */
+    private const BLUR_REDUCAO = 24;
+
     /**
      * @return string|null JPEG da variante, ou null se o GD faltar / a imagem não decodificar.
      */
@@ -83,15 +86,31 @@ final class FormatVariant
             // 1) fundo: a própria peça cobrindo o quadro, depois borrada.
             $janelaW = (int) round($outW / $escalaCover);
             $janelaH = (int) round($outH / $escalaCover);
+            // O borrado do GD é 3x3: em 1080 px, seis passadas quase não mexem e o fundo saía como
+            // uma SEGUNDA CÓPIA NÍTIDA da peça, com emenda dura (visto em produção em 2026-12-11).
+            // Borra-se uma miniatura e amplia-se de volta: o raio efetivo vira ~1/20 do quadro.
+            $mw = max(8, (int) round($outW / self::BLUR_REDUCAO));
+            $mh = max(8, (int) round($outH / self::BLUR_REDUCAO));
+            $mini = imagecreatetruecolor($mw, $mh);
             imagecopyresampled(
-                $dst, $src,
+                $mini, $src,
                 0, 0,
                 (int) round(($sw - $janelaW) / 2), (int) round(($sh - $janelaH) / 2),
-                $outW, $outH, $janelaW, $janelaH
+                $mw, $mh, $janelaW, $janelaH
             );
             for ($i = 0; $i < self::BLUR_PASSES; $i++) {
-                imagefilter($dst, IMG_FILTER_GAUSSIAN_BLUR);
+                imagefilter($mini, IMG_FILTER_GAUSSIAN_BLUR);
             }
+            // Sobe em dois degraus, borrando no meio: ampliar 24x de uma vez deixa quadradinhos.
+            $qw = max($mw, (int) round($outW / 4));
+            $qh = max($mh, (int) round($outH / 4));
+            $meio = imagecreatetruecolor($qw, $qh);
+            imagecopyresampled($meio, $mini, 0, 0, 0, 0, $qw, $qh, $mw, $mh);
+            for ($i = 0; $i < self::BLUR_PASSES * 2; $i++) {
+                imagefilter($meio, IMG_FILTER_GAUSSIAN_BLUR);
+            }
+            imagecopyresampled($dst, $meio, 0, 0, 0, 0, $outW, $outH, $qw, $qh);
+            imagefilter($dst, IMG_FILTER_GAUSSIAN_BLUR);
             // Escurece um tico: o fundo tem que ficar atrás, não competir com a peça.
             imagefilter($dst, IMG_FILTER_BRIGHTNESS, -25);
 
