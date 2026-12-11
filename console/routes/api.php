@@ -599,4 +599,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // ComfyUI (Estúdio local, GPU do dono) — só informativo, sem custo; a UI mostra "não
     // configurado" quando COMFY_URL está vazio (ver engine/internal/config, fase 4 da fusão).
     Route::get('/comfy/health', [GenerateController::class, 'comfyHealth']);
+    // ☁️ Liga/desliga o ComfyUI no Google Colab (scripts/comfy-colab/controle.py). Só operador.
+    Route::get('/comfy/server', [GenerateController::class, 'comfyServer']);
+    Route::post('/comfy/server/{acao}', [GenerateController::class, 'comfyServerAction'])->middleware('throttle:10,1,comfy-server');
 });

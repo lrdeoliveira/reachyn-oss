@@ -11,6 +11,7 @@ use App\Models\Draft;
 use App\Models\GenModel;
 use App\Models\Prompt;
 use App\Services\UsageService;
+use App\Support\Audit;
 use App\Support\EstiloCatalogo;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
@@ -426,6 +427,56 @@ class GenerateController extends Controller implements HasMiddleware
     public function comfyHealth(): JsonResponse
     {
         return $this->relay($this->engine()->get('/v1/comfy/health'));
+    }
+
+    /**
+     * GET /api/comfy/server → status do ComfyUI no Google Colab (botão ☁️ Colab): ligado? pronto?
+     * modelos instalados? placa? saldo de unidades? Só o operador consulta (a sessão é dele). O
+     * engine responde configured=false sem COMFY_CONTROL_URL e reachable=false com o controle fora do ar.
+     */
+    public function comfyServer(Request $r): JsonResponse
+    {
+        if (! $r->user()?->isOperator()) {
+            return response()->json(['configured' => false, 'reachable' => false, 'service' => 'unknown', 'ready' => false]);
+        }
+        try {
+            $res = $this->engine()->timeout(15)->get('/v1/comfy/server');
+        } catch (\Throwable) {
+            return response()->json(['configured' => true, 'reachable' => false, 'service' => 'unknown', 'ready' => false]);
+        }
+
+        return $this->relay($res);
+    }
+
+    /**
+     * POST /api/comfy/server/{acao} (start|stop) → liga/desliga a sessão do Colab.
+     * Só OPERADOR: a sessão gasta as unidades dele, e desligar no meio derruba a geração de quem
+     * estiver usando. ?gpu= escolhe a placa (o engine e o controle só deixam passar as da lista).
+     */
+    public function comfyServerAction(Request $r, string $acao): JsonResponse
+    {
+        if (! $r->user()?->isOperator()) {
+            return response()->json(['ok' => false, 'error' => 'Só o operador liga e desliga o Colab.'], 403);
+        }
+        if (! in_array($acao, ['start', 'stop'], true)) {
+            return response()->json(['ok' => false, 'error' => 'Ação desconhecida.'], 404);
+        }
+        $q = [];
+        $gpu = strtoupper((string) $r->query('gpu'));
+        if ($acao === 'start' && preg_match('/^[A-Z0-9]{2,5}$/', $gpu)) {
+            $q['gpu'] = $gpu;
+        }
+        Audit::log('comfy.server.'.$acao, ['user_id' => $r->user()->id] + $q);
+        try {
+            $res = $this->engine()->timeout(45)->post('/v1/comfy/server/'.$acao.($q ? '?'.http_build_query($q) : ''));
+        } catch (\Throwable) {
+            return response()->json(['ok' => false, 'error' => 'Colab sem conexão.'], 502);
+        }
+        if (! $res->successful()) {
+            return response()->json(['ok' => false, 'error' => (string) ($res->json('error') ?? 'O Colab não respondeu ao comando.')], 502);
+        }
+
+        return response()->json(['ok' => true] + (array) $res->json());
     }
 
     /**

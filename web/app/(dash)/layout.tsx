@@ -7,6 +7,8 @@ import { SideNav } from "@/components/SideNav";
 import { BrandSwitcher } from "@/components/BrandSwitcher";
 import { CreditBalance } from "@/components/CreditBalance";
 import { ProviderCredit } from "@/components/ProviderCredit";
+import { ChaveColab } from "@/components/ChaveColab";
+import { MaquinaProvider } from "@/lib/maquina";
 import { ToastProvider } from "@/components/ui/Toast";
 import { DialogoGlobal, confirmar } from "@/components/ui/Dialogo";
 import { JobCenterProvider, JobsBell } from "@/lib/jobs";
@@ -69,6 +71,7 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
     // Toast + JobCenter no LAYOUT: o acompanhamento de jobs e os avisos sobrevivem à navegação
     // entre páginas (S1 — Central de Tarefas).
     <ToastProvider>
+      <MaquinaProvider operador={role === "operator" || role === "admin"}>
       <JobCenterProvider>
         <div className="app">
           <div className="topbar">
@@ -95,6 +98,8 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
             <CreditBalance />
             {/* Saldo do PROVEDOR (só operador; nunca consulta /api/provider-credit para cliente). */}
             <ProviderCredit operador={role === "operator" || role === "admin"} />
+            {/* ☁️ Liga/desliga o ComfyUI no Google Colab (só operador e só com o controle configurado). */}
+            <ChaveColab operador={role === "operator" || role === "admin"} />
             <div className="side-nav">
               <SideNav />
             </div>
@@ -109,6 +114,7 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
         </div>
         <DialogoGlobal />
       </JobCenterProvider>
+      </MaquinaProvider>
     </ToastProvider>
   );
 }

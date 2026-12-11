@@ -114,6 +114,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/image", s.requireAdmin(s.rateLimited(s.image)))
 	mux.HandleFunc("GET /v1/comfy/health", s.requireAdmin(s.comfyHealth))                // 🟢 luz de status do Estúdio Local (ComfyUI): de pé? checkpoint ativo + instalados — sem COMFY_URL, responde "não configurado"
 	mux.HandleFunc("POST /v1/comfy/interrupt", s.requireAdmin(s.comfyInterrupt))         // ⛔ cancelar: para a geração e esvazia a fila das máquinas locais
+	mux.HandleFunc("GET /v1/comfy/server", s.requireAdmin(s.comfyServerStatus))          // ☁️ status do ComfyUI no Colab (via controle.py) — sem COMFY_CONTROL_URL, "não configurado"
+	mux.HandleFunc("POST /v1/comfy/server/{acao}", s.requireAdmin(s.comfyServerAction))  // liga (start, ?gpu=) / desliga (stop) a sessão do Colab
 	mux.HandleFunc("GET /v1/stylewrap", s.requireAdmin(s.stylewrap))                     // prefixo+sufixo de estilo (StyledPrompt) — pro console montar o prompt EXATO pra copiar/usar fora
 	mux.HandleFunc("POST /v1/anglessheet", s.requireAdmin(s.rateLimited(s.anglessheet))) // turnaround (prancha de ângulos): KIE por vista, ou órbita de câmera (vídeo) se o KIE cair
 	mux.HandleFunc("POST /v1/imageprompt", s.requireAdmin(s.imageprompt))

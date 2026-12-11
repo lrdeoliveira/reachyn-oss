@@ -112,4 +112,4 @@ A CI do GitHub (`.github/`) roda estas verificações.
 
 ## 11. O que esta edição não inclui
 
-Cobrança e planos pagos, túneis para máquinas pessoais e controladores de máquina ligada/desligada, scripts de deploy e operação de produção. O código genérico de ComfyUI por URL (`COMFY_URL`) continua disponível.
+Cobrança e planos pagos, as máquinas pessoais do operador (cada uma com seu túnel e controlador), scripts de deploy e operação de produção. Continua disponível o ComfyUI genérico por URL (`COMFY_URL`), e um caminho pronto para usar uma GPU do Google Colab como esse servidor, com o botão ☁️ Colab de ligar e desligar na barra lateral (só operador): ver [COMFYUI-NO-COLAB.md](COMFYUI-NO-COLAB.md).
