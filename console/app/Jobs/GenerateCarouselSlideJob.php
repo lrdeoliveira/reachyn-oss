@@ -116,15 +116,22 @@ class GenerateCarouselSlideJob implements ShouldQueue
     {
         $d = Draft::find($this->draftId);
         $t = Tenant::find($this->tenantId);
-        if (! $d || ! $t) {
-            return null;
-        }
+
+        return $d && $t ? self::comporSlide($d, $t, $this->index, $bg, $this->format) : null;
+    }
+
+    /**
+     * A composição em si, fora do job: o ✨ Melhorar do carrossel troca só o FUNDO e recompõe o
+     * mesmo texto por cima (StudioController::carouselEnhance), sem passar pela fila.
+     */
+    public static function comporSlide(Draft $d, Tenant $t, int $index, string $bg, string $format): ?string
+    {
         $c = is_array($d->carousel) ? $d->carousel : [];
         $slides = $c['slides'] ?? [];
-        if (! isset($slides[$this->index])) {
+        if (! isset($slides[$index])) {
             return null;
         }
-        $slide = $slides[$this->index];
+        $slide = $slides[$index];
         $blocks = array_values(array_filter(
             array_map(fn ($b) => trim((string) $b), (array) ($slide['blocks'] ?? [])),
             fn ($b) => $b !== ''
@@ -134,7 +141,7 @@ class GenerateCarouselSlideJob implements ShouldQueue
         }
         $png = Composer::render([
             'type' => 'carousel',
-            'format' => $this->format,
+            'format' => $format,
             'brand' => $t->brandKit(),
             'slide' => [
                 'imageUrl' => $bg,
@@ -142,7 +149,7 @@ class GenerateCarouselSlideJob implements ShouldQueue
                 'tag' => mb_substr(trim((string) ($slide['tag'] ?? '')), 0, 40),
                 'blocks' => array_slice($blocks, 0, 4),
                 'accent' => array_slice(array_values(array_filter((array) ($slide['accent'] ?? []), 'is_string')), 0, 3),
-                'index' => $this->index + 1,
+                'index' => $index + 1,
                 'total' => max(1, count($slides)),
                 'tone' => ($c['tone'] ?? 'light') === 'dark' ? 'dark' : 'light',
                 'signature' => (string) ($c['signature'] ?? ''),
@@ -156,30 +163,52 @@ class GenerateCarouselSlideJob implements ShouldQueue
     }
 
     /**
-     * Grava as URLs no slide e anexa o resultado à galeria, sob LOCK: os slides internos rodam em
+     * Grava as URLs no slide e põe o resultado na galeria, sob LOCK: os slides internos rodam em
      * paralelo e escrevem na MESMA coluna JSON — sem o lock, o último a gravar apagaria os outros.
      */
     private function gravar(string $bg, string $final, bool $composto): void
     {
-        DB::transaction(function () use ($bg, $final, $composto) {
-            $d = Draft::lockForUpdate()->find($this->draftId);
+        self::gravarSlide($this->draftId, $this->index, $bg, $final, $composto);
+    }
+
+    /**
+     * Um slide = UM arquivo na galeria. Refazer ou melhorar o slide TROCA o arquivo dele (mesmo
+     * item, mesma posição); antes cada rodada anexava outro e a galeria ficava com duas, três
+     * versões do mesmo slide, todas com o mesmo número de ordem (2026-12-10).
+     *
+     * @return array<string,mixed>|null o rascunho gravado: ['carousel' => ..., 'media' => ...]
+     */
+    public static function gravarSlide(int $draftId, int $index, string $bg, string $final, bool $composto, bool $melhorado = false): ?array
+    {
+        return DB::transaction(function () use ($draftId, $index, $bg, $final, $composto, $melhorado) {
+            $d = Draft::lockForUpdate()->find($draftId);
             if (! $d) {
-                return;
+                return null;
             }
             $c = is_array($d->carousel) ? $d->carousel : [];
             $slides = $c['slides'] ?? [];
-            if (! isset($slides[$this->index])) {
-                return;
+            if (! isset($slides[$index])) {
+                return null;
             }
-            $slides[$this->index]['image_url'] = $bg;      // o fundo cru — permite recompor sem regerar
-            $slides[$this->index]['slide_url'] = $final;   // o slide entregável
-            $slides[$this->index]['status'] = 'ready';
-            unset($slides[$this->index]['error']);
+            $slides[$index]['image_url'] = $bg;      // o fundo cru — permite recompor sem regerar
+            $slides[$index]['slide_url'] = $final;   // o slide entregável
+            $slides[$index]['status'] = 'ready';
+            $slides[$index]['enhanced'] = $melhorado; // fundo novo (refazer) volta a poder ser melhorado
+            unset($slides[$index]['error']);
             $c['slides'] = $slides;
-            $upd = ['carousel' => $c];
 
-            $media = $d->media ?? [];
-            if (! collect($media)->contains(fn ($m) => ($m['url'] ?? null) === $final)) {
+            $media = array_values($d->media ?? []);
+            $pos = null;
+            foreach ($media as $k => $m) {
+                if (is_array($m) && ($m['style'] ?? '') === 'carrossel' && (int) ($m['carousel']['index'] ?? 0) === $index + 1) {
+                    $pos = $k;
+                    break;
+                }
+            }
+            $ordem = ['index' => $index + 1, 'total' => max(1, count($slides))];
+            if ($pos !== null) {
+                $media[$pos] = array_merge($media[$pos], ['url' => $final, 'composed' => $composto, 'carousel' => $ordem]);
+            } else {
                 $media[] = [
                     'id' => Draft::mediaId(),
                     'kind' => 'image',
@@ -189,11 +218,12 @@ class GenerateCarouselSlideJob implements ShouldQueue
                     'composed' => $composto,
                     // Agrupa os slides na galeria e preserva a ORDEM de publicação — é a mesma
                     // chave que o compositor de posts já grava.
-                    'carousel' => ['index' => $this->index + 1, 'total' => max(1, count($slides))],
+                    'carousel' => $ordem,
                 ];
-                $upd['media'] = $media;
             }
-            $d->update($upd);
+            $d->update(['carousel' => $c, 'media' => $media]);
+
+            return ['carousel' => $c, 'media' => $media];
         });
     }
 

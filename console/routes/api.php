@@ -283,6 +283,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // por causa do uso da outra (429 já visto em produção).
     Route::post('/studio/carousel', [StudioController::class, 'carousel'])->middleware(['throttle:20,1,carousel-plan', 'throttle:texto-ia']);
     Route::post('/studio/carousel-render', [StudioController::class, 'carouselRender'])->middleware('throttle:20,1,carousel-render');
+    // ✨ Melhora UM slide no lugar: refaz o fundo em alta e recompõe o texto (não cria arquivo novo).
+    Route::post('/studio/carousel-enhance', [StudioController::class, 'carouselEnhance'])->middleware('throttle:20,1,carousel-enhance');
     // 🎞️ Carrossel → VÍDEO: monta os slides já renderizados num vídeo vertical. Prefixo PRÓPRIO no
     // throttle — throttle sem prefixo COMPARTILHA a chave entre rotas (incidente 2026-07-08).
     Route::post('/studio/carousel-video', [StudioController::class, 'carouselVideo'])->middleware('throttle:10,1,carousel-video');

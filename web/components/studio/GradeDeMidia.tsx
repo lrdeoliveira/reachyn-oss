@@ -53,7 +53,9 @@ export function GradeDeMidia({ secao, media, pubPlatforms, galleryFilter, setGal
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(180px, 100%), 1fr))", gap: 14 }}>
         {media.length === 0 && <span className="txt" style={{ gridColumn: "1 / -1", color: "var(--muted)" }}>Nenhuma mídia. Gere com IA acima, ou use &quot;+ Arquivar&quot; pra subir um arquivo pronto.</span>}
-        {media.filter((m) => tipoDaSecao(secao, m.kind)).filter((m) => { if (!galleryFilter) return true; const ns = mediaNetsOf(m); return ns.length === 0 || ns.includes(galleryFilter); }).map((m) => (
+        {/* Na aba Carrossel os slides já aparecem no próprio carrossel (com Refazer e Melhorar):
+            repeti-los aqui embaixo fazia cada slide surgir duas vezes na mesma tela (2026-12-10). */}
+        {media.filter((m) => tipoDaSecao(secao, m.kind)).filter((m) => !(secao === "carrossel" && m.style === "carrossel")).filter((m) => { if (!galleryFilter) return true; const ns = mediaNetsOf(m); return ns.length === 0 || ns.includes(galleryFilter); }).map((m) => (
           <div key={m.id} style={{ ...card, padding: 8, position: "relative" }}>
             <button className="sobre-midia" onClick={() => excluirMidia(m.id)} title="Excluir" style={{ position: "absolute", top: 6, right: 6, zIndex: 5 }}>✕</button>
             {m.kind === "image" ? <img src={m.url} alt="" style={{ width: "100%", borderRadius: 8, display: "block" }} /> : m.kind === "audio" ? <audio src={m.url} controls style={{ width: "100%", marginTop: 26 }} /> : <video src={m.url} controls preload="metadata" style={{ width: "100%", borderRadius: 8 }} />}
