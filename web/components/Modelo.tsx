@@ -58,8 +58,13 @@ export function modeloEscolhido(kind: KindModelo, comRef?: boolean): string {
   try { return window.localStorage.getItem(chave(kind, comRef)) ?? ""; } catch { return ""; }
 }
 
+/** Evento de troca de modelo: quem depende da escolha (ex.: a lista de narradores segue o modelo
+ *  de voz) escuta isto em vez de ler o storage só na montagem. */
+export const EVENTO_MODELO = "reachyn:modelo";
+
 function guardar(kind: KindModelo, comRef: boolean | undefined, slug: string) {
   try { window.localStorage.setItem(chave(kind, comRef), slug); } catch { /* sem storage: vale só agora */ }
+  try { window.dispatchEvent(new CustomEvent(EVENTO_MODELO, { detail: { kind, comRef: !!comRef, slug } })); } catch { /* sem window */ }
 }
 
 /** Padrão quando nada foi escolhido: nunca um modelo instável (o servidor só degrada sozinho

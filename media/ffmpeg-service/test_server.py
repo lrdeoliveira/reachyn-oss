@@ -5,6 +5,10 @@ Cobre o acabamento Hollywood (Sprint B): color grade, grain, letterbox, finish f
 loudnorm — e os construtores compartilhados (sub_style, tts_voice_settings, brand lexicon).
 Rodar: python3 -m unittest test_server -v  (na pasta media/ffmpeg-service)
 """
+import json
+import os
+import shutil
+import subprocess
 import unittest
 
 import server
@@ -514,3 +518,111 @@ class TestImagemCoerente(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTrimAudio(unittest.TestCase):
+    """Música sem controle de duração (2026-12-11): o corte com fade tem de sair no tempo pedido
+    e não pode regravar um áudio que já cabe."""
+
+    def setUp(self):
+        self.src = "/tmp/test_trim_in_%d.mp3" % os.getpid()
+        self.out = "/tmp/test_trim_out_%d.mp3" % os.getpid()
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=20",
+                        "-c:a", "libmp3lame", self.src], check=True)
+        self._fetch, self._persist = server.safe_fetch, server.persist_to_s3
+        server.safe_fetch = lambda url, dest, **k: shutil.copy(self.src, dest)
+        server.persist_to_s3 = lambda path, kind, ext: (shutil.copy(path, self.out) and "https://s3.example.com/a.mp3")
+
+    def tearDown(self):
+        server.safe_fetch, server.persist_to_s3 = self._fetch, self._persist
+        for f in (self.src, self.out):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def _dur(self, path):
+        r = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", path],
+                           capture_output=True, text=True)
+        return float(json.loads(r.stdout)["format"]["duration"])
+
+    def test_corta_no_tempo_pedido(self):
+        url, changed, secs = server.trim_audio_url("https://x/in.mp3", 8)
+        self.assertTrue(changed)
+        self.assertEqual(url, "https://s3.example.com/a.mp3")
+        self.assertAlmostEqual(self._dur(self.out), 8.0, delta=0.15)
+        self.assertEqual(secs, 8.0)
+
+    def test_audio_que_ja_cabe_so_tem_o_volume_ajustado(self):
+        url, changed, secs = server.trim_audio_url("https://x/in.mp3", 60)
+        self.assertFalse(changed)  # não cortou
+        self.assertEqual(url, "https://s3.example.com/a.mp3")  # mas regravou, com o volume tratado
+        self.assertAlmostEqual(self._dur(self.out), 20.0, delta=0.2)
+
+    def test_volume_sai_com_pico_abaixo_de_zero(self):
+        # seno em volume máximo (pico 0 dBFS, como a narração saía)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=300:duration=6",
+                        "-af", "volume=8", "-c:a", "libmp3lame", self.src], check=True)
+        server.trim_audio_url("https://x/in.mp3", 0)
+        r = subprocess.run(["ffmpeg", "-i", self.out, "-af", "volumedetect", "-f", "null", "-"],
+                           capture_output=True, text=True).stderr
+        pico = float(r.split("max_volume:")[1].split("dB")[0])
+        self.assertLess(pico, -0.9)
+
+
+class TestFinishClip(unittest.TestCase):
+    """O clipe do Motion saía quase mudo; o acabamento normaliza o volume e preserva o vídeo."""
+
+    def setUp(self):
+        self.src = "/tmp/test_fin_in_%d.mp4" % os.getpid()
+        self.out = "/tmp/test_fin_out_%d.mp4" % os.getpid()
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=360x640:d=3",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-af", "volume=0.005",
+                        "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", self.src], check=True)
+        self._fetch, self._persist = server.safe_fetch, server.persist_to_s3
+        server.safe_fetch = lambda url, dest, **k: shutil.copy(self.src, dest)
+        server.persist_to_s3 = lambda path, kind, ext: (shutil.copy(path, self.out) and "https://s3.example.com/c.mp4")
+
+    def tearDown(self):
+        server.safe_fetch, server.persist_to_s3 = self._fetch, self._persist
+        for f in (self.src, self.out):
+            if os.path.exists(f):
+                os.remove(f)
+
+    def _media(self, path):
+        r = subprocess.run(["ffmpeg", "-i", path, "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+        return float(r.split("mean_volume:")[1].split("dB")[0])
+
+    def test_volume_sobe_e_o_video_fica(self):
+        antes = self._media(self.src)
+        url = server.finish_clip_url("https://x/c.mp4")
+        self.assertEqual(url, "https://s3.example.com/c.mp4")
+        self.assertGreater(self._media(self.out), antes + 15)
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
+                            "-of", "csv=p=0", self.out], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(r, "360,640")
+
+    def test_titulos_sem_servico_configurado_falham_em_vez_de_sumir(self):
+        token = server.CAPTION_TOKEN
+        server.CAPTION_TOKEN = ""
+        try:
+            with self.assertRaises(RuntimeError):
+                server.finish_clip_url("https://x/c.mp4", {"itens": [{"texto": "Oi"}]})
+        finally:
+            server.CAPTION_TOKEN = token
+
+
+class TestSemImportLocal(unittest.TestCase):
+    """`import math` dentro do manipulador tornava `math` local da função inteira e a montagem com
+    narração (outro ramo) quebrava com UnboundLocalError (2026-12-11). Módulos do topo do arquivo
+    não podem ser reimportados dentro de do_POST."""
+
+    def test_do_post_nao_reimporta_modulo_do_topo(self):
+        import ast, inspect
+        topo = {"subprocess", "json", "os", "time", "hmac", "re", "ipaddress", "socket", "ssl",
+                "base64", "threading", "math"}
+        arvore = ast.parse(inspect.getsource(server))
+        for no in ast.walk(arvore):
+            if isinstance(no, ast.FunctionDef) and no.name == "do_POST":
+                for n in ast.walk(no):
+                    if isinstance(n, ast.Import):
+                        nomes = {a.asname or a.name for a in n.names}
+                        self.assertFalse(nomes & topo, "do_POST reimporta %s na linha %d" % (nomes & topo, n.lineno))

@@ -24,6 +24,7 @@ import dynamic from "next/dynamic";
 import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
 import { useEffect, useRef, useState } from "react";
 import { Modelo, modeloEscolhido } from "@/components/Modelo";
+import { SugerirTemasYoutube } from "@/components/studio/SugerirTemasYoutube";
 import { Console, sfetch, type GenModelInfo } from "@/lib/api";
 import { useJobs } from "@/lib/jobs";
 import { SceneCard, type VoxBeat } from "@/components/video/SceneCard";
@@ -479,6 +480,7 @@ export function VideoStudio() {
         // 🎙️ O narrador vai JUNTO do storyboard (o servidor valida e grava em story.vox) — o
         // fluxo atravessa dias e a peça tem de sair na voz que estava na tela na aprovação.
         voice_id: voz,
+        ...(modeloEscolhido("audio") ? { audioModel: modeloEscolhido("audio") } : {}),
         // 🎨 Estilo/motor/duração viajam COM o storyboard: a cena regerada daqui a dois dias tem
         // de sair no mesmo estilo e no mesmo motor, senão a emenda aparece na montagem.
         style: estilo, model: ehVox ? "" : model, duration: String(durCena),
@@ -667,6 +669,7 @@ export function VideoStudio() {
                 scripts: prontos.map((b) => b.script.trim()),
                 durations: prontos.map(() => durCena),
                 ...(voz ? { voice_id: voz } : {}),
+                ...(modeloEscolhido("audio") ? { audioModel: modeloEscolhido("audio") } : {}),
                 ...(legenda ? { subtitles: true, ...(ehVox ? {} : legendaPayload(estiloLegenda)) } : {}),
               }
             : {}),
@@ -1056,6 +1059,7 @@ export function VideoStudio() {
           <textarea value={conteudo} onChange={(e) => setConteudo(e.target.value)} rows={4}
             placeholder="Ex.: por que a conta de luz subiu por causa dos data centers — ou cole aqui o texto que a peça deve seguir"
             style={ta} />
+          <SugerirTemasYoutube valorAtual={conteudo} onEscolher={(t) => setConteudo(t)} />
         </div>
 
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>

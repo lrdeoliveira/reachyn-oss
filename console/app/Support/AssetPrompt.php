@@ -27,7 +27,7 @@ class AssetPrompt
     public const STYLES = [
         'realista', '3d', 'anime', 'comic', 'aquarela', 'cyberpunk', 'minimalista', 'vintage',
         'produto', 'pintura', 'pixel', 'noir', 'epico', 'macro', 'livro', 'arquitetura',
-        'editorial', 'colagem', 'claymation',
+        'editorial', 'colagem', 'claymation', 'ilustracao',
     ];
 
     /** Técnica válida ou o default do engine. Allowlist anti-tamper: slug fora da lista o engine

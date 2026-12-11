@@ -8,6 +8,7 @@
 // A etapa NÃO é calculada aqui: vem pronta do servidor (console/app/Support/Esteira.php), que é
 // o único lugar que sabe a regra. Esta tela só lista, filtra e abre.
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArchiveRestore, ArrowRight, Check, Minus, RefreshCw, Sparkles, X } from "lucide-react";
@@ -219,11 +220,11 @@ export function Esteira() {
         <p className="txt" style={{ color: "var(--muted)" }}>Nenhuma peça arquivada.</p>
       )}
       {!busy && !msg && itens.length === 0 && !verArquivadas && arquivadas > 0 && (
-        <p className="txt" style={{ color: "var(--muted)" }}>Esteira limpa. Comece uma peça nova em <a href="/" style={{ color: "var(--peach)" }}>Pesquisar</a>.</p>
+        <p className="txt" style={{ color: "var(--muted)" }}>Esteira limpa. Comece uma peça nova em <Link href="/" style={{ color: "var(--peach)" }}>Pesquisar</Link>.</p>
       )}
       {!busy && !msg && itens.length === 0 && !verArquivadas && arquivadas === 0 && (
         <p className="txt" style={{ color: "var(--muted)" }}>
-          Nenhuma peça ainda. Comece em <a href="/" style={{ color: "var(--peach)" }}>Pesquisar</a>.
+          Nenhuma peça ainda. Comece em <Link href="/" style={{ color: "var(--peach)" }}>Pesquisar</Link>.
         </p>
       )}
       {!busy && itens.length > 0 && visiveis.length === 0 && (

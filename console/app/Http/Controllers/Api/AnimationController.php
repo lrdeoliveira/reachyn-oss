@@ -944,6 +944,32 @@ class AnimationController extends Controller
     }
 
     /** Opções por clipe (paridade clássica): duration 5|10 e "melhorar antes de animar". */
+    /**
+     * 🎙️ Modelo de voz dos diálogos (`audioModel`, 2026-12-11): validado AQUI, com o usuário da
+     * request (a HeyGen é só do operador), e guardado no projeto (elements.audio_model) porque as
+     * cenas também saem no lote e no modo automático, sem request. "" volta ao padrão do catálogo.
+     */
+    private function guardarModeloVoz(Request $r, AnimationProject $p): ?string
+    {
+        if (! $r->has('audioModel')) {
+            return null;
+        }
+        $slug = trim((string) $r->input('audioModel'));
+        $el = is_array($p->elements) ? $p->elements : [];
+        if ($slug === '') {
+            unset($el['audio_model']);
+        } else {
+            $am = GenModel::resolveSelectable($slug, 'audio', $this->tenant($r)->plan);
+            if (! $am || $am->subtype !== 'text_to_speech') {
+                return 'Modelo de voz indisponível. Escolha outro da lista.';
+            }
+            $el['audio_model'] = $am->slug;
+        }
+        $p->update(['elements' => $el]);
+
+        return null;
+    }
+
     private function clipOpts(Request $r): array
     {
         return [
@@ -957,6 +983,9 @@ class AnimationController extends Controller
     public function scene(Request $r, int $id): JsonResponse
     {
         $p = $this->project($r, $id);
+        if ($err = $this->guardarModeloVoz($r, $p)) {
+            return response()->json(['ok' => false, 'error' => $err], 422);
+        }
         $model = $r->filled('model') ? (string) $r->input('model') : null;
         if ($err = $this->flow->dispatchScene($p, $this->tenant($r), (int) $r->input('index', -1), $model, $this->clipOpts($r))) {
             return response()->json(['ok' => false, 'error' => $err], str_contains($err, 'Limite') ? 402 : 422);
@@ -1057,6 +1086,9 @@ class AnimationController extends Controller
     public function scenes(Request $r, int $id): JsonResponse
     {
         $p = $this->project($r, $id);
+        if ($err = $this->guardarModeloVoz($r, $p)) {
+            return response()->json(['ok' => false, 'error' => $err], 422);
+        }
         if (in_array($p->status, ['elements', 'storyboard'], true)) {
             $p->update(['status' => 'animating']);
         }

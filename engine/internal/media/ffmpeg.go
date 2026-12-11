@@ -569,6 +569,35 @@ func (c *Client) FramesAt(ctx context.Context, videoURL string, fractions []floa
 	return out.URLs, nil
 }
 
+// SceneCutsResult representa as métricas determinísticas de cortes de cena (/scene-cuts).
+type SceneCutsResult struct {
+	Duration   float64   `json:"duration"`
+	Cuts       []float64 `json:"cuts"`
+	ShotCount  int       `json:"shot_count"`
+	AvgShotSec float64   `json:"avg_shot_sec"`
+	CutsPerMin float64   `json:"cuts_per_min"`
+	Cadence    string    `json:"cadence"`
+	Fractions  []float64 `json:"fractions"`
+}
+
+// SceneCuts detecta cortes reais de cena no vídeo via ffmpeg-service (/scene-cuts).
+func (c *Client) SceneCuts(ctx context.Context, videoURL string, maxFractions int) (SceneCutsResult, error) {
+	var out struct {
+		SceneCutsResult
+		Error string `json:"error"`
+	}
+	if err := c.post(ctx, "/scene-cuts", map[string]any{
+		"video_url":     videoURL,
+		"max_fractions": maxFractions,
+	}, &out); err != nil {
+		return SceneCutsResult{}, err
+	}
+	if out.Error != "" {
+		return SceneCutsResult{}, fmt.Errorf("scene-cuts falhou: %s", clip(out.Error, 160))
+	}
+	return out.SceneCutsResult, nil
+}
+
 // StripAudio — remove o áudio de um vídeo (ffmpeg-service /strip-audio) → vídeo
 // MUDO no Scality. Usado pelo "Veo + narração própria" antes de sobrepor a voz.
 func (c *Client) StripAudio(ctx context.Context, videoURL string) (string, error) {

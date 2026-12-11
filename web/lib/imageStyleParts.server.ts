@@ -27,6 +27,7 @@ export const STYLE_PREFIX: Record<string, string> = {
   arquitetura: "Architectural HDR photograph, wide-angle composition: ",
   editorial: "High-fashion editorial magazine photograph, dramatic studio lighting: ",
   claymation: "Stop-motion claymation still, hand-sculpted clay texture (not photorealistic, not CGI): ",
+  ilustracao: "Hand-drawn 2D illustration (drawn characters are NOT photorealistic): ",
 };
 
 // Sufixo — direcionamento de qualidade + negativos colado no FIM do prompt. Cópia literal do
@@ -48,6 +49,7 @@ export const STYLE_SUFFIX: Record<string, string> = {
   arquitetura: ", architectural HDR photography, wide-angle interior/exterior composition, balanced bright exposure, crisp geometric lines, true-to-life materials, pristine polished finish, magazine-quality clarity. Avoid: text, logos, watermarks, distorted perspective, warped lines, clutter, AI artifacts.",
   editorial: ", high-fashion editorial magazine photography, bold confident styling, dramatic studio lighting, striking composition with generous negative space, premium glossy finish, art-directed mood. Avoid: text, logos, watermarks, distorted anatomy, extra limbs, amateur look, AI artifacts.",
   claymation: ", stop-motion claymation aesthetic, hand-sculpted clay texture with visible fingerprints and tool marks, charming imperfect forms, warm practical studio lighting, tactile handcrafted feel. Avoid: text, logos, watermarks, smooth CGI look, photorealism, distorted anatomy, AI artifacts.",
+  ilustracao: ", hand-drawn 2D illustration, clean confident linework, readable shapes, flat consistent colors on every drawn element, drawn characters stay 2D even when the setting has depth. Avoid: text, logos, watermarks, photorealistic people, distorted anatomy, AI artifacts.",
 };
 
 // Slugs oferecidos ao usuário (default = realista). Bate com IMAGE_STYLES de lib/imageStyles.ts.

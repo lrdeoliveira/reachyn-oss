@@ -147,6 +147,14 @@ const NOMES_DESCRITIVOS: Record<string, string> = {
   "heygen-video-1": "HeyGen Video 1 (Cena · Fotorrealismo)",
   "vid-heygen-avatar": "HeyGen Avatar (Apresentador · Lip Sync)",
   "heygen-avatar": "HeyGen Avatar (Apresentador · Lip Sync)",
+  "vid-heygen-avatar-6-turbo": "HeyGen Avatar 6 Turbo (Apresentador · até 2K)",
+  "heygen-avatar-6-turbo": "HeyGen Avatar 6 Turbo (Apresentador · até 2K)",
+  "vid-heygen-avatar-6-pro": "HeyGen Avatar 6 (Apresentador · 2K)",
+  "heygen-avatar-6": "HeyGen Avatar 6 (Apresentador · 2K)",
+  "audio-heygen-voice-1": "HeyGen Voice 1 (Narração · PT e EN)",
+  "heygen-voice-1": "HeyGen Voice 1 (Narração · PT e EN)",
+  "audio-heygen-voice-1-turbo": "HeyGen Voice 1 Turbo (Narração · PT e EN · Rápida)",
+  "heygen-voice-1-turbo": "HeyGen Voice 1 Turbo (Narração · PT e EN · Rápida)",
 
   // Modelos KIE.ai (Vídeo & Lip Sync)
   "vid-kie-kling-3-pro": "Kling 3.0 Pro (Cinema · Multi-Shots & 1080p)",

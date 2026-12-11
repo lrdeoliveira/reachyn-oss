@@ -87,6 +87,33 @@ class FormatVariantTest extends TestCase
         $this->assertGreaterThan(20, $achou, 'os cantos da peça sumiram no 9:16 — voltou a cortar');
     }
 
+    /** Regressão de 2026-12-11: o "fundo borrado" saía nítido, como segunda cópia da peça. */
+    public function test_o_fundo_do_salto_grande_sai_borrado_de_verdade(): void
+    {
+        // Xadrez fino preto e branco 1024x1024: qualquer cópia nítida mantém contraste máximo.
+        $src = imagecreatetruecolor(1024, 1024);
+        $preto = imagecolorallocate($src, 0, 0, 0);
+        $branco = imagecolorallocate($src, 255, 255, 255);
+        for ($y = 0; $y < 1024; $y += 16) {
+            for ($x = 0; $x < 1024; $x += 16) {
+                imagefilledrectangle($src, $x, $y, $x + 15, $y + 15, (($x + $y) / 16) % 2 ? $preto : $branco);
+            }
+        }
+        ob_start();
+        imagepng($src);
+        $raw = (string) ob_get_clean();
+
+        $out = imagecreatefromstring((string) FormatVariant::render($raw, 1080, 1920));
+        // Faixa do FUNDO (acima da peça, que ocupa o meio): vizinhos têm que ser quase iguais.
+        $maior = 0;
+        for ($x = 100; $x < 980; $x += 7) {
+            $a = imagecolorat($out, $x, 120) & 0xFF;
+            $b = imagecolorat($out, $x + 6, 120) & 0xFF;
+            $maior = max($maior, abs($a - $b));
+        }
+        $this->assertLessThan(40, $maior, 'o fundo ainda mostra o desenho nítido da peça');
+    }
+
     public function test_entrada_invalida_devolve_null(): void
     {
         $this->assertNull(FormatVariant::render('isto não é imagem', 1080, 1080));

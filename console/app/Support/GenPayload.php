@@ -36,6 +36,95 @@ final class GenPayload
 
     /** Tier de qualidade do modelo: key desejada → default_quality → 1º tier.
      *  Null quando o modelo não declara `qualities` no spec do motor (sem seletor). */
+    /** Créditos por dólar de custo do provedor: a regra do catálogo inteiro (cost_credits ≈ 200 × US$). */
+    public const CREDITOS_POR_DOLAR = 200;
+
+    /**
+     * Custo em créditos de UMA narração quando o modelo cobra por caractere (HeyGen Voice:
+     * capabilities.<provider>.micro_usd_por_milhao_chars). Fora disso, devolve o custo de sempre
+     * (tier `p` ou cost_credits). Mínimo 1 crédito.
+     */
+    public static function custoNarracao(?GenModel $am, ?array $aq, string $texto): ?int
+    {
+        $micro = $am?->capabilities[$am->provider]['micro_usd_por_milhao_chars'] ?? null;
+        if (! is_numeric($micro) || (float) $micro <= 0) {
+            return ($aq['p'] ?? null) ?? $am?->cost_credits;
+        }
+        $usd = mb_strlen($texto) * ((float) $micro / 1_000_000) / 1_000_000;
+
+        return max(1, (int) ceil($usd * self::CREDITOS_POR_DOLAR));
+    }
+
+    /**
+     * A voz que vai para a síntese, dado o modelo de narração. Modelo com vozes próprias no catálogo
+     * (capabilities.<provider>.voices, ex.: HeyGen Voice) só fala com as vozes dele: a voz da conta
+     * (de outro provedor) daria erro. Voz fora da lista → a 1ª do idioma (ou a 1ª da lista).
+     * Modelo sem lista própria → a voz recebida, intacta.
+     */
+    public static function vozParaModelo(?GenModel $am, string $voiceId, string $lang): string
+    {
+        $vs = $am?->capabilities[$am->provider]['voices'] ?? null;
+        if (! is_array($vs) || ! $vs) {
+            return $voiceId;
+        }
+        $ids = [];
+        $doIdioma = null;
+        $prefixo = strtolower(substr($lang, 0, 2));
+        foreach ($vs as $v) {
+            $id = is_array($v) ? (string) ($v['id'] ?? '') : '';
+            if ($id === '') {
+                continue;
+            }
+            $ids[] = $id;
+            if ($doIdioma === null && str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo)) {
+                $doIdioma = $id;
+            }
+        }
+        if ($voiceId !== '' && in_array($voiceId, $ids, true)) {
+            return $voiceId;
+        }
+
+        return $doIdioma ?? ($ids[0] ?? $voiceId);
+    }
+
+    /**
+     * Vozes do ELENCO para um modelo com vozes próprias (diálogos da animação): cada voz de origem
+     * diferente (um personagem) ganha uma voz DIFERENTE do modelo, na ordem em que aparece, do
+     * idioma pedido. Voz que já é do modelo fica. Modelo sem lista própria → mapa identidade.
+     * Com mais personagens que vozes, a lista recomeça.
+     *
+     * @param  list<string>  $vozes
+     * @return array<string,string> voz de origem → voz a usar
+     */
+    public static function vozesDoElenco(?GenModel $am, array $vozes, string $lang): array
+    {
+        $vs = $am?->capabilities[$am->provider]['voices'] ?? null;
+        $origem = array_values(array_unique(array_map('strval', $vozes)));
+        if (! is_array($vs) || ! $vs) {
+            return array_combine($origem, $origem) ?: [];
+        }
+        $todas = array_values(array_filter(array_map(fn ($v) => is_array($v) ? (string) ($v['id'] ?? '') : '', $vs)));
+        $prefixo = strtolower(substr($lang, 0, 2));
+        $doIdioma = array_values(array_filter(array_map(
+            fn ($v) => is_array($v) && str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo) ? (string) ($v['id'] ?? '') : '',
+            $vs,
+        ))) ?: $todas;
+        $usadas = array_values(array_filter($origem, fn ($id) => in_array($id, $todas, true)));
+        $livres = array_values(array_diff($doIdioma, $usadas)) ?: $doIdioma;
+        $mapa = [];
+        $k = 0;
+        foreach ($origem as $id) {
+            if (in_array($id, $todas, true)) {
+                $mapa[$id] = $id;
+            } else {
+                $mapa[$id] = $livres[$k % count($livres)];
+                $k++;
+            }
+        }
+
+        return $mapa;
+    }
+
     public static function quality(?GenModel $gm, ?string $want): ?array
     {
         $qs = $gm?->capabilities[$gm->provider]['qualities'] ?? $gm?->capabilities['kie']['qualities'] ?? null;

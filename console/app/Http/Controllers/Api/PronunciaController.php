@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Profile;
 use App\Models\Pronuncia;
 use App\Models\Tenant;
+use App\Support\EngineClient;
 use App\Support\TextoFalado;
 use App\Support\VelocidadeNarracao;
 use Illuminate\Http\JsonResponse;
@@ -134,6 +135,133 @@ class PronunciaController extends Controller
         $res = TextoFalado::preparar($data['texto'], Pronuncia::dicionario($t->id, $perfil?->id), (string) ($data['lang'] ?? ($t->content_lang ?? 'pt-BR')));
 
         return response()->json(['ok' => true, 'falado' => $res['texto'], 'avisos' => $res['avisos'], 'segmentos' => $res['segmentos']]);
+    }
+
+    /**
+     * POST /api/pronuncias/testar-ab { palavra, fala?, variantes?: string[], profileId?, lang? }
+     * Gera até 3 áudios curtos de variantes fonéticas para o criador ouvir lado a lado e salvar
+     * a vencedora no dicionário em 1 clique.
+     */
+    public function testarAb(Request $r): JsonResponse
+    {
+        $data = $r->validate([
+            'palavra' => ['required', 'string', 'max:80'],
+            'fala' => ['nullable', 'string', 'max:160'],
+            'variantes' => ['nullable', 'array', 'max:3'],
+            'variantes.*' => ['string', 'max:160'],
+            'profileId' => ['nullable', 'integer'],
+            'lang' => ['nullable', 'string', 'max:10'],
+        ]);
+        $t = $this->tenant($r);
+        $this->perfil($r, $data['profileId'] ?? null);
+        $palavra = trim($data['palavra']);
+        if ($palavra === '') {
+            return response()->json(['ok' => false, 'error' => 'Informe a palavra para testar.'], 422);
+        }
+
+        $variantes = $this->montarVariantesAb(
+            $palavra,
+            isset($data['fala']) ? trim((string) $data['fala']) : null,
+            is_array($data['variantes'] ?? null) ? $data['variantes'] : [],
+        );
+
+        $voiceId = trim((string) ($t->voice_id ?? ''));
+        $lang = trim((string) ($data['lang'] ?? ($t->content_lang ?? 'pt-BR'))) ?: 'pt-BR';
+        $engine = EngineClient::make(25);
+
+        $opcoes = [];
+        foreach ($variantes as $var) {
+            try {
+                $res = $engine->post('/v1/tts', [
+                    'text' => $var,
+                    'voiceId' => $voiceId,
+                    'lang' => $lang,
+                ]);
+                if ($res->successful() && is_string($res->json('url')) && $res->json('url') !== '') {
+                    $opcoes[] = [
+                        'fala' => $var,
+                        'audioUrl' => (string) $res->json('url'),
+                    ];
+                } else {
+                    $opcoes[] = [
+                        'fala' => $var,
+                        'audioUrl' => null,
+                        'erro' => (string) ($res->json('error') ?? 'Falha ao sintetizar áudio.'),
+                    ];
+                }
+            } catch (\Throwable $e) {
+                $opcoes[] = [
+                    'fala' => $var,
+                    'audioUrl' => null,
+                    'erro' => 'Serviço de voz indisponível.',
+                ];
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'palavra' => $palavra,
+            'opcoes' => $opcoes,
+        ]);
+    }
+
+    /**
+     * Monta até 3 variantes distintas para o teste A/B de pronúncia.
+     *
+     * @param  array<int, string>  $custom
+     * @return array<int, string>
+     */
+    private function montarVariantesAb(string $palavra, ?string $fala, array $custom): array
+    {
+        $lista = [];
+        $add = static function (string $s) use (&$lista): void {
+            $t = trim(preg_replace('/\s+/u', ' ', $s) ?? '');
+            if ($t === '' || mb_strlen($t) > 160) {
+                return;
+            }
+            foreach ($lista as $ja) {
+                if (mb_strtolower($ja) === mb_strtolower($t)) {
+                    return;
+                }
+            }
+            $lista[] = $t;
+        };
+
+        foreach ($custom as $c) {
+            $add((string) $c);
+        }
+        if ($fala !== null && $fala !== '') {
+            $add($fala);
+        }
+        $add($palavra);
+
+        // Se for sigla (2-6 letras maiúsculas), sugere soletrado em PT-BR e hifenizado.
+        if (preg_match('/^[A-Z]{2,6}$/', $palavra) === 1) {
+            $mapa = [
+                'A' => 'á', 'B' => 'bê', 'C' => 'cê', 'D' => 'dê', 'E' => 'é',
+                'F' => 'éfe', 'G' => 'gê', 'H' => 'agá', 'I' => 'i', 'J' => 'jóta',
+                'K' => 'cá', 'L' => 'éle', 'M' => 'ême', 'N' => 'êne', 'O' => 'ó',
+                'P' => 'pê', 'Q' => 'quê', 'R' => 'érre', 'S' => 'ésse', 'T' => 'tê',
+                'U' => 'u', 'V' => 'vê', 'W' => 'dáblio', 'X' => 'xis', 'Y' => 'ípsilon', 'Z' => 'zê',
+            ];
+            $soletrado = implode(' ', array_map(static fn (string $ch): string => $mapa[$ch] ?? $ch, str_split($palavra)));
+            $add($soletrado);
+            $add(implode('-', str_split(mb_strtolower($palavra))));
+        } else {
+            // Variantes úteis para palavras estrangeiras ou nomes próprios:
+            // 1) versão em minúsculas (evita que TTS soletre por causa de maiúsculas)
+            // 2) versão com pausa curta por hífen entre blocos
+            $add(mb_strtolower($palavra));
+            if (! str_contains($palavra, ' ') && mb_strlen($palavra) >= 4) {
+                $meio = (int) floor(mb_strlen($palavra) / 2);
+                $add(mb_substr($palavra, 0, $meio).'-'.mb_substr($palavra, $meio));
+            }
+            if (count($lista) < 3) {
+                $add($palavra.'.');
+            }
+        }
+
+        return array_slice($lista, 0, 3);
     }
 
     /** PATCH /api/pronuncias/perfis/{id}/velocidade { curto?, longo? } — null volta ao padrão. */

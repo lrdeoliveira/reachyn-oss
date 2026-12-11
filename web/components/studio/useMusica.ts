@@ -9,6 +9,8 @@ export function useMusica(ctx: ContextoMidia) {
   const { draftId, media, setMedia, adotarDraft, setBusy, setMsg, intervalo, jobs } = ctx;
   const [musicPrompt, setMusicPrompt] = useState(""); // descrição da música (estilo/mood/tema)
   const [musicInstrumental, setMusicInstrumental] = useState(false); // sem vocais
+  // Duração da faixa em segundos (0 = inteira, ~3 min). O motor não aceita duração: o servidor corta com fade.
+  const [musicSeconds, setMusicSeconds] = useState(60);
   // Modelo da música: "" = padrão (nuvem). Os do ComfyUI (ex.: YuE2 no Colab) só aparecem com a
   // máquina ligada (2026-12-09); a lista é refeita quando uma máquina liga ou desliga.
   const [musicModel, setMusicModel] = useState("");
@@ -30,7 +32,7 @@ export function useMusica(ctx: ContextoMidia) {
     if (!musicPrompt.trim()) { setMsg("❌ Descreva a música (estilo, mood, tema)."); return; }
     setBusy("music"); setMsg(null);
     const before = media.length;
-    const r = await sfetch("/api/studio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, prompt: musicPrompt, instrumental: musicInstrumental, ...(musicModel ? { model: musicModel } : {}) }) });
+    const r = await sfetch("/api/studio/music", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, prompt: musicPrompt, instrumental: musicInstrumental, seconds: musicSeconds, ...(musicModel ? { model: musicModel } : {}) }) });
     const d = await r.json();
     if (!d.ok) { setBusy(null); return setMsg("❌ " + d.error); }
     setMsg("🎵 " + (d.message || "Gerando música… aparece na galeria em instantes."));
@@ -50,7 +52,7 @@ export function useMusica(ctx: ContextoMidia) {
     }, 8000, { jobId, onCancel: () => { encerrado = true; setBusy(null); setMsg("Tarefa cancelada."); } });
   }
 
-  return { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicModel, setMusicModel, musicasDisponiveis, gerarMusica };
+  return { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicSeconds, setMusicSeconds, musicModel, setMusicModel, musicasDisponiveis, gerarMusica };
 }
 
 export type Musica = ReturnType<typeof useMusica>;

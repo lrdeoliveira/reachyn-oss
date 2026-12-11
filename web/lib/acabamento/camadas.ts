@@ -30,12 +30,19 @@ const Y: Record<Posicao, number> = { cima: 0.16, meio: 0.5, baixo: 0.8 };
  * `maxPalavras`, em pausa longa na fala ou em fim de frase — legenda que atravessa a pausa fica
  * na tela dizendo o que ainda não foi falado.
  */
+// Palavra que não pode ficar sozinha no fim do bloco: símbolo de moeda ("R$" separado de "1.500")
+// e artigo/preposição curta ("COM" pendurado antes da quebra). Ela puxa a palavra seguinte.
+const PRESA_A_SEGUINTE = /^(?:[A-Z]{0,3}\$|€|£|a|o|e|as|os|um|uma|de|do|da|dos|das|em|no|na|nos|nas|com|por|pra|para|que|the|of|to|in|on|and|an)$/i;
+
 export function agrupar(palavras: Palavra[], maxPalavras = 4, pausa = 0.6): Palavra[][] {
   const blocos: Palavra[][] = [];
   let atual: Palavra[] = [];
   for (const p of palavras) {
     const anterior = atual[atual.length - 1];
-    if (anterior && (atual.length >= maxPalavras || p.inicio - anterior.fim > pausa || /[.!?…]$/.test(anterior.texto))) {
+    const cheio = atual.length >= maxPalavras;
+    // Bloco cheio terminando em palavra presa: aceita UMA a mais em vez de quebrar ali (sem pausa no meio).
+    const seguraMaisUma = cheio && atual.length === maxPalavras && PRESA_A_SEGUINTE.test(anterior?.texto ?? "") && p.inicio - anterior.fim <= pausa;
+    if (anterior && ((cheio && !seguraMaisUma) || p.inicio - anterior.fim > pausa || /[.!?…]$/.test(anterior.texto))) {
       blocos.push(atual);
       atual = [];
     }

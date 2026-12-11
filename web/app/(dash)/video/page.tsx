@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { MontadorClipes } from "@/components/video/MontadorClipes";
 import { ApresentadorStudio } from "@/components/video/ApresentadorStudio";
+import { TeleprompterStudio } from "@/components/video/TeleprompterStudio";
 import { Studio } from "@/components/Studio";
 import { AbasCriar, useAba, type Aba } from "@/components/AbasCriar";
 
@@ -13,12 +14,13 @@ import { AbasCriar, useAba, type Aba } from "@/components/AbasCriar";
 // foto (o antigo Motion) · Cortes (vídeo longo → cortes). Reorganizada em 2026-12-07
 // (docs/PROPOSTA-ABA-VIDEO.md): /escaleta, /roteiro, /personagens, /cenarios e /elementos agora
 // redirecionam para cá; /motion e /cortes já redirecionavam.
-type ModoVideo = "filme" | "montar" | "apresentador" | "rapido" | "motion" | "cortes";
+type ModoVideo = "filme" | "montar" | "gravar" | "apresentador" | "rapido" | "motion" | "cortes";
 const ABAS_VIDEO: Aba<ModoVideo>[] = [
   { id: "filme", rotulo: "Filme", dica: "Roteiro → storyboard → vídeo montado" },
   // Clipes feitos FORA (ex.: Google Flow) → filme com voz, legenda e trilha. Separado do Filme
   // para a tela não ter dois "Montar vídeo" fazendo coisas diferentes (pedido de 2026-12-08).
   { id: "montar", rotulo: "Montar clipes", dica: "Seus clipes prontos → um filme" },
+  { id: "gravar", rotulo: "Gravar aula", dica: "Câmera + slides com teleprompter invisível" },
   { id: "apresentador", rotulo: "Apresentador", dica: "Avatar ou foto falando com lip sync" },
   { id: "rapido", rotulo: "Clipe rápido", dica: "Texto ou imagem → um clipe" },
   { id: "motion", rotulo: "Animar foto", dica: "Dá movimento a uma imagem" },
@@ -38,6 +40,7 @@ export default function Page() {
       <AbasCriar abas={ABAS_VIDEO} aba={modo} onTrocar={trocar} />
       {modo === "filme" ? <VideoStudio />
         : modo === "montar" ? <MontadorClipes />
+        : modo === "gravar" ? <TeleprompterStudio />
         : modo === "apresentador" ? <ApresentadorStudio />
         : <Studio step="media" secao={modo === "rapido" ? "video" : modo} />}
     </>

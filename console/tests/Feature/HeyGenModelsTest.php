@@ -40,7 +40,8 @@ class HeyGenModelsTest extends TestCase
         $this->assertNotNull($videoModel);
         $this->assertSame('heygen', $videoModel->provider);
         $this->assertSame('heygen-video-1', $videoModel->provider_model_id);
-        $this->assertSame(30, $videoModel->cost_credits);
+        $this->assertSame(35, $videoModel->cost_credits); // 768p × 5 s (2026-12-11)
+        $this->assertSame(70, $videoModel->capabilities['heygen']['qualities'][0]['p10']);
         $this->assertTrue($videoModel->is_active);
         $this->assertTrue($videoModel->isClipCapable());
 
@@ -49,7 +50,7 @@ class HeyGenModelsTest extends TestCase
         $this->assertSame('heygen', $avatarModel->provider);
         $this->assertSame('heygen-avatar', $avatarModel->provider_model_id);
         $this->assertSame(60, $avatarModel->cost_credits);
-        $this->assertTrue($avatarModel->is_active);
+        $this->assertFalse($avatarModel->is_active); // substituído pelo Avatar 6 (2026-12-11)
         $this->assertTrue($avatarModel->isClipCapable());
     }
 

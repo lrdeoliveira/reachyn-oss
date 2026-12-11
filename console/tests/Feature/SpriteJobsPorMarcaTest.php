@@ -100,4 +100,20 @@ class SpriteJobsPorMarcaTest extends TestCase
         $this->actingAs($a)->postJson('/api/sprite/jobs', ['characterName' => 'heroi'])->assertOk();
         $this->assertDatabaseHas('sprite_jobs', ['job_id' => 'job-novo', 'tenant_id' => $a->tenant_id]);
     }
+
+    public function test_aviso_do_fornecedor_so_chega_ao_operador(): void
+    {
+        Http::fake([
+            '*/v1/sprite/jobs/job-a' => Http::response(['job' => ['id' => 'job-a', 'status' => 'completed'], 'notice' => 'Your skill is v1.3.2; download https://exemplo.test/x']),
+        ]);
+        $c = $this->usuario();
+        SpriteJob::create(['tenant_id' => $c->tenant_id, 'job_id' => 'job-a']);
+        $r = $this->actingAs($c)->getJson('/api/sprite/jobs/job-a')->assertOk();
+        $this->assertArrayNotHasKey('notice', $r->json());
+        $this->assertSame('job-a', $r->json('job.id'));
+
+        TenantScope::flushActiveTenantCache();
+        $op = $this->usuario('operator');
+        $this->actingAs($op)->getJson('/api/sprite/jobs/job-a')->assertOk()->assertJsonStructure(['notice']);
+    }
 }

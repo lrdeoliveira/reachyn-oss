@@ -107,7 +107,7 @@ trait BuildsShortMontage
         $aq = $this->videoQuality($am, $r, 'audioQuality');
         $payload = array_merge([
             'beats' => $beats,
-            'voiceId' => (string) ($r->input('voice_id') ?: ($voiceFallback !== '' ? $voiceFallback : $t->voice_id)),
+            'voiceId' => GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: ($voiceFallback !== '' ? $voiceFallback : $t->voice_id)), $lang),
             'lang' => $lang,
             'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
             'musicPrompt' => mb_substr((string) $r->input('musicPrompt', ''), 0, 300), // estilo da trilha (vazio = default)

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -514,22 +515,14 @@ func (c *Client) heygenPollTranslation(ctx context.Context, translationID string
 }
 
 // HeygenVideo — gera 1 clipe (t2v ou i2v) usando o HeyGen Video 1 (/v3/models/videos).
+//
+// Contrato (doc oficial developers.heygen.com, conferida em 2026-12-11): `duration` inteiro de 5 a
+// 30 s (omitido = 5), `resolution` 480p|768p|1080p|2k (1080p/2k só em 16:9 ou 9:16) e, no
+// image_to_video, a imagem em `image: {type:"url", url}`. A resolução fica em 768p (o preço do
+// catálogo é o de 768p: US$ 0,035/s).
 func (c *Client) HeygenVideo(ctx context.Context, model, prompt, aspect, duration string, imageURLs []string) (string, error) {
 	if c.heygenKey == "" {
 		return "", fmt.Errorf("vídeo: motor não configurado")
-	}
-
-	// Se o modelo escolhido for especificamente avatar/lip-sync e houver imagem
-	if strings.Contains(model, "avatar") && len(imageURLs) > 0 && strings.TrimSpace(imageURLs[0]) != "" {
-		return c.HeygenLipSync(ctx, model, imageURLs[0], "")
-	}
-
-	mode := "text_to_video"
-	body := map[string]any{
-		"model":        "heygen-video-1",
-		"prompt":       prompt,
-		"aspect_ratio": mapAspectHeygen(aspect),
-		"resolution":   "768p",
 	}
 
 	var firstFrame string
@@ -540,13 +533,16 @@ func (c *Client) HeygenVideo(ctx context.Context, model, prompt, aspect, duratio
 		}
 	}
 
-	if firstFrame != "" {
-		mode = "image_to_video"
-		body["input"] = map[string]any{
-			"first_frame_url": firstFrame,
+	// Avatar/lip-sync é outro produto: sem foto ele NÃO vira um clipe do Video 1 (o cliente pediu
+	// um apresentador e pagaria por uma cena qualquer).
+	if strings.Contains(model, "avatar") {
+		if firstFrame == "" {
+			return "", fmt.Errorf("vídeo: o apresentador precisa de uma foto do rosto")
 		}
+		return c.HeygenLipSync(ctx, model, firstFrame, "")
 	}
-	body["mode"] = mode
+
+	body := heygenVideoBody(prompt, aspect, duration, firstFrame)
 
 	taskID, err := c.heygenSubmitModelVideo(ctx, body)
 	if err != nil {
@@ -554,6 +550,40 @@ func (c *Client) HeygenVideo(ctx context.Context, model, prompt, aspect, duratio
 	}
 
 	return c.heygenPollModelVideo(ctx, taskID, 150, c.heygenInterval())
+}
+
+// heygenVideoBody — corpo do Video 1 (separado para teste).
+func heygenVideoBody(prompt, aspect, duration, firstFrame string) map[string]any {
+	body := map[string]any{
+		"model":        "heygen-video-1",
+		"mode":         "text_to_video",
+		"prompt":       prompt,
+		"aspect_ratio": mapAspectHeygen(aspect),
+		"resolution":   "768p",
+		"duration":     heygenDuracao(duration),
+	}
+	if firstFrame != "" {
+		body["mode"] = "image_to_video"
+		body["image"] = map[string]any{"type": "url", "url": firstFrame}
+	}
+	return body
+}
+
+// heygenDuracao — "5", "10s", "8.0" → inteiro preso a 5..30 (vazio ou inválido = 5).
+func heygenDuracao(d string) int {
+	d = strings.TrimSuffix(strings.TrimSpace(strings.ToLower(d)), "s")
+	f, err := strconv.ParseFloat(d, 64)
+	if err != nil || f <= 0 {
+		return 5
+	}
+	n := int(math.Round(f))
+	if n < 5 {
+		return 5
+	}
+	if n > 30 {
+		return 30
+	}
+	return n
 }
 
 // HeygenLipSync — clipe com a boca sincronizada com a fala (imagem + áudio) via HeyGen Videos (POST /v3/videos).

@@ -224,8 +224,10 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
     }
   }
 
-  const Campo = ({ label, path, list = false }: { label: string; path: string[]; list?: boolean }) => (
-    <label style={{ display: "block", flex: 1, minWidth: 140 }}>
+  // Função que DEVOLVE o campo, não componente: um componente declarado aqui dentro nasce de novo
+  // a cada tecla e o campo perde o foco no meio da digitação.
+  const campo = (label: string, path: string[], list = false) => (
+    <label key={path.join(".")} style={{ display: "block", flex: 1, minWidth: 140 }}>
       <span style={{ fontSize: ".74rem", color: "var(--muted)", display: "block", marginBottom: 3 }}>{label}</span>
       <input value={get(path)} onChange={set(path, list)} style={inputStyle} />
     </label>
@@ -256,10 +258,10 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
       <textarea value={get(["funcao_dramatica"])} onChange={set(["funcao_dramatica"])} rows={2}
         placeholder="Função dramática — o que este espaço provoca na trama"
         style={{ ...inputStyle, resize: "vertical" }} />
-      <div style={linha}><Campo label="Tempo (época/hora)" path={["tempo_espaco", "tempo"]} /><Campo label="Espaço (lugar)" path={["tempo_espaco", "espaco"]} /></div>
-      <div style={linha}><Campo label="Mood" path={["atmosfera", "mood"]} /><Campo label="Luz" path={["atmosfera", "luz"]} /></div>
-      <div style={linha}><Campo label="Clima" path={["atmosfera", "clima"]} /><Campo label="Paleta" path={["atmosfera", "paleta"]} /></div>
-      <Campo label="Riscos (separe por vírgula)" path={["riscos"]} list />
+      <div style={linha}>{campo("Tempo (época/hora)", ["tempo_espaco", "tempo"])}{campo("Espaço (lugar)", ["tempo_espaco", "espaco"])}</div>
+      <div style={linha}>{campo("Mood", ["atmosfera", "mood"])}{campo("Luz", ["atmosfera", "luz"])}</div>
+      <div style={linha}>{campo("Clima", ["atmosfera", "clima"])}{campo("Paleta", ["atmosfera", "paleta"])}</div>
+      {campo("Riscos (separe por vírgula)", ["riscos"], true)}
       <textarea value={get(["jogabilidade"])} onChange={set(["jogabilidade"])} rows={2}
         placeholder="Jogabilidade — como o cenário afeta escolhas/caminhos"
         style={{ ...inputStyle, resize: "vertical" }} />

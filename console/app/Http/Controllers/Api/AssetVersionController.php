@@ -103,7 +103,17 @@ class AssetVersionController extends Controller
         $file = $r->file('file');
         abort_unless(strtolower($file->getClientOriginalExtension()) === 'glb', 422, 'Envie um arquivo .glb.');
 
-        $dados = ['mesh_url' => StudioController::storeUploadedFile($file, 'glb', 'mesh')];
+        // Assinatura binária do GLB: extensão não prova nada (mesma régua do FBX abaixo).
+        $glb = (string) file_get_contents($file->getRealPath(), false, null, 0, 4);
+        abort_unless($glb === 'glTF', 422, 'O arquivo não é um GLB válido (esperado um .glb binário exportado do Blender, Motiva ou gerador 3D).');
+
+        // Malha nova e válida: o erro/aviso da rodada anterior (mesh_status/mesh_msg) deixa de valer
+        // — senão a tela mostra "a última geração falhou" ao lado de uma malha que funciona.
+        $dados = [
+            'mesh_url' => StudioController::storeUploadedFile($file, 'glb', 'mesh'),
+            'mesh_status' => null,
+            'mesh_msg' => null,
+        ];
 
         if ($fbx = $r->file('fbx')) {
             abort_unless(strtolower($fbx->getClientOriginalExtension()) === 'fbx', 422, 'O arquivo extra deve ser .fbx.');

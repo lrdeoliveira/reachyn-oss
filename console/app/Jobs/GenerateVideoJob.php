@@ -49,6 +49,54 @@ class GenerateVideoJob implements ShouldQueue
         public ?string $modelName = null,   // display_name do motor — vai pro item pra Galeria mostrar quem gerou
     ) {}
 
+    /**
+     * Corta o áudio na duração pedida (fade no fim) pelo ffmpeg-service. Qualquer falha devolve a
+     * URL original: melhor a faixa inteira do que perder uma geração paga.
+     */
+    public static function cortarAudio(string $url, int $segundos): string
+    {
+        try {
+            $res = \Illuminate\Support\Facades\Http::baseUrl(rtrim((string) config('services.ffmpeg.url'), '/'))
+                ->withHeaders(['X-Service-Token' => (string) config('services.ffmpeg.token')])
+                ->acceptJson()->timeout(240)
+                ->post('/trim-audio', ['url' => $url, 'seconds' => $segundos]);
+            $novo = $res->successful() ? trim((string) $res->json('url')) : '';
+            if ($novo === '') {
+                Log::warning('GenerateVideoJob: corte do áudio falhou', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 200)]);
+            }
+
+            return $novo !== '' ? $novo : $url;
+        } catch (\Throwable $e) {
+            Log::warning('GenerateVideoJob: corte do áudio lançou', ['error' => $e->getMessage()]);
+
+            return $url;
+        }
+    }
+
+    /**
+     * Acabamento do clipe no ffmpeg-service: títulos por código por cima (nítidos) e volume
+     * normalizado. Falhou = fica o clipe original (o vídeo pago não se perde), com aviso no log.
+     */
+    public static function acabarClipe(string $url, ?array $titulos): string
+    {
+        try {
+            $res = \Illuminate\Support\Facades\Http::baseUrl(rtrim((string) config('services.ffmpeg.url'), '/'))
+                ->withHeaders(['X-Service-Token' => (string) config('services.ffmpeg.token')])
+                ->acceptJson()->timeout(420)
+                ->post('/finish-clip', array_filter(['url' => $url, 'titulos' => $titulos]));
+            $novo = $res->successful() ? trim((string) $res->json('url')) : '';
+            if ($novo === '') {
+                Log::warning('GenerateVideoJob: acabamento do clipe falhou', ['status' => $res->status(), 'body' => mb_substr($res->body(), 0, 200)]);
+            }
+
+            return $novo !== '' ? $novo : $url;
+        } catch (\Throwable $e) {
+            Log::warning('GenerateVideoJob: acabamento do clipe lançou', ['error' => $e->getMessage()]);
+
+            return $url;
+        }
+    }
+
     public function handle(UsageService $usage): void
     {
         $d = Draft::find($this->draftId);
@@ -74,10 +122,25 @@ class GenerateVideoJob implements ShouldQueue
             $payload['imageUrl'] = $quadro;
         }
 
+        // Duração pedida da MÚSICA: o motor não aceita duração, então o corte é feito depois
+        // (fica fora do corpo mandado ao engine, igual ao `_quadro`).
+        $cortarEm = (int) ($payload['_max_seconds'] ?? 0);
+        unset($payload['_max_seconds']);
+        // Acabamento do clipe (Motion): títulos por código + volume. Fora do corpo do engine.
+        $acabar = is_array($payload['_acabar'] ?? null) ? $payload['_acabar'] : null;
+        unset($payload['_acabar']);
+
         $res = EngineClient::make(1200)
             ->post($this->endpoint, $payload);
 
         $url = $this->engineUrlOrRetry($res, 'GenerateVideoJob', ['draft' => $this->draftId]);
+        // Toda música passa pelo tratamento de volume (pico abaixo de 0 dB); com duração, corta.
+        if ($url !== '' && $this->mediaKind === 'audio') {
+            $url = self::cortarAudio($url, max(0, $cortarEm));
+        }
+        if ($url !== '' && $acabar !== null) {
+            $url = self::acabarClipe($url, is_array($acabar['titulos'] ?? null) ? $acabar['titulos'] : null);
+        }
         if ($url === '') {
             $this->recordFailure('Não foi possível gerar o vídeo. Seus créditos foram estornados.');
             $this->refund($usage);

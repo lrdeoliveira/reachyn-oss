@@ -13,6 +13,8 @@ export type DadosVoz = {
   limites: { min: number; max: number };
 };
 export type Previa = { falado: string; avisos: AvisoVoz[] };
+export type OpcaoPronunciaAb = { fala: string; audioUrl: string | null; erro?: string };
+export type ResultadoPronunciaAb = { ok: boolean; palavra: string; opcoes: OpcaoPronunciaAb[] };
 
 async function chamar<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await sfetch(`/api${path}`, init);
@@ -30,6 +32,11 @@ export const Voz = {
   apagar: (id: number) => chamar<{ ok: boolean }>(`/pronuncias/${id}`, { method: "DELETE" }),
   previa: (texto: string, profileId?: number | null, lang?: string) =>
     chamar<Previa>("/pronuncias/previa", { method: "POST", body: JSON.stringify({ texto, profileId: profileId ?? null, lang }) }),
+  testarAb: (palavra: string, fala?: string, profileId?: number | null, variantes?: string[]) =>
+    chamar<ResultadoPronunciaAb>("/pronuncias/testar-ab", {
+      method: "POST",
+      body: JSON.stringify({ palavra, fala: fala || undefined, profileId: profileId ?? null, variantes }),
+    }),
   velocidade: (profileId: number, dados: { curto?: number | null; longo?: number | null }) =>
     chamar<{ curto: number; longo: number }>(`/pronuncias/perfis/${profileId}/velocidade`, { method: "PATCH", body: JSON.stringify(dados) }),
 };

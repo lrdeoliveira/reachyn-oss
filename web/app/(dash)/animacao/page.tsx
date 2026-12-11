@@ -24,6 +24,7 @@ export default function AnimacaoPage() {
   const [sel, setSel] = useState<Item | null>(null);
   const [motiva, setMotiva] = useState(URL_PADRAO);
   const [subindo, setSubindo] = useState(false);
+  const [baixando, setBaixando] = useState(false);
 
   useEffect(() => { const u = localStorage.getItem(CHAVE_URL); if (u) setMotiva(u); }, []);
 
@@ -68,6 +69,29 @@ export default function AnimacaoPage() {
     }
   }
 
+  // Baixa pelo proxy autenticado do console (/api/mesh/{tipo}/{id}): o link direto do storage é de
+  // outro domínio, onde o atributo `download` é ignorado — e a extensão guardada pode não ser .glb.
+  async function baixar() {
+    if (!sel) return;
+    setBaixando(true);
+    try {
+      const r = await sfetch(`/api/mesh/${sel.tipo}/${sel.id}`);
+      if (!r.ok) return toast.err("Não foi possível baixar o modelo agora. Tente de novo.");
+      const url = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: "model/gltf-binary" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${sel.nome.replace(/[^\p{L}\p{N}_-]+/gu, "-") || "modelo"}.glb`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      toast.err("Não foi possível baixar o modelo agora. Tente de novo.");
+    } finally {
+      setBaixando(false);
+    }
+  }
+
   const passo = (n: number, titulo: string, filho: React.ReactNode) => (
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="body" style={{ gap: 10 }}>
@@ -101,7 +125,7 @@ export default function AnimacaoPage() {
                 style={{ background: "var(--bg2)", color: "var(--text)", border: "1px solid var(--line)", borderRadius: 8, padding: "9px 12px", fontSize: ".86rem" }}>
                 {itens.map((x) => <option key={`${x.tipo}:${x.id}`} value={`${x.tipo}:${x.id}`}>{x.nome}{x.tipo === "element" ? " (elemento)" : ""}</option>)}
               </select>
-              {sel && <a className="btn ok auto" href={sel.mesh} download={`${sel.nome}.glb`}>⬇️ Baixar .glb</a>}
+              {sel && <button type="button" className="btn ok auto" onClick={baixar} disabled={baixando}>{baixando ? "Baixando…" : "⬇️ Baixar .glb"}</button>}
             </div>
           ))}
 

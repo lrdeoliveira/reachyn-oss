@@ -421,8 +421,10 @@ func (s *Service) AssembleFilm(ctx context.Context, clipURLs []string, o media.F
 		return "", fmt.Errorf("filme: nenhum clipe pronto para montar")
 	}
 	o.Aspect = validVideoAspect(o.Aspect)
-	if o.Narration && strings.TrimSpace(o.Script) == "" {
-		return "", fmt.Errorf("filme: narração ligada sem roteiro (gere o plano com locução)")
+	if o.Narration && strings.TrimSpace(o.Script) == "" && !temFala(o.Scripts) {
+		// Erro de pedido, não de fornecedor: 422 sem nova tentativa. Como erro comum virava 502
+		// "a IA está indisponível" e o worker tentava 3 vezes uma montagem que nunca ia sair.
+		return "", gerr.Configf("filme: narração ligada sem roteiro (gere o plano com locução)")
 	}
 	if o.Narration && o.VoiceID == "" {
 		o.VoiceID = defaultVoice
@@ -432,6 +434,18 @@ func (s *Service) AssembleFilm(ctx context.Context, clipURLs []string, o media.F
 		return "", err
 	}
 	return s.media.Persist(ctx, url, "short", "mp4"), nil
+}
+
+// temFala diz se há ao menos uma locução por cena. O console manda a narração do filme em
+// `Scripts` (uma fala por clipe) e deixa `Script` vazio: a guarda antiga só olhava `Script` e
+// recusava TODA montagem com narração (Filme e Montar clipes, 2026-12-11).
+func temFala(scripts []string) bool {
+	for _, s := range scripts {
+		if strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // VideoLastFrame — extrai o ÚLTIMO frame de um clipe (ffmpeg-service /last-frame) → JPG

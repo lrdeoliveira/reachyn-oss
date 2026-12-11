@@ -77,11 +77,12 @@ func main() {
 				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken). // narração via CLI no host (mesmo sidecar de imagem/vídeo)
 				WithCliBridgeMac(cfg.CliBridgeMacURL, cfg.CliBridgeMacToken).
 				WithMinimax(semMinimax, k.MinimaxBaseURL).    // 🔁 reserva de voz do PREVIEW (ver SynthesizeSpeech)
-				WithGoogle(genkeys.Or(k.Google, cfg.Google)), // 🎙️ Google Gemini TTS (baixo custo / documentários)
+				WithGoogle(genkeys.Or(k.Google, cfg.Google)). // 🎙️ Google Gemini TTS (baixo custo / documentários)
+				WithHeygen(genkeys.Or(k.Heygen, cfg.Heygen)), // 🎙️ HeyGen Voice 1 (mesma chave do avatar)
 			music.New(semMinimax, k.MinimaxBaseURL).
 				WithComfy(cfg.ComfyURL).                             // 🎵 música local gratuita (YuE2 3B INT8) via ComfyUI
 				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken). // 🎵 música pela assinatura do mmx (sem música desde o mmx 1.0.31)
-				WithKie(genkeys.Or(k.Kie, cfg.Kie)),                 // 🎵 música na nuvem pelo KIE (2026-12-08)
+				WithGoogle(genkeys.Or(k.Google, cfg.Google)),       // 🎵 música na nuvem pelo Lyria (2026-12-11; o KIE saiu da música)
 			media.New(cfg.FFmpegURL, cfg.FFmpegToken),
 			motion.New(cfg.RunningHub),                                                   // motion transfer via RunningHub (workflow curado; chave via env)
 			mesh.New(cfg.ComfyURL).WithMLX(cfg.MLX3DURL).WithNuvem(cfg.Tripo, cfg.Meshy), // 🧊 malha 3D: ComfyUI (Hunyuan3D) ou sidecar MLX opcional (MLX_3D_URL)

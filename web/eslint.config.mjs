@@ -20,7 +20,17 @@ const eslintConfig = defineConfig([
       // de reprovar código que só tem essa forma por causa de onde o tenant mora. Revisitar se
       // o tenant migrar para cookie.
       "react-hooks/set-state-in-effect": "warn",
+      // `ref.current = valor` no corpo do componente é o idioma "última versão da função" usado
+      // de propósito em Modal, usePolling, useRedeDeProtecao e jobs: o efeito lê a ref e por isso
+      // não precisa refazer a cada render do pai (era o que roubava o foco de quem digitava).
+      // A regra é do React Compiler, que este projeto não liga. Fica em `warn` para aparecer.
+      "react-hooks/refs": "warn",
     },
+  },
+  {
+    // No Playwright, `use` é o parâmetro das fixtures, não o hook do React.
+    files: ["e2e/**"],
+    rules: { "react-hooks/rules-of-hooks": "off" },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([

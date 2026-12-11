@@ -9,10 +9,31 @@
 //     Custa uma narração (a mesma rota das amostras do roteiro, /api/studio/voice-samples).
 // Em português, "" = a voz da conta (como sempre foi). Em inglês a voz da conta (que fala PT) não
 // serve: o seletor já escolhe a primeira voz de inglês.
+// 🎛️ MODELO DA VOZ junto do narrador (2026-12-11, "a narração precisamos poder escolher em qualquer
+// lugar"): toda tela com narrador escolhe também o modelo. Modelo com vozes próprias (HeyGen Voice)
+// troca a lista pelas vozes dele, sem "Padrão da conta" (a voz da conta não existe lá).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic, Play, Square, Volume2 } from "lucide-react";
 import { sfetch } from "@/lib/api";
 import { Campo, GRADE, SEL } from "@/components/ui/Etapas";
+import { EVENTO_MODELO, Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
+
+const soNarracao = (m: ModeloInfo) => !m.subtype || m.subtype === "text_to_speech";
+
+/** O modelo de voz escolhido agora, acompanhando as trocas feitas em qualquer seletor da página. */
+export function useModeloVoz(): string {
+  const [modelo, setModelo] = useState("");
+  useEffect(() => {
+    setModelo(modeloEscolhido("audio"));
+    const ouvir = (e: Event) => {
+      const d = (e as CustomEvent<{ kind: string; comRef: boolean; slug: string }>).detail;
+      if (d?.kind === "audio" && !d.comRef) setModelo(d.slug);
+    };
+    window.addEventListener(EVENTO_MODELO, ouvir);
+    return () => window.removeEventListener(EVENTO_MODELO, ouvir);
+  }, []);
+  return modelo;
+}
 
 export type VozNarrador = { id: string; name: string; gender?: string; accent?: string; language?: string; preview_url?: string };
 
@@ -21,7 +42,7 @@ const rotulo = (v: VozNarrador) => {
   return extra ? `${v.name} (${extra})` : v.name;
 };
 
-export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra, antes, acoes }: {
+export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra, antes, acoes, semModelo = false }: {
   lang: string;
   value: string;
   onChange: (id: string) => void;
@@ -34,9 +55,14 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
   antes?: ReactNode;
   /** Ações a mais na fila de botões, depois de ouvir (ex.: clonar a voz). */
   acoes?: ReactNode;
+  /** A tela já mostra o seletor de modelo de voz em outro lugar (ex.: Narração avulsa). */
+  semModelo?: boolean;
 }) {
   const ingles = lang.startsWith("en");
+  const modelo = useModeloVoz();
   const [vozes, setVozes] = useState<VozNarrador[]>([]);
+  // true = a lista é do próprio modelo (HeyGen Voice): a voz da conta não vale aqui.
+  const [propria, setPropria] = useState(false);
   const [vozConta, setVozConta] = useState("");
   const [tocando, setTocando] = useState<"" | "amostra" | "texto">("");
   const [gerando, setGerando] = useState(false);
@@ -45,26 +71,34 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
 
   useEffect(() => {
     let vivo = true;
-    sfetch(`/api/studio/voices?lang=${ingles ? "en-US" : "pt-BR"}`).then((r) => r.json())
-      .then((d) => { if (vivo && d?.ok && Array.isArray(d.voices)) setVozes(d.voices as VozNarrador[]); })
+    const q = new URLSearchParams({ lang: ingles ? "en-US" : "pt-BR" });
+    if (modelo) q.set("audioModel", modelo);
+    sfetch(`/api/studio/voices?${q}`).then((r) => r.json())
+      .then((d) => {
+        if (!vivo || !d?.ok || !Array.isArray(d.voices)) return;
+        setVozes(d.voices as VozNarrador[]);
+        setPropria(Boolean(d.own));
+      })
       .catch(() => {});
     return () => { vivo = false; };
-  }, [ingles]);
+  }, [ingles, modelo]);
   useEffect(() => {
     sfetch("/api/usage").then((r) => r.json()).then((d) => { if (d?.ok) setVozConta(String(d.voice_id ?? "")); }).catch(() => {});
   }, []);
 
-  // Em inglês, a voz escolhida tem de ser uma voz de inglês: senão, a primeira da lista.
+  // Em inglês (ou com vozes próprias do modelo), a voz escolhida tem de estar na lista: senão, a
+  // primeira. Em português com a lista da conta, voz desconhecida volta para a da conta ("").
+  const exigeDaLista = ingles || propria;
   useEffect(() => {
     if (!vozes.length) return;
     const naLista = vozes.some((v) => v.id === value);
-    if (ingles && !naLista) onChange(vozes[0].id);
-    if (!ingles && value && !naLista && value !== vozConta && value !== extra?.id) onChange("");
-  }, [ingles, vozes, value, vozConta, onChange, extra?.id]);
+    if (exigeDaLista && !naLista) onChange(vozes[0].id);
+    if (!exigeDaLista && value && !naLista && value !== vozConta && value !== extra?.id) onChange("");
+  }, [exigeDaLista, vozes, value, vozConta, onChange, extra?.id]);
 
   useEffect(() => () => { audio.current?.pause(); }, []);
 
-  const efetiva = value || (ingles ? "" : vozConta);
+  const efetiva = value || (exigeDaLista ? "" : vozConta);
   const atual = vozes.find((v) => v.id === efetiva);
 
   function parar() {
@@ -87,7 +121,7 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
     try {
       const r = await sfetch("/api/studio/voice-samples", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: texto, voice_ids: [efetiva], lang: ingles ? "en-US" : "pt-BR" }),
+        body: JSON.stringify({ text: texto, voice_ids: [efetiva], lang: ingles ? "en-US" : "pt-BR", ...(modelo ? { audioModel: modelo } : {}) }),
       });
       const d = await r.json();
       const url = d?.samples?.[0]?.url as string | undefined;
@@ -101,20 +135,21 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
   // UMA fila de ações. Antes o bloco era uma coluna solta no meio de uma fila alinhada pela base:
   // o Idioma descia para a altura dos botões e o conjunto ficava torto.
   const temVozes = vozes.length > 0;
-  if (!temVozes && !antes && !acoes) return null;
+  if (!temVozes && !antes && !acoes && semModelo) return null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={GRADE}>
         {antes}
+        {!semModelo && <Modelo kind="audio" filtro={soNarracao} cheio disabled={disabled} title="Modelo da voz: vale para esta narração e para as próximas telas" />}
         {temVozes && (
           <Campo icone={Mic} rotulo={`Narrador · ${ingles ? "inglês" : "português"}`} largo>
             <select value={value} onChange={(e) => { parar(); onChange(e.target.value); }} disabled={disabled} style={SEL}
               title="Quem narra a peça. A lista segue o idioma escolhido.">
-              {!ingles && (
+              {!exigeDaLista && (
                 <option value="">Padrão da conta{(() => { const v = vozes.find((x) => x.id === vozConta); return v ? ` — ${v.name}` : ""; })()}</option>
               )}
-              {vozes.filter((v) => ingles || v.id !== vozConta).map((v) => <option key={v.id} value={v.id}>{rotulo(v)}</option>)}
-              {!ingles && extra && extra.id !== vozConta && !vozes.some((v) => v.id === extra.id) && <option value={extra.id}>{extra.name}</option>}
+              {vozes.filter((v) => exigeDaLista || v.id !== vozConta).map((v) => <option key={v.id} value={v.id}>{rotulo(v)}</option>)}
+              {!exigeDaLista && extra && extra.id !== vozConta && !vozes.some((v) => v.id === extra.id) && <option value={extra.id}>{extra.name}</option>}
             </select>
           </Campo>
         )}

@@ -12,7 +12,7 @@
 
 /** [slug, rótulo no seletor, quando usar]. Só duas nesta versão — cobrem a maioria dos casos. */
 export const MOTION_STRUCTURES: [string, string, string][] = [
-  ["camadas", "🧱 Monta em camadas", "Processo, jornada, “como funciona”, passo a passo."],
+  ["camadas", "🧱 Ganha vida em camadas", "Os elementos da tela se mexem no lugar, um de cada vez. Processo, jornada, “como funciona”."],
   ["cartelas", "🃏 Cartelas de texto", "Frases curtas em sequência: manifesto, “3 motivos”."],
 ];
 
@@ -30,7 +30,7 @@ export const parseFrases = (texto: string): string[] =>
  * composição PARADA e completa (todos os elementos já dentro), porque é isso que o i2v precisa:
  * um quadro para desmontar. Pedir "animação" aqui devolveria um frame de vídeo borrado.
  */
-export function telaEstaticaPrompt(descricao: string, estrutura: string, frases: string[]): string {
+export function telaEstaticaPrompt(descricao: string, estrutura: string, frases: string[], semTexto = false): string {
   const base = descricao.trim();
   if (estrutura === "cartelas") {
     const primeira = frases[0] || base;
@@ -48,5 +48,12 @@ export function telaEstaticaPrompt(descricao: string, estrutura: string, frases:
     "(marks, arrows, underlines, textures) on top. Elements are laid out as separate,",
     "non-overlapping layers with generous negative space, so they can later be revealed one",
     "at a time. Flat, graphic, no camera depth of field — a still frame, not a video still.",
+    // Com "Texto na tela", o texto entra por código por cima do clipe (nítido); letra desenhada
+    // pela IA aqui seria redesenhada pelo modelo de vídeo e brigaria com o título (2026-12-11).
+    ...(semTexto ? ["Draw NO text, letters, numbers or words anywhere in the frame, and keep the lower third calm and uncluttered: a title will be added on top later."] : []),
   ].join(" ");
 }
+
+/** Linhas do "Texto na tela" do Motion: 1ª = título, 2ª = apoio. Vazias saem. */
+export const linhasDoTitulo = (texto: string): string[] =>
+  texto.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 2).map((l) => l.slice(0, 90));

@@ -82,15 +82,20 @@ class CurrentModelsSeeder extends Seeder
             [
                 'slug' => 'vid-heygen-video', 'display_name' => 'HeyGen Video 1 (Cena · Fotorrealismo)', 'kind' => 'video',
                 'subtype' => 'image_to_video', 'provider' => 'heygen', 'provider_model_id' => 'heygen-video-1',
-                'cost_credits' => 30, 'cost_basis_micro' => 150000,
+                // 768p a US$ 0,035/s (tabela oficial, 2026-12-11): 5 s = 35 créditos, 10 s = 70.
+                'cost_credits' => 35, 'cost_basis_micro' => 175000,
                 'capabilities' => [
                     'task_types' => ['Text to Video', 'Image to Video'],
                     'durations' => [5, 10],
                     'aspect_ratios' => ['16:9', '9:16'],
-                    'resolutions' => ['768p', '480p', '2k'],
+                    'resolutions' => ['768p'],
                     'upstream' => 'HeyGen',
                     'refs' => true,
                     'refs_max' => 1,
+                    'heygen' => [
+                        'qualities' => [['key' => '768p', 'label' => '768p', 'extra' => new \stdClass, 'p5' => 35, 'p10' => 70]],
+                        'default_quality' => '768p',
+                    ],
                 ],
                 'is_active' => true, 'sort_order' => 15, 'min_plan' => null,
             ],
@@ -104,7 +109,8 @@ class CurrentModelsSeeder extends Seeder
                     'refs' => true,
                     'refs_max' => 1,
                 ],
-                'is_active' => true, 'sort_order' => 6, 'min_plan' => null,
+                // Substituído pelo Avatar 6 (2026-12-11): fica cadastrado, mas desligado.
+                'is_active' => false, 'sort_order' => 6, 'min_plan' => null,
             ],
             // Modelos KIE.ai (Vídeo & Lip Sync)
             [

@@ -98,10 +98,10 @@ type TextResult struct {
 
 func (s *Service) Image() *image.Client { return s.image }
 
-// GenerateMusic — gera UMA faixa (local YuE2, KIE ou MiniMax, nessa ordem) e persiste no S3 (URL durável). instrumental=
-// true → sem vocais; senão lyrics não-vazio canta a letra dada (tags [Verse]/[Chorus]), vazio = a IA
-// escreve a letra do prompt. model vazio = music-2.6-free (grátis). White-label: o erro não cita o provedor.
-func (s *Service) GenerateMusic(ctx context.Context, model, prompt, lyrics string, instrumental bool) (string, error) {
+// GenerateMusic — gera UMA faixa e persiste no S3 (URL durável). Ordem: ComfyUI local quando
+// escolhido → Lyria (padrão). instrumental=true → sem vocais; lyrics não-vazio canta a letra dada.
+// segundos > 0 vai ao modelo como duração sugerida. White-label: o erro não cita o provedor.
+func (s *Service) GenerateMusic(ctx context.Context, model, prompt, lyrics string, instrumental bool, segundos int) (string, error) {
 	// Modelo do ComfyUI (COMFY_URL) quando configurado; senão o caminho padrão.
 	mc, base, aerr := s.music.ComfyAlvo(strings.TrimSpace(model))
 	if aerr != nil {
@@ -119,22 +119,14 @@ func (s *Service) GenerateMusic(ctx context.Context, model, prompt, lyrics strin
 		}
 		return s.media.PersistBytes(ctx, data, "audio", "mp3")
 	}
-	// KIE (2026-12-08): a MiniMax fechou a API de música para contas novas e o mmx não tem mais
-	// música. Com a chave do KIE, a faixa sai por lá.
-	if s.music.PelaKie() {
-		url, err := s.music.KieMusic(ctx, base, prompt, lyrics, instrumental)
-		if err != nil {
-			return "", err
-		}
-		return s.media.Persist(ctx, url, "audio", "mp3"), nil
+	if !s.music.TemLyria() {
+		return "", gerr.Configf("música indisponível: o serviço de música não está configurado")
 	}
-	// Sem KIE não há música por aqui: a conta MiniMax (ponte e API) saiu do Reachyn em
-	// 2026-12-09, e o cliente abaixo fica sem chave (ver main.go) e devolve erro de configuração.
-	url, err := s.music.Generate(ctx, base, prompt, lyrics, instrumental)
+	data, err := s.music.LyriaMusic(ctx, base, prompt, lyrics, instrumental, segundos)
 	if err != nil {
 		return "", err
 	}
-	return s.media.Persist(ctx, url, "audio", "mp3"), nil
+	return s.media.PersistBytes(ctx, data, "audio", "mp3")
 }
 
 // antiInjectionRule — instrução anti prompt-injection indireta (AUD-009). Anexada ao
@@ -487,8 +479,8 @@ func stripVisualScene(brief string) string {
 }
 
 var platGuide = map[string]string{
-	"linkedin":       "LinkedIn: ~700 palavras, tom profissional, hook forte na 1ª linha, uma frase por linha, CTA no fim.",
-	"instagram":      "Instagram: legenda mais longa, que complementa o vídeo em vez de repetir a fala. Hashtags do nicho no fim. Um único convite, suave: o link está na bio. Não copie a legenda do TikTok e não use marca d'água de outra rede.",
+	"linkedin":       "LinkedIn: até ~1.300 caracteres, tom profissional, hook forte na 1ª linha, uma frase por linha, no máximo 5 itens de lista, CTA no fim e 3 a 5 hashtags do nicho na última linha.",
+	"instagram":      "Instagram: legenda mais longa, que complementa a mídia em vez de repetir o que já está nela. Hashtags do nicho no fim. Um único convite no fim, suave (comentar, salvar ou compartilhar). Não copie a legenda do TikTok e não use marca d'água de outra rede.",
 	"facebook":       "Facebook: conversacional, médio, 1 CTA.",
 	"tiktok":         "TikTok: a 1ª LINHA é a palavra-chave de busca mais o gancho, e DEVE funcionar sozinha com NO MÁXIMO 90 caracteres (em posts de foto o TikTok usa a 1ª linha como título e corta acima disso). O resto é direto. Hashtags só a partir da 2ª linha. Não copie a legenda do Instagram. Sem marca d'água de outra rede.",
 	"threads":        "Threads: curto, direto, máx ~480 caracteres.",
@@ -781,6 +773,12 @@ func (s *Service) GenerateText(ctx context.Context, keyword, brief, facts, visua
 			"<<<FONTE_EXTERNA_NAO_CONFIAVEL id=midia>>>\n" + clip(v, 3000) + "\n<<<FIM_FONTE>>>" +
 			"\n\nREGRA: o post é sobre ESTA mídia. Fale do que está nela; não descreva cena diferente, " +
 			"não invente elemento que não foi citado acima e não escreva como se a mídia não existisse."
+	} else {
+		// Sem mídia conhecida o post não pode falar de vídeo, link ou bio que não existem: o texto
+		// do Instagram dizia "complementa o vídeo" e "o link está na bio" num post só de texto
+		// (geral de 2026-12-11).
+		user += "\n\nREGRA: não há vídeo nem link neste post. Não mencione vídeo, roteiro em vídeo, " +
+			"link, \"link na bio\" nem material que não está aqui."
 	}
 
 	// Ordem principal→reserva da gen_lines.text (default minimax→ollama). O fallback é acionado

@@ -120,7 +120,11 @@ func tripoGerar(ctx context.Context, chave, imageURL string) (string, error) {
 		return "", err
 	}
 	if criado.Code != 0 || criado.Data.TaskID == "" {
-		return "", fmt.Errorf("malha 3D (Tripo): pedido recusado (code %d: %s)", criado.Code, criado.Message)
+		e := fmt.Errorf("malha 3D (Tripo): pedido recusado (code %d: %s)", criado.Code, criado.Message)
+		if gerr.IsQuotaBody(0, criado.Message) {
+			return "", gerr.WrapQuota(e)
+		}
+		return "", e
 	}
 	log.Printf("malha: Tripo tarefa %s criada", criado.Data.TaskID)
 	for {
@@ -211,9 +215,9 @@ func meshyGerar(ctx context.Context, chave, imageURL string) (string, error) {
 
 // ---------------------------------------------------------------- HTTP comum
 
-// nuvemJSON — requisição autenticada com Bearer (chave só no header, nunca na URL). 401/403 e
-// 402 viram erro de CONFIGURAÇÃO/COTA com a mensagem do provedor: retentar não resolve chave
-// errada nem conta sem crédito, e a borda preserva essas mensagens para quem está na tela.
+// nuvemJSON — requisição autenticada com Bearer (chave só no header, nunca na URL). 402/saldo
+// viram erro de COTA e 401/403 de CONFIGURAÇÃO: retentar não resolve chave errada nem conta sem
+// crédito. O texto do provedor vai só para o log (white-label).
 func nuvemJSON(ctx context.Context, metodo, url, chave string, corpo, saida any, nome string) error {
 	var leitor io.Reader
 	if corpo != nil {
@@ -237,11 +241,16 @@ func nuvemJSON(ctx context.Context, metodo, url, chave string, corpo, saida any,
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// Saldo/cota ANTES do ramo de chave: a Tripo responde 403 (code 2010, "Insufficient balance")
+	// para conta sem crédito, e tratar isso como "chave recusada" mandava o suporte caçar a chave
+	// errada. O detalhe (com nome do provedor, JSON e request_id) fica no log via Unwrap/Detail;
+	// o cliente só recebe a classe (Quota → 402 genérico na borda).
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return gerr.Configf("malha 3D (%s): chave recusada (HTTP %d): %s", nome, resp.StatusCode, resumo(b))
 	case resp.StatusCode == http.StatusPaymentRequired || gerr.IsQuotaBody(resp.StatusCode, string(b)):
-		return gerr.Quotaf("malha 3D (%s): sem crédito ou plano sem API (HTTP %d): %s", nome, resp.StatusCode, resumo(b))
+		return gerr.WrapQuota(fmt.Errorf("malha 3D (%s): sem crédito ou plano sem API (HTTP %d): %s", nome, resp.StatusCode, resumo(b)))
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return gerr.WrapConfig("o serviço de 3D na nuvem recusou o acesso — avise o suporte",
+			fmt.Errorf("malha 3D (%s): chave recusada (HTTP %d): %s", nome, resp.StatusCode, resumo(b)))
 	case resp.StatusCode >= 400:
 		return fmt.Errorf("malha 3D (%s): HTTP %d: %s", nome, resp.StatusCode, resumo(b))
 	}

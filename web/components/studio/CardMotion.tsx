@@ -5,14 +5,14 @@
 // depois de aprovado é que ele vira clipe. Animar de texto puro devolve movimento
 // genérico; animar de um quadro aprovado devolve a peça do usuário se mexendo.
 
-import { useState } from "react";
-import { Brush, Clapperboard, Clock, Cpu, ImagePlus, PenLine, Ratio, Shapes } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Brush, Clapperboard, Clock, Cpu, ImagePlus, PenLine, Ratio, Shapes, Type } from "lucide-react";
 import { SeletorModeloImagem } from "@/components/SeletorModeloImagem";
 import { EscolherImagem } from "@/components/EscolherImagem";
 import { Campo, Etapa, GRADE, ICONE_CARD, SEL, INP } from "@/components/ui/Etapas";
 import { sfetch } from "@/lib/api";
 import { IMAGE_STYLES as STYLES } from "@/lib/imageStyles";
-import { MOTION_STRUCTURES, MOTION_DUR_MIN, MOTION_DUR_MAX, parseFrases, telaEstaticaPrompt } from "@/lib/motion";
+import { MOTION_STRUCTURES, linhasDoTitulo, parseFrases, telaEstaticaPrompt } from "@/lib/motion";
 import { rotuloModelo } from "@/lib/motor";
 import { emOrdem } from "@/lib/ordem";
 import { CARD as card, type ContextoMidia } from "./tipos";
@@ -21,6 +21,10 @@ import type { ModelosDeMidia } from "./useModelosDeMidia";
 export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia; modelos: ModelosDeMidia; busy: string | null; anyBusy: boolean }) {
   const { draftId, media, setMedia, mediaNets, adotarDraft, setBusy, setMsg, intervalo, jobs } = ctx;
   const { imageModels, imageModel, setImageModel, imageQuality, videoModels, videoModel, setVideoModel, videoQuality } = modelos;
+  // Só animam uma tela os modelos de imagem→vídeo de clipe. Avatar de apresentador (fala sincronizada)
+  // e prévias de 3 s não servem para o Motion, que monta clipes de 6 ou 10 s (geral de 2026-12-11).
+  const animaveis = videoModels.filter((m) => !/heygen|avatar/i.test(m.slug) && !/\b3 s\b/i.test(m.display_name));
+  const modeloAnimacao = animaveis.some((m) => m.slug === videoModel) ? videoModel : "";
   // 🎞️ MOTION — o card gera uma TELA ESTÁTICA, o usuário APROVA, e só então o clipe é enfileirado.
   // `motionTela` é o quadro pendente de aprovação: enquanto ele existe, o card mostra
   // "Aprovar e animar" / "Refazer". Refazer só descarta a tela — não cobra vídeo.
@@ -30,6 +34,23 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
   // 2 ou mais, dá pra juntar tudo num vídeo só. Antes o motion parava numa peça de 4-15s e montar
   // uma sequência exigia baixar cada clipe e abrir um editor fora.
   const [motionClipes, setMotionClipes] = useState<string[]>([]);
+  // A sequência sobrevive a recarregar a página: antes ela vivia só na memória da tela, e quem
+  // recarregava no meio perdia a fila e não conseguia mais juntar (os clipes ficavam soltos na galeria).
+  const chaveClipes = draftId ? `reachyn.motion.clipes.${draftId}` : null;
+  useEffect(() => {
+    if (!chaveClipes) return;
+    try {
+      const salvos = JSON.parse(localStorage.getItem(chaveClipes) || "[]");
+      if (Array.isArray(salvos) && salvos.length) setMotionClipes((atual) => (atual.length ? atual : salvos.filter((u) => typeof u === "string")));
+    } catch { /* sem storage: a fila vale só nesta visita */ }
+  }, [chaveClipes]);
+  useEffect(() => {
+    if (!chaveClipes) return;
+    try {
+      if (motionClipes.length) localStorage.setItem(chaveClipes, JSON.stringify(motionClipes));
+      else localStorage.removeItem(chaveClipes);
+    } catch { /* idem */ }
+  }, [chaveClipes, motionClipes]);
   const [motionBase, setMotionBase] = useState("");
   // Fila de imagens do Motion (2026-12-10): a 1ª vira a tela na hora; as outras esperam e abrem
   // sozinhas depois que a tela atual é aprovada. Cada uma vira um clipe; "Juntar" monta a peça.
@@ -39,8 +60,13 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
   const [motionStruct, setMotionStruct] = useState("camadas");
   const [motionStyle, setMotionStyle] = useState("colagem"); // técnica: a colagem é a linguagem web-doc
   const [motionAspect, setMotionAspect] = useState("9:16");
-  const [motionSecs, setMotionSecs] = useState(8);
+  const [motionSecs, setMotionSecs] = useState(6); // o motor entrega 6 ou 10 s (MotionPrompt::clipe)
   const [motionLines, setMotionLines] = useState(""); // uma frase por linha (estrutura cartelas)
+  // TEXTO NA TELA por código (2026-12-11): desenhado por cima do clipe, sempre nítido. A IA não
+  // escreve letra na tela nem na animação. 1ª linha = título, 2ª = apoio.
+  const [motionTitulo, setMotionTitulo] = useState("");
+  const [motionTituloPos, setMotionTituloPos] = useState<"baixo" | "meio" | "cima">("baixo");
+  const titulos = linhasDoTitulo(motionTitulo);
   const [motionTela, setMotionTela] = useState<string | null>(null);
   // 🎞️ MOTION — passo 1: a TELA ESTÁTICA. Passa pela MESMA rota do card de Imagem (kind:"image"),
   // com o mesmo tratamento de técnica e formato: a peça cai na galeria como qualquer imagem e,
@@ -60,7 +86,7 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
     setBusy("motion-tela"); setMsg(null); setMotionTela(null);
     const before = media.length;
     const body: Record<string, unknown> = {
-      draftId, kind: "image", prompt: telaEstaticaPrompt(motionDesc, motionStruct, frases),
+      draftId, kind: "image", prompt: telaEstaticaPrompt(motionDesc, motionStruct, frases, titulos.length > 0),
       aspect: motionAspect, style: motionStyle, platforms: mediaNets,
       model: imageModel || undefined, quality: imageQuality || undefined,
     };
@@ -108,11 +134,14 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
       body: JSON.stringify({
         draftId, imageUrl: motionTela, structure: motionStruct, style: motionStyle,
         aspect: motionAspect, seconds: motionSecs, lines: parseFrases(motionLines),
-        model: videoModel || undefined, quality: videoQuality || undefined, platforms: mediaNets,
+        model: modeloAnimacao || undefined, quality: videoQuality || undefined, platforms: mediaNets,
         description: motionDesc,
+        // Imagem trazida (foto, slide pronto): o servidor anima no lugar, sem a trava da técnica.
+        ownImage: !!motionBase && motionTela === motionBase,
+        ...(titulos.length ? { titulos: { linhas: titulos, posicao: motionTituloPos } } : {}),
       }),
     });
-    const d = await r.json();
+    const d = await r.json().catch(() => ({ ok: false, error: "O servidor não respondeu. Tente de novo." }));
     if (!d.ok) { setBusy(null); return setMsg("❌ " + d.error); }
     // Aprovada: sai do gate. Se há imagem na fila, ela já vira a próxima tela a aprovar.
     if (motionFila.length) {
@@ -130,6 +159,12 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
       if (encerrado) return;
       if (rr?.ok) {
         setMedia(rr.draft.media || []);
+        // Falha do clipe: o servidor já informa o motivo. Antes a tela só olhava se a galeria
+        // crescia e ficava em "Animando…" por 18 minutos sem dizer que tinha dado errado.
+        if (rr.draft.last_media_error && (rr.draft.media || []).length <= before) {
+          encerrado = true; clearInterval(iv); setBusy(null);
+          return setMsg("❌ O motion não saiu: " + String(rr.draft.last_media_error?.message ?? rr.draft.last_media_error) + " Nada foi cobrado.");
+        }
         if ((rr.draft.media || []).length > before) {
           // O clipe novo é o último item de vídeo: guarda pra poder juntar depois.
           const novos = (rr.draft.media || []).filter((m: { kind?: string; url?: string }) => m.kind === "video" && m.url);
@@ -149,9 +184,11 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
     const r = await sfetch("/api/studio/motion-join", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ draftId, clipUrls: motionClipes, aspect: motionAspect, platforms: mediaNets }),
-    });
-    const d = await r.json();
+    }).catch(() => null);
+    // Resposta que não é JSON (queda do servidor, tempo esgotado) não pode deixar o botão preso em "Juntando…".
+    const d = r ? await r.json().catch(() => null) : null;
     setBusy(null);
+    if (!d) return setMsg("❌ Não foi possível juntar agora. Os clipes continuam na fila: tente de novo.");
     if (!d.ok) return setMsg("❌ " + d.error);
     adotarDraft(d.draftId);
     const rr = await sfetch(`/api/studio/draft?id=${d.draftId || draftId}`).then((x) => x.json()).catch(() => null);
@@ -168,12 +205,26 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
         <strong style={{ fontSize: "1.02rem" }}>Motion</strong>
       </div>
       <p className="txt" style={{ color: "var(--muted)", margin: "-4px 0 0", fontSize: ".82rem" }}>
-        Gera uma <strong>tela estática</strong> com todos os elementos da peça. Você aprova, e ela vira um MP4 de motion graphics — camadas entrando uma a uma, segunda composição, quadro limpo no fim.
+        Gera uma <strong>tela estática</strong> com todos os elementos da peça. Você aprova, e ela vira um clipe em que os elementos ganham vida no lugar e o quadro final é a própria tela. Para texto nítido, use <strong>Texto na tela</strong>: ele é escrito por código por cima da animação, sem passar pela IA.
       </p>
       <Etapa n={1} icone={PenLine} titulo="O que a peça mostra">
       <textarea value={motionDesc} onChange={(e) => setMotionDesc(e.target.value)} rows={2}
         placeholder="Ex.: como um pedido chega até a sua porta — do clique à entrega"
         style={{ ...INP, resize: "vertical" }} />
+      <Campo icone={Type} rotulo="Texto na tela (opcional)">
+        <textarea value={motionTitulo} onChange={(e) => setMotionTitulo(e.target.value)} rows={2} maxLength={190}
+          placeholder={"Título (1ª linha)\nApoio (2ª linha)"} style={{ ...INP, resize: "vertical" }}
+          title="Escrito por código por cima da animação: sai sempre nítido. Com texto aqui, a IA gera a tela sem letras." />
+      </Campo>
+      {titulos.length > 0 && (
+        <Campo icone={Type} rotulo="Posição do texto">
+          <select value={motionTituloPos} onChange={(e) => setMotionTituloPos(e.target.value as "baixo" | "meio" | "cima")} style={sel}>
+            <option value="baixo">Embaixo</option>
+            <option value="meio">No meio</option>
+            <option value="cima">Em cima</option>
+          </select>
+        </Campo>
+      )}
       </Etapa>
       <Etapa n={2} icone={Shapes} titulo="Estrutura, técnica e modelos">
       <div style={GRADE}>
@@ -204,17 +255,20 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
         <SeletorModeloImagem modelos={imageModels} valor={imageModel} onChange={setImageModel} estilo={sel}
           rotulo="Modelo da tela"
           desabilitadoPor={motionBase ? "A tela veio da sua imagem — não há geração a fazer." : undefined} />
-        {videoModels.length > 1 && (
+        {animaveis.length > 1 && (
           <Campo icone={Cpu} rotulo="Modelo da animação">
-            <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)} style={sel} title="Modelo que ANIMA a tela aprovada (passo 2) — é onde o custo do motion mora. Mesmo seletor do card de Vídeo.">
-              {videoModels.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
+            <select value={modeloAnimacao} onChange={(e) => setVideoModel(e.target.value)} style={sel} title="Modelo que ANIMA a tela aprovada (passo 2) — é onde o custo do motion mora. Mesmo seletor do card de Vídeo.">
+              {!modeloAnimacao && <option value="">Padrão</option>}
+              {animaveis.map((m) => <option key={m.slug} value={m.slug}>{rotuloModelo(m)}{!m.qualities?.length && m.cost_credits != null ? ` · ${m.cost_credits} créd` : ""}</option>)}
             </select>
           </Campo>
         )}
-        <Campo icone={Clock} rotulo={`Duração · ${motionSecs}s`}>
-          <input type="range" min={MOTION_DUR_MIN} max={MOTION_DUR_MAX} value={motionSecs}
-            onChange={(e) => setMotionSecs(Number(e.target.value))} style={{ width: "100%", height: 40, accentColor: "var(--red)" }}
-            title="Duração do clipe (4 a 15s — o limite do modelo de vídeo). O servidor entrega a duração mais próxima que o motor produz e avisa qual foi." />
+        <Campo icone={Clock} rotulo="Duração do clipe">
+          <select value={motionSecs >= 8 ? 10 : 6} onChange={(e) => setMotionSecs(Number(e.target.value))} style={sel}
+            title="O motor de vídeo entrega clipes de 6 ou 10 segundos. Para uma peça maior, anime mais de uma tela e junte.">
+            <option value={6}>6 segundos</option>
+            <option value={10}>10 segundos</option>
+          </select>
         </Campo>
       </div>
       {motionStruct === "cartelas" && (
@@ -266,8 +320,8 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
       {/* FICHA DA PEÇA — o que sai no fim, à vista antes de gastar. O motion não dizia o
           tamanho nem quanto ia durar: o operador só descobria na galeria. */}
       <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem" }}>
-        Sai em <b>{motionAspect === "16:9" ? "1920×1080" : "1080×1920"}</b> ({motionAspect}), {motionSecs}s por clipe
-        {motionClipes.length > 0 && <> · {motionClipes.length} clipe{motionClipes.length > 1 ? "s" : ""} pronto{motionClipes.length > 1 ? "s" : ""} = <b>~{motionClipes.length * motionSecs}s</b> se juntar</>}
+        Sai em <b>{motionAspect}</b> ({motionAspect === "16:9" ? "horizontal" : "vertical"}), <b>{motionSecs >= 8 ? 10 : 6}s</b> por clipe. A definição do clipe é a do modelo escolhido; ao juntar, a peça sai em {motionAspect === "16:9" ? "1920×1080" : "1080×1920"}. Imagem em outra proporção entra inteira, com fundo desfocado
+        {motionClipes.length > 0 && <> · {motionClipes.length} clipe{motionClipes.length > 1 ? "s" : ""} pronto{motionClipes.length > 1 ? "s" : ""}</>}
         . Cada tela aprovada vira um clipe; junte-os no fim para a peça completa.
       </span>
       {motionClipes.length > 0 && (

@@ -28,9 +28,21 @@ export type VozApresentador = {
 export type MotorApresentador = {
   id: string;
   label: string;
-  credits: number;
+  /** Créditos por segundo de fala, por resolução (1080p/2k) ou modo (image/avatar). */
+  creditsPorSegundo?: Record<string, number>;
   desc?: string;
 };
+
+/** Mesma régua do servidor (Locucao::CHARS_POR_SEGUNDO): roteiro → segundos de fala; áudio = 30 s. */
+const CHARS_POR_SEGUNDO = 12.2;
+const SEGUNDOS_AUDIO = 30;
+export function creditosEstimados(m: MotorApresentador | undefined, resolucao: string, modo: string, roteiro: string): number | null {
+  const tabela = m?.creditsPorSegundo;
+  if (!tabela) return null;
+  const porSeg = tabela[resolucao] ?? tabela[modo] ?? Math.max(...Object.values(tabela));
+  const seg = roteiro.trim() ? Math.max(5, Math.ceil(roteiro.trim().length / CHARS_POR_SEGUNDO)) : SEGUNDOS_AUDIO;
+  return Math.max(1, Math.ceil(seg * porSeg));
+}
 
 type AudioGaleria = {
   id: string;
@@ -129,7 +141,10 @@ export function ApresentadorStudio() {
       setEngines(listaMotores);
 
       if (listaAvatares.length > 0) {
-        setAvatarId((atual) => atual || listaAvatares[0].id);
+        // O formato padrão é vertical: um apresentador gravado deitado sai pequeno, com barras
+        // brancas em cima e embaixo. Prefere o primeiro apresentador vertical da lista.
+        const vertical = listaAvatares.find((a) => /portrait|vertical/i.test(a.name));
+        setAvatarId((atual) => atual || (vertical ?? listaAvatares[0]).id);
       }
       if (listaVozes.length > 0) {
         const vozPadrao = listaAvatares[0]?.default_voice_id;
@@ -505,7 +520,7 @@ export function ApresentadorStudio() {
                   <select aria-label="Motor" value={engine} onChange={(e) => { setEngine(e.target.value); setAvisoMotor(null); }} style={SEL} disabled={emAndamento}>
                     {engines.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.label} · {e.credits} créditos
+                        {e.label}{(() => { const c = e.creditsPorSegundo; const v = c ? (c[resolution] ?? c[mode] ?? Math.max(...Object.values(c))) : null; return v != null ? ` · ${v} créd/s` : ""; })()}
                       </option>
                     ))}
                   </select>
@@ -525,6 +540,14 @@ export function ApresentadorStudio() {
                   </select>
                 </Campo>
               </div>
+              {(() => {
+                const c = creditosEstimados(engines.find((e) => e.id === engine), resolution, mode, script);
+                return c != null ? (
+                  <p className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", margin: 0 }}>
+                    Custo estimado: <strong>{c} créditos</strong> ({script.trim() ? "pela duração da fala do roteiro" : "áudio enviado: cobrado como 30 s"}).
+                  </p>
+                ) : null;
+              })()}
 
               {motorIncompativel && motoresSuportadosAvatar && (
                 <div className="err" role="alert" style={{ marginBottom: 0 }}>

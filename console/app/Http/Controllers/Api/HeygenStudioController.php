@@ -12,6 +12,7 @@ use App\Models\Tenant;
 use App\Scopes\TenantScope;
 use App\Services\UsageService;
 use App\Support\EngineClient;
+use App\Support\Locucao;
 use App\Support\TextoFalado;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,36 +32,79 @@ use Illuminate\Support\Str;
 class HeygenStudioController extends Controller
 {
     /**
-     * Motores disponíveis para o Apresentador, com rótulo white-label e custo em créditos.
+     * Motores do Apresentador com o NOME REAL e o preço por SEGUNDO em US$ (tabela oficial da
+     * HeyGen, 2026-12-11). Crédito = ceil(segundos × US$/s × 200), a regra do catálogo. Avatar 4
+     * custa menos com foto (Photo Avatar) do que com avatar de estúdio.
      *
-     * @var array<string,array{id:string,label:string,credits:int,maxResolution:string}>
+     * @var array<string,array{id:string,label:string,maxResolution:string,usdPorSegundo:array<string,float>}>
      */
     private const ENGINES = [
         'heygen-avatar-6-turbo' => [
             'id' => 'heygen-avatar-6-turbo',
-            'label' => 'Avatar 6 Turbo · até 2K',
-            'credits' => 45,
+            'label' => 'HeyGen Avatar 6 Turbo · até 2K',
             'maxResolution' => '2k',
+            'usdPorSegundo' => ['1080p' => 0.05, '2k' => 0.0875],
         ],
         'heygen-avatar-6' => [
             'id' => 'heygen-avatar-6',
-            'label' => 'Avatar 6 Pro · 2K Cinema',
-            'credits' => 85,
+            'label' => 'HeyGen Avatar 6 · 2K',
             'maxResolution' => '2k',
+            'usdPorSegundo' => ['1080p' => 0.10, '2k' => 0.145],
         ],
         'avatar_iv' => [
             'id' => 'avatar_iv',
-            'label' => 'Avatar IV · Versátil',
-            'credits' => 60,
+            'label' => 'HeyGen Avatar 4 · Versátil',
             'maxResolution' => '1080p',
+            'usdPorSegundo' => ['image' => 0.0385, 'avatar' => 0.0805],
         ],
         'avatar_v' => [
             'id' => 'avatar_v',
-            'label' => 'Avatar V · Hiper-realismo',
-            'credits' => 95,
+            'label' => 'HeyGen Avatar 5 · Hiper-realismo',
             'maxResolution' => '1080p',
+            'usdPorSegundo' => ['avatar' => 0.12, 'image' => 0.12],
         ],
     ];
+
+    /** Créditos por dólar de custo (mesma regra do catálogo inteiro). */
+    private const CREDITOS_POR_DOLAR = 200;
+
+    /** Duração cobrada quando o apresentador fala um áudio enviado (não há como medir aqui). */
+    public const SEGUNDOS_AUDIO_ENVIADO = 30;
+
+    /** US$/s do motor para a resolução (Avatar 6) ou o modo (Avatar 4/5). */
+    public static function usdPorSegundo(string $engine, string $resolution, string $mode): float
+    {
+        $tabela = self::ENGINES[$engine]['usdPorSegundo'] ?? [];
+
+        return (float) ($tabela[$resolution] ?? $tabela[$mode] ?? max($tabela ?: [0.0]));
+    }
+
+    /** Segundos de fala estimados: roteiro pela régua de locução (12,2 c/s); áudio enviado = 30 s. Mínimo 5 s. */
+    public static function segundosEstimados(string $script): int
+    {
+        if (trim($script) === '') {
+            return self::SEGUNDOS_AUDIO_ENVIADO;
+        }
+
+        return max(5, (int) ceil(mb_strlen($script) / Locucao::CHARS_POR_SEGUNDO));
+    }
+
+    /** Créditos de um apresentador: segundos × US$/s × 200, arredondado para cima. */
+    public static function creditosApresentador(string $engine, string $resolution, string $mode, int $segundos): int
+    {
+        return max(1, (int) ceil($segundos * self::usdPorSegundo($engine, $resolution, $mode) * self::CREDITOS_POR_DOLAR));
+    }
+
+    /** Motores para a tela: nome, resolução máxima e créditos por segundo em cada resolução/modo. */
+    private static function enginesParaTela(): array
+    {
+        return array_values(array_map(fn (array $e) => [
+            'id' => $e['id'],
+            'label' => $e['label'],
+            'maxResolution' => $e['maxResolution'],
+            'creditsPorSegundo' => array_map(fn (float $usd) => round($usd * self::CREDITOS_POR_DOLAR, 2), $e['usdPorSegundo']),
+        ], self::ENGINES));
+    }
 
     /** @var array<string,int> */
     private const DUBLAGEM_CREDITS = [
@@ -95,7 +139,7 @@ class HeygenStudioController extends Controller
                 'ok' => true,
                 'avatars' => $cached['avatars'] ?? [],
                 'voices' => $cached['voices'] ?? [],
-                'engines' => array_values(self::ENGINES),
+                'engines' => self::enginesParaTela(),
             ]);
         }
 
@@ -133,7 +177,7 @@ class HeygenStudioController extends Controller
             'ok' => true,
             'avatars' => $avatars,
             'voices' => $voices,
-            'engines' => array_values(self::ENGINES),
+            'engines' => self::enginesParaTela(),
         ]);
     }
 
@@ -222,7 +266,9 @@ class HeygenStudioController extends Controller
         }
 
         $engineMeta = self::ENGINES[$engineId];
-        $creditCost = $engineMeta['credits'];
+        // 💳 Por SEGUNDO (a HeyGen cobra assim): antes era um preço fixo por vídeo, que ficava ~7×
+        // abaixo do custo numa fala de 30 s.
+        $creditCost = self::creditosApresentador($engineId, $resolution, $mode, self::segundosEstimados($scriptFalado));
 
         if (! $this->usage->tryConsume($tenant, 'video', 1, $creditCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);

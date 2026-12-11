@@ -11,7 +11,9 @@ use App\Models\User;
 use App\Scopes\TenantScope;
 use App\Support\MotionPrompt;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -37,6 +39,7 @@ class StudioMotionClipTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Http::fake(); // a tela é lida para conferir a proporção: nada de rede de verdade no teste
         $this->marca = Tenant::factory()->for(Organization::factory()->paying('studio', 100000))->create();
         TenantScope::flushActiveTenantCache();
         $this->cliente = User::factory()->create([
@@ -136,6 +139,118 @@ class StudioMotionClipTest extends TestCase
     }
 
     /** O payload do job é privado: lê via reflexão (mesma leitura que o worker faria). */
+    /** Regressão de 2026-12-11: o prompt mandava animar uma "cena 2" e terminar em quadro vazio. */
+    public function test_camadas_e_uma_cena_so_e_termina_no_proprio_quadro(): void
+    {
+        $prompt = MotionPrompt::build('uma jornada', 'camadas', 10, [], 'colagem');
+
+        $this->assertStringNotContainsString('SCENE 2', $prompt);
+        $this->assertStringNotContainsString('empty', $prompt);
+        $this->assertStringContainsString('matching the attached still exactly', $prompt);
+        $this->assertStringContainsString('flat cut-paper collage only', $prompt);
+    }
+
+    /** Imagem trazida (foto, slide): ganha vida no lugar, sem trava de técnica e sem mexer no texto. */
+    public function test_imagem_trazida_nao_leva_a_trava_da_tecnica(): void
+    {
+        Queue::fake();
+        $this->actingAs($this->cliente)
+            ->postJson('/api/studio/motion-clip', $this->payload(['ownImage' => true]))
+            ->assertOk();
+
+        Queue::assertPushed(GenerateVideoJob::class, function ($job) {
+            $prompt = (string) (((array) $this->jobPayload($job))['prompt'] ?? '');
+
+            return ! str_contains($prompt, 'collage only')
+                && str_contains($prompt, 'comes alive in place')
+                && str_contains($prompt, 'stays perfectly static, sharp and unchanged')
+                && str_contains($prompt, MotionPrompt::REGRA_ELEMENTOS);
+        });
+    }
+
+    /** Slide 4:5 num clipe 9:16: a tela entra inteira no formato do clipe, não na proporção dela. */
+    public function test_tela_fora_do_formato_e_ajustada_antes_de_animar(): void
+    {
+        Queue::fake();
+        Storage::fake('media');
+        $img = imagecreatetruecolor(1080, 1350);
+        ob_start();
+        imagejpeg($img);
+        $jpg = (string) ob_get_clean();
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        Http::fake([self::TELA => Http::response($jpg, 200, ['Content-Type' => 'image/jpeg'])]);
+
+        $this->actingAs($this->cliente)
+            ->postJson('/api/studio/motion-clip', $this->payload(['aspect' => '9:16']))
+            ->assertOk();
+
+        Queue::assertPushed(GenerateVideoJob::class, function ($job) {
+            $url = (string) (((array) $this->jobPayload($job))['imageUrl'] ?? '');
+            if ($url === '' || $url === self::TELA) {
+                return false;
+            }
+            $arquivos = Storage::disk('media')->allFiles();
+            $dim = getimagesizefromstring((string) Storage::disk('media')->get($arquivos[0]));
+
+            return count($arquivos) === 1 && $dim[0] === 1080 && $dim[1] === 1920;
+        });
+    }
+
+    /** Regressão de 2026-12-11: o serviço responde `video_url`; lendo `url` toda junção dava 502. */
+    public function test_juntar_le_o_video_do_servico_e_grava_na_galeria(): void
+    {
+        config(['services.ffmpeg.url' => 'http://ffmpeg.test', 'services.ffmpeg.token' => 't']);
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        $final = 'https://s3.example.com/public/reachyn/videos/concat_1.mp4';
+        Http::fake(['ffmpeg.test/concat-clips' => Http::response(['video_url' => $final, 'filename' => 'concat_1.mp4'])]);
+        $d = Draft::create(['tenant_id' => $this->marca->id, 'keyword' => 'motion']);
+        $a = 'https://s3.example.com/public/reachyn/videos/a.mp4';
+        $b = 'https://s3.example.com/public/reachyn/videos/b.mp4';
+
+        $this->actingAs($this->cliente)
+            ->postJson('/api/studio/motion-join', ['draftId' => $d->id, 'clipUrls' => [$a, $b], 'aspect' => '9:16'])
+            ->assertOk()
+            ->assertJsonPath('url', $final)
+            ->assertJsonPath('clipes', 2);
+
+        $midia = $d->fresh()->media;
+        $this->assertSame($final, $midia[0]['url']);
+        $this->assertSame('motion', $midia[0]['style']);
+    }
+
+    public function test_texto_na_tela_vai_por_codigo_e_a_ia_nao_escreve(): void
+    {
+        Queue::fake();
+        $this->actingAs($this->cliente)
+            ->postJson('/api/studio/motion-clip', $this->payload([
+                'titulos' => ['linhas' => ['Do clique à sua porta', 'em 24 horas', 'terceira some'], 'posicao' => 'meio'],
+            ]))
+            ->assertOk();
+
+        Queue::assertPushed(GenerateVideoJob::class, function ($job) {
+            $p = $this->jobPayload($job);
+            $t = $p['_acabar']['titulos'] ?? null;
+
+            return str_contains((string) $p['prompt'], 'Do NOT draw, add or animate any text')
+                && is_array($t) && count($t['itens']) === 2
+                && $t['itens'][0]['texto'] === 'Do clique à sua porta' && $t['itens'][0]['papel'] === 'titulo'
+                && $t['itens'][1]['papel'] === 'apoio' && $t['posicao'] === 'meio';
+        });
+    }
+
+    public function test_sem_texto_o_clipe_ainda_passa_pelo_acabamento_de_volume(): void
+    {
+        Queue::fake();
+        $this->actingAs($this->cliente)->postJson('/api/studio/motion-clip', $this->payload())->assertOk();
+
+        Queue::assertPushed(GenerateVideoJob::class, function ($job) {
+            $p = $this->jobPayload($job);
+
+            return array_key_exists('_acabar', $p) && $p['_acabar']['titulos'] === null
+                && ! str_contains((string) $p['prompt'], 'Do NOT draw');
+        });
+    }
+
     private function jobPayload(GenerateVideoJob $job): array
     {
         $ref = new \ReflectionClass($job);

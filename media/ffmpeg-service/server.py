@@ -12,6 +12,9 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 import mixagem as mx  # mixagem por camadas, trilha casada com o fim, capa nos primeiros quadros
 from PIL import Image, ImageDraw, ImageFont  # composição do model sheet (grid + rótulos + paleta)
 from pronuncia import texto_para_voz, com_velocidade, legenda_original  # voz do canal (2026-12-10)
+import legendas_ass as lass  # legendas dinâmicas word-level em ASS nativo (Sprint 1)
+import cenas_cortes as ccut  # detecção determinística de cortes de cena (StyleSpec v2)
+import voz_heygen as voz_hg  # 🎙️ narração pela voz da HeyGen em qualquer ponto (2026-12-11)
 
 MEDIA_BASE = "/srv/reachyn-media"
 PUBLIC_BASE = "https://media.example.com/media"
@@ -557,6 +560,107 @@ def normalize_image_url(src_url):
             os.remove(tmp)
         except Exception:
             pass
+
+# Volume de entrega = LOUDNORM (padrão de plataforma, definido no topo) + limitador. A narração
+# saía com pico em 0 dBFS e o som do clipe quase mudo (-37 a -55 dB) — geral de 2026-12-11.
+def trim_audio_url(src_url, seconds, fade=2.5):
+    """Normaliza o volume de um áudio (LOUDNORM) e, com `seconds` > 0, corta nesse tempo com fade
+    no fim. Regrava no Scality e devolve (url, cortou, duração).
+    O motor de música não respeita duração: pedir "trilha curta" devolvia 3 min 29 s (2026-12-11)."""
+    seconds = float(seconds or 0)
+    if seconds > 0:
+        seconds = max(5.0, min(600.0, seconds))
+    stamp = "%d_%s" % (int(time.time() * 1000), os.urandom(3).hex())
+    src = "/tmp/trimaud_%s_in" % stamp
+    out = "/tmp/trimaud_%s_out.mp3" % stamp
+    try:
+        safe_fetch(src_url, src, timeout=120, headers={"User-Agent": "reachyn-persist/1.0"})
+        pr = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", src],
+                            capture_output=True, text=True, timeout=30)
+        try:
+            dur = float(json.loads(pr.stdout)["format"]["duration"])
+        except Exception:
+            raise ValueError("arquivo não é um áudio legível")
+        cortar = seconds > 0 and dur > seconds + 0.5
+        filtros = [LOUDNORM]
+        args = []
+        if cortar:
+            fade = max(0.5, min(float(fade), seconds / 3.0))
+            filtros.append("afade=t=out:st=%.2f:d=%.2f" % (seconds - fade, fade))
+            args = ["-t", "%.2f" % seconds]
+        filtros.append("alimiter=limit=0.84")
+        r = subprocess.run(["ffmpeg", "-y", "-i", src, "-vn"] + args + ["-af", ",".join(filtros), "-ar", "44100",
+                            "-c:a", "libmp3lame", "-b:a", "192k", out],
+                           capture_output=True, text=True, timeout=240)
+        if r.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            raise RuntimeError("tratamento do áudio falhou: " + r.stderr[-200:])
+        url = persist_to_s3(out, "audio", "mp3")
+        if not url:
+            raise RuntimeError("scality indisponível")
+        return url, cortar, round(seconds if cortar else dur, 2)
+    finally:
+        for f in (src, out):
+            try:
+                os.remove(f)
+            except Exception:
+                pass
+
+def finish_clip_url(src_url, titulos=None):
+    """Acabamento do clipe do Motion: títulos por código (camada do caption-service, nítida, por
+    cima da animação) e volume normalizado. Devolve a URL nova no Scality.
+    O modelo de vídeo redesenhava o texto da tela e ele saía torto ou sumia (2026-12-11)."""
+    stamp = "%d_%s" % (int(time.time() * 1000), os.urandom(3).hex())
+    src = "/tmp/finclip_%s_in.mp4" % stamp
+    ov = "/tmp/finclip_%s_tit.webm" % stamp
+    out = "/tmp/finclip_%s_out.mp4" % stamp
+    try:
+        safe_fetch(src_url, src, timeout=180, headers={"User-Agent": "reachyn-persist/1.0"})
+        pr = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", src],
+                            capture_output=True, text=True, timeout=30)
+        info = json.loads(pr.stdout or "{}")
+        vs = [x for x in info.get("streams", []) if x.get("codec_type") == "video"]
+        if not vs:
+            raise ValueError("arquivo não é um vídeo legível")
+        w, h = int(vs[0]["width"]), int(vs[0]["height"])
+        dur = float(info["format"]["duration"])
+        tem_audio = any(x.get("codec_type") == "audio" for x in info.get("streams", []))
+        com_titulos = False
+        if titulos and titulos.get("itens") and CAPTION_TOKEN:
+            import urllib.request as _u
+            corpo = dict(titulos)
+            corpo.update({"duration": round(dur, 2), "fps": 30, "width": w - (w % 2), "height": h - (h % 2)})
+            req = _u.Request(CAPTION_URL + "/render-titulos", data=json.dumps(corpo).encode(),
+                             headers={"Content-Type": "application/json", "X-Service-Token": CAPTION_TOKEN},
+                             method="POST")
+            with _u.urlopen(req, timeout=360) as r, open(ov, "wb") as f:
+                f.write(r.read())
+            com_titulos = True
+        elif titulos and titulos.get("itens"):
+            raise RuntimeError("serviço de títulos não configurado")
+        cmd = ["ffmpeg", "-y", "-i", src]
+        if com_titulos:
+            # -c:v libvpx ANTES do -i: só esse decoder lê o alfa do WebM (ver caption_overlay).
+            cmd += ["-c:v", "libvpx", "-i", ov, "-filter_complex",
+                    "[1:v]scale=%d:%d[t];[0:v][t]overlay=0:0:eof_action=pass[v]" % (w, h),
+                    "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]
+        else:
+            cmd += ["-map", "0:v", "-c:v", "copy"]
+        if tem_audio:
+            cmd += ["-map", "0:a", "-af", LOUDNORM + ",alimiter=limit=0.84", "-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-movflags", "+faststart", out]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            raise RuntimeError("acabamento do clipe falhou: " + r.stderr[-200:])
+        url = persist_to_s3(out, "video", "mp4")
+        if not url:
+            raise RuntimeError("scality indisponível")
+        return url
+    finally:
+        for f in (src, ov, out):
+            try:
+                os.remove(f)
+            except Exception:
+                pass
 
 def persist_to_s3(local_path, kind, ext):
     """Sobe um arquivo LOCAL pro Scality; retorna URL pública ou None (caller faz fallback)."""
@@ -1637,6 +1741,29 @@ class Handler(BaseHTTPRequestHandler):
 
         # /normalize-image — confere o formato REAL de uma imagem e, se não for PNG/JPEG coerente
         # com a extensão, regrava como PNG no Scality. body: {url} → {url, changed}
+        # /finish-clip — títulos por código + volume normalizado no clipe. body: {url, titulos?} → {url}
+        if self.path == "/finish-clip":
+            try:
+                tit = body.get("titulos") if isinstance(body.get("titulos"), dict) else None
+                self._respond(200, {"url": finish_clip_url(body["url"], tit)})
+            except ValueError as e:
+                self._respond(400, {"error": str(e)[:200]})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            return
+
+        # /trim-audio — normaliza o volume e, com seconds > 0, corta com fade no fim.
+        # body: {url, seconds?, fade?} → {url, changed, seconds}
+        if self.path == "/trim-audio":
+            try:
+                out, changed, secs = trim_audio_url(body["url"], body.get("seconds", 0), body.get("fade", 2.5))
+                self._respond(200, {"url": out, "changed": changed, "seconds": secs})
+            except ValueError as e:
+                self._respond(400, {"error": str(e)[:200]})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            return
+
         if self.path == "/normalize-image":
             try:
                 out, changed = normalize_image_url(body["url"])
@@ -1821,7 +1948,6 @@ class Handler(BaseHTTPRequestHandler):
                 ], capture_output=True, text=True)
                 info = json.loads(result.stdout)
                 duration = float(info["format"]["duration"])
-                import math
                 # 1 clip por 9s de áudio: >9s=2, >18s=3, >27s=4, ...
                 clips_needed = max(1, math.ceil(duration / 9))
                 video_duration = "5" if duration <= 5 else "10"
@@ -2079,6 +2205,8 @@ class Handler(BaseHTTPRequestHandler):
                         # ── NARRAÇÃO LIGADA (caminho atual): TTS com timestamps ──
                         # A duração do segmento (D) é ditada pela duração do áudio falado.
                         def _wt_call(fmt, _script=texto_para_voz(b)):  # `say` (falado) ou o script
+                            if voz_hg.e_heygen(tts_model):
+                                return voz_hg.sintetizar(brand_say(_script), voice_id, tts_model, body.get("lang"), (tts_settings or {}).get("speed"))
                             url = "https://api.elevenlabs.io/v1/text-to-speech/%s/with-timestamps" % voice_id
                             if fmt:
                                 url += "?output_format=%s" % fmt
@@ -2743,6 +2871,8 @@ class Handler(BaseHTTPRequestHandler):
                     tts_settings = tts_settings_for_model(body.get("tts_style"), tts_model)
 
                     def _film_wt(fmt, text):
+                        if voz_hg.e_heygen(tts_model):
+                            return voz_hg.sintetizar(text, voice_id, tts_model, body.get("lang"))
                         url = "https://api.elevenlabs.io/v1/text-to-speech/%s/with-timestamps" % voice_id
                         if fmt:
                             url += "?output_format=%s" % fmt
@@ -3195,6 +3325,12 @@ class Handler(BaseHTTPRequestHandler):
 
                 def _tts_call(fmt):
                     nonlocal words
+                    if voz_hg.e_heygen(tts_model):
+                        data = voz_hg.sintetizar(text, voice_id, tts_model, body.get("lang"), with_ts=quer_ts)
+                        open(apath, "wb").write(base64.b64decode(data["audio_base64"]))
+                        if quer_ts:
+                            words = alignment_words(data.get("alignment"))
+                        return
                     base = "https://api.elevenlabs.io/v1/text-to-speech/%s" % voice_id
                     if quer_ts:
                         base += "/with-timestamps"
@@ -3253,6 +3389,10 @@ class Handler(BaseHTTPRequestHandler):
                 ts = int(time.time() * 1000)
 
                 def _line_tts(text, voice_id, style, dest, fmt):
+                    if voz_hg.e_heygen(tts_model):
+                        with open(dest, "wb") as f:
+                            f.write(voz_hg.sintetizar_bytes(text, voice_id, tts_model, body.get("lang")))
+                        return
                     url = "https://api.elevenlabs.io/v1/text-to-speech/%s" % voice_id
                     if fmt:
                         url += "?output_format=%s" % fmt
@@ -3569,6 +3709,103 @@ class Handler(BaseHTTPRequestHandler):
                 self._respond(200, {"url": url})
             except Exception as e:
                 self._respond(500, {"error": str(e)[:200]})
+
+        # /captions/burn — queima legendas dinâmicas word-level em ASS nativo direto via FFmpeg
+        # (sem MoviePy e sem Remotion). body: {video_url, words:[{word,start,end}], preset?,
+        # words_per_line?, gap_threshold?, subtitle_pos?, subtitle_size?, subtitle_color?,
+        # subtitle_accent_color?, subtitle_border?, subtitle_border_color?, subtitle_font?}
+        elif self.path == "/captions/burn":
+            video_url = str(body.get("video_url") or "").strip()
+            words = body.get("words") or []
+            if not video_url:
+                self._respond(400, {"error": "video_url obrigatório"})
+                return
+            if not isinstance(words, list) or not words:
+                self._respond(400, {"error": "words obrigatório (lista não vazia)"})
+                return
+            ts = int(time.time() * 1000)
+            src_path = f"/tmp/capsrc_{ts}.mp4"
+            ass_path = f"/tmp/capsub_{ts}.ass"
+            out_path = f"/tmp/capout_{ts}.mp4"
+            try:
+                safe_fetch(video_url, src_path, timeout=180)
+                vw, vh = _dims(src_path)
+                if not vw or not vh:
+                    vw, vh = 1080, 1920
+                ass_content, phrases_count = lass.gerar_ass_word_level(words, width=vw, height=vh, style_opts=body)
+                if phrases_count == 0:
+                    self._respond(400, {"error": "nenhuma palavra válida em words"})
+                    return
+                with open(ass_path, "w", encoding="utf-8") as fh:
+                    fh.write(ass_content)
+                # Usa o mesmo filtro libass (subtitles=...) já adotado nas rotas de montagem do serviço
+                ass_escaped = ass_path.replace("\\", "\\\\").replace(":", "\\:")
+                cmd = [
+                    "ffmpeg", "-y", "-i", src_path,
+                    "-vf", f"subtitles={ass_escaped}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    "-c:a", "copy", "-movflags", "+faststart",
+                    out_path,
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                if proc.returncode != 0 or not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+                    self._respond(500, {"error": ("ffmpeg captions/burn falhou: " + (proc.stderr or "")[-200:]).strip()})
+                    return
+                url = persist_to_s3(out_path, "videos", "mp4")
+                if not url:
+                    self._respond(500, {"error": "persistência do vídeo legendado falhou"})
+                    return
+                self._respond(200, {"url": url, "phrases": phrases_count})
+            except ValueError as e:
+                self._respond(400, {"error": str(e)[:200]})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            finally:
+                for p in (src_path, ass_path, out_path):
+                    try:
+                        if os.path.exists(p):
+                            os.remove(p)
+                    except OSError:
+                        pass
+
+        # /scene-cuts — detecta cortes reais de cena via FFmpeg (select='gt(scene,T)',showinfo)
+        # e devolve ritmo real (avg_shot_sec, cuts_per_min, cadence) + frações do meio de cada plano.
+        elif self.path == "/scene-cuts":
+            video_url = str(body.get("video_url") or "").strip()
+            if not video_url:
+                self._respond(400, {"error": "video_url obrigatório"})
+                return
+            try:
+                threshold = max(0.1, min(0.8, float(body.get("threshold") or 0.30)))
+            except (TypeError, ValueError):
+                threshold = 0.30
+            max_fracs = max(1, min(16, int(body.get("max_fractions") or 8)))
+            ts = int(time.time() * 1000)
+            src_path = f"/tmp/scuts_{ts}.mp4"
+            try:
+                safe_fetch(video_url, src_path, timeout=180)
+                dur = _dur_of(src_path) or 10.0
+                cmd = [
+                    "ffmpeg", "-hide_banner", "-i", src_path,
+                    "-vf", f"select='gt(scene,{threshold:.2f})',showinfo",
+                    "-f", "null", "-",
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                cuts = ccut.parse_showinfo_cuts(proc.stderr or "", duration=dur)
+                summary = ccut.summarize_shots(cuts, duration=dur, max_fractions=max_fracs)
+                self._respond(200, summary)
+            except ValueError as e:
+                self._respond(400, {"error": str(e)[:200]})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            finally:
+                try:
+                    if os.path.exists(src_path):
+                        os.remove(src_path)
+                except OSError:
+                    pass
 
         else:
             self._respond(404, {"error": "not found"})

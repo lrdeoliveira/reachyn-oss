@@ -1037,6 +1037,14 @@ class GenerateController extends Controller implements HasMiddleware
             'voiceId' => (string) $r->input('voiceId', ''),
             'subtitles' => $narration && filter_var($r->input('subtitles'), FILTER_VALIDATE_BOOLEAN),
         ];
+        // 🎙️ Modelo de voz escolhido na tela: vai junto, e a voz se ajusta a ele (HeyGen só fala
+        // com as vozes dele). Sem escolha, o corpo fica como antes (voz padrão do serviço).
+        $am = is_string($r->input('audioModel')) && $r->input('audioModel') !== ''
+            ? GenModel::resolveSelectable((string) $r->input('audioModel'), 'audio', $t->plan) : null;
+        if ($am) {
+            $body['ttsModel'] = $am->provider_model_id;
+            $body['voiceId'] = GenPayload::vozParaModelo($am, $body['voiceId'], (string) ($t->content_lang ?? 'pt-BR'));
+        }
 
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);

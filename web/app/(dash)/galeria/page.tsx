@@ -752,9 +752,12 @@ export default function GaleriaPage() {
                     {enhancing === "rosto_mao" ? "Corrigindo… (~3 min)" : `🖐️ Rosto e mãos${editCosts.rosto_mao === 0 ? " (grátis)" : editCosts.rosto_mao != null ? ` (${editCosts.rosto_mao} créd)` : ""}`}
                   </button>
                 )}
-                <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale_pro")} title="Upscale premium — resultado mais nítido">
-                  {enhancing === "upscale_pro" ? "Processando…" : `🔍 Pro${editCosts.upscale_pro != null ? ` (${editCosts.upscale_pro} créd)` : ""}`}
-                </button>
+                {/* Só com o motor no catálogo: sem ele a operação devolvia 404 (geral de 2026-12-11). */}
+                {"upscale_pro" in editCosts && (
+                  <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "upscale_pro")} title="Upscale premium — resultado mais nítido">
+                    {enhancing === "upscale_pro" ? "Processando…" : `🔍 Pro${editCosts.upscale_pro != null ? ` (${editCosts.upscale_pro} créd)` : ""}`}
+                  </button>
+                )}
                 <button type="button" className="btn sm" disabled={!!enhancing} onClick={() => enhance(viewer, "remove_bg")} title="Remove o fundo (PNG transparente)">
                   {enhancing === "remove_bg" ? "Processando…" : `✂️ Remover fundo${editCosts.remove_bg != null ? ` (${editCosts.remove_bg} créd)` : ""}`}
                 </button>

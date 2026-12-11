@@ -200,6 +200,9 @@ services:
     # medido 4,6 MiB em repouso, mas segura imagens de até 60 MB em memória (CliTool/persist), várias em paralelo
     mem_limit: 2g
     env_file: .env
+    environment:
+      MOTION_RENDERER_URL: http://motion-renderer:3985
+      MOTION_RENDERER_TOKEN: ${MOTION_RENDERER_TOKEN:-${FFMPEG_SERVICE_TOKEN:-}}
     depends_on: [postgres]
     # AUD-001: SEM publicação de porta no host (era ["8080:8080"], expunha o engine de geração
     #   SEM auth à internet — ver AUD-002). O engine é interno: só o console/web o chamam pela
@@ -359,6 +362,25 @@ services:
     environment:
       CAPTION_SERVICE_TOKEN: ${CAPTION_SERVICE_TOKEN:?defina CAPTION_SERVICE_TOKEN (openssl rand -hex 32)}
       CAPTION_RENDER_CONCURRENCY: "2"
+    networks: [reachyn-net]
+
+  # motion-renderer: renderiza templates fixos (motion_card / whiteboard / minimal) em MP4 SDR BT.709
+  # via Chromium headless + FFmpeg sem acesso à rede externa (rede interna, sem porta publicada).
+  motion-renderer:
+    build: ./media/motion-renderer
+    restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: 512m
+    environment:
+      MOTION_RENDERER_TOKEN: ${MOTION_RENDERER_TOKEN:-${FFMPEG_SERVICE_TOKEN:?defina FFMPEG_SERVICE_TOKEN}}
+      FFMPEG_SERVICE_TOKEN: ${FFMPEG_SERVICE_TOKEN:?defina FFMPEG_SERVICE_TOKEN}
+      MEDIA_FFMPEG_URL: http://ffmpeg-service:7788
+      MOTION_MAX_CONCURRENT: "2"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'fetch(\"http://127.0.0.1:3985/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks: [reachyn-net]
 
   # bgutil-pot: provedor de PO token p/ YouTube (yt-dlp anti-bot, SEM cookie).

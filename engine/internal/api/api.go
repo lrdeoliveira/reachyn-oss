@@ -149,6 +149,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/filmquick", s.requireAdmin(s.rateLimited(s.filmquick))) // ⚡ Filme rápido (multi_shots)
 	mux.HandleFunc("POST /v1/filmassemble", s.requireAdmin(s.rateLimited(s.filmassemble)))
 	mux.HandleFunc("POST /v1/voxassemble", s.requireAdmin(s.rateLimited(s.voxassemble)))
+	mux.HandleFunc("POST /v1/review-script", s.requireAdmin(s.reviewScript))
+	mux.HandleFunc("POST /v1/style/extract", s.requireAdmin(s.rateLimited(s.styleExtract)))
+	mux.HandleFunc("POST /v1/style/refine", s.requireAdmin(s.rateLimited(s.styleRefine)))
+	mux.HandleFunc("POST /v1/topics/suggest", s.requireAdmin(s.topicsSuggest))
+	mux.HandleFunc("POST /v1/stock/search", s.requireAdmin(s.stockSearch))
 	mux.HandleFunc("POST /v1/lipsync", s.requireAdmin(s.rateLimited(s.lipsync))) // 🎬 lip sync: talking-head (imagem+áudio → boca sincronizada)
 	mux.HandleFunc("GET /v1/heygen/avatars", s.requireAdmin(s.heygenAvatars))
 	mux.HandleFunc("GET /v1/heygen/voices", s.requireAdmin(s.heygenVoices))
@@ -777,6 +782,7 @@ func (s *Server) video(w http.ResponseWriter, r *http.Request) {
 		Duration  string   `json:"duration"`  // opcional: "6"|"10" (default "6") — duração de cada clipe
 		Narration bool     `json:"narration"` // opcional: narração TTS por cena (default false)
 		VoiceID   string   `json:"voiceId"`   // opcional: voz (usada se narration||subtitles)
+		TTSModel  string   `json:"ttsModel"`  // opcional: modelo de síntese da narração (catálogo)
 		Lang      string   `json:"lang"`      // opcional: "pt-BR"|"en-US" (default pt-BR)
 		Subtitles bool     `json:"subtitles"` // opcional: queimar legenda (default false)
 		Music     bool     `json:"music"`     // opcional: trilha de fundo (default false)
@@ -830,6 +836,7 @@ func (s *Server) video(w http.ResponseWriter, r *http.Request) {
 		Duration:  in.Duration,
 		Narration: in.Narration,
 		VoiceID:   in.VoiceID,
+		TTSModel:  in.TTSModel,
 		Lang:      in.Lang,
 		Subtitles: in.Subtitles,
 		Music:     in.Music,
@@ -1043,12 +1050,13 @@ func (s *Server) music(w http.ResponseWriter, r *http.Request) {
 		Prompt       string `json:"prompt"`
 		Lyrics       string `json:"lyrics"`
 		Instrumental bool   `json:"instrumental"`
-		Model        string `json:"model"` // vazio = music-2.6-free (grátis)
+		Model        string `json:"model"`   // vazio = Lyria 3 Pro
+		Seconds      int    `json:"seconds"` // duração sugerida ao modelo (o corte exato é no console)
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	url, err := s.svc().GenerateMusic(r.Context(), in.Model, in.Prompt, in.Lyrics, in.Instrumental)
+	url, err := s.svc().GenerateMusic(r.Context(), in.Model, in.Prompt, in.Lyrics, in.Instrumental, in.Seconds)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1333,6 +1341,7 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 		Lang        string                  `json:"lang"`
 		Narration   bool                    `json:"narration"`
 		VoiceID     string                  `json:"voiceId"`
+		TTSModel    string                  `json:"ttsModel"`
 		Subtitles   bool                    `json:"subtitles"`
 		Music       bool                    `json:"music"`
 		MusicPrompt string                  `json:"musicPrompt"`
@@ -1344,12 +1353,15 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if len(in.Cenas) < 2 || len(in.Cenas) > 12 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "monte de 2 a 12 cenas"})
+	if blockers := content.BlockersOf(content.ValidateVoxCenas(in.Cenas, in.Narration)); len(blockers) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  blockers[0].Message,
+			"issues": blockers,
+		})
 		return
 	}
 	url, err := s.svc().AssembleVox(r.Context(), in.Cenas, in.MusicPrompt, content.VideoOptions{
-		Aspect: in.Aspect, Lang: in.Lang, Narration: in.Narration, VoiceID: in.VoiceID,
+		Aspect: in.Aspect, Lang: in.Lang, Narration: in.Narration, VoiceID: in.VoiceID, TTSModel: in.TTSModel,
 		Subtitles: in.Subtitles, Music: in.Music,
 		CoverMusic: media.CoverMusicOpts{MusicURL: in.MusicURL, CoverURL: in.CoverURL, CoverFirstFrames: in.CoverFirstFrames},
 	})
@@ -1358,6 +1370,102 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+}
+
+// reviewScript — gate rápido de conformidade ("nunca diga") e ritmo/estrutura do roteiro
+// antes da etapa de Mídia. Determinístico, zero custo de API/GPU.
+func (s *Server) reviewScript(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Scripts          []string `json:"scripts"`
+		NuncaDiga        []string `json:"nuncaDiga"`
+		MaxCharsPerScene int      `json:"maxCharsPerScene"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	res := content.ReviewScript(in.Scripts, in.NuncaDiga, in.MaxCharsPerScene)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// styleExtract — extrai keyframes de 1-3 vídeos de referência e devolve StyleSpec estruturado.
+func (s *Server) styleExtract(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		VideoURLs []string `json:"videoUrls"`
+		Hint      string   `json:"hint"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	spec, frames, err := s.svc().ExtractStyle(r.Context(), in.VideoURLs, in.Hint)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"styleSpec":      spec,
+		"framesAnalyzed": frames,
+		"prompt":         content.FormatStylePrompt(spec),
+	})
+}
+
+// styleRefine — refino focal de um único elemento de um StyleSpec existente.
+func (s *Server) styleRefine(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Spec        content.StyleSpec `json:"spec"`
+		Element     string            `json:"element"`
+		Instruction string            `json:"instruction"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	spec, err := s.svc().RefineStyleSpec(r.Context(), in.Spec, in.Element, in.Instruction)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"styleSpec": spec,
+		"prompt":    content.FormatStylePrompt(spec),
+	})
+}
+
+// topicsSuggest — sugestões de temas de alta busca via YouTube Autocomplete (zero custo de API).
+func (s *Server) topicsSuggest(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Seed    string   `json:"seed"`
+		Lang    string   `json:"lang"`
+		Exclude []string `json:"exclude"`
+		Limit   int      `json:"limit"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	items, err := content.SuggestYouTubeTopics(r.Context(), in.Seed, in.Lang, in.Exclude, in.Limit)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"topics": items})
+}
+
+// stockSearch — busca B-roll de vídeo ou imagens: Pixabay (livre, padrão) ou Adobe Stock (prévia com marca d'água).
+func (s *Server) stockSearch(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Provider    string `json:"provider"`
+		Query       string `json:"query"`
+		Kind        string `json:"kind"`
+		Orientation string `json:"orientation"`
+		PerPage     int    `json:"perPage"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	items, err := content.SearchStock(r.Context(), in.Provider, in.Query, in.Kind, in.Orientation, in.PerPage)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // imagefilter — F2: aplica um filtro Instagram (color grade + intensidade) numa FOTO já gerada.

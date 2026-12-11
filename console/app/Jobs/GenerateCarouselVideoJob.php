@@ -151,18 +151,24 @@ class GenerateCarouselVideoJob implements ShouldQueue
                 continue;
             }
             $blocos = array_slice($blocos, 0, 4);
+            $papel = (string) ($s['role'] ?? 'hook');
+            // CAPA entra INTEIRA no primeiro quadro: revelada em camadas, o vídeo abria 2,5 s só
+            // com o chapéu, sem a manchete, e é nos primeiros segundos que se decide o scroll.
+            $passos = $papel === 'capa'
+                ? [[count($blocos), implode('. ', $blocos)]]
+                : array_map(fn ($k) => [$k + 1, $blocos[$k]], array_keys($blocos));
 
             $zoomIni = 1.0;
-            $passo = $ZOOM_POR_SLIDE / max(1, count($blocos));
+            $passo = $ZOOM_POR_SLIDE / max(1, count($passos));
 
-            foreach ($blocos as $k => $bloco) {
+            foreach ($passos as $k => [$revelados, $bloco]) {
                 $png = Composer::render([
                     'type' => 'carousel',
                     'format' => 'story', // 9:16 — o formato do vídeo, não o do carrossel
                     'brand' => $marca,
                     'slide' => [
                         'imageUrl' => $fundo,
-                        'role' => (string) ($s['role'] ?? 'hook'),
+                        'role' => $papel,
                         'tag' => mb_substr(trim((string) ($s['tag'] ?? '')), 0, 40),
                         'blocks' => $blocos,
                         'accent' => array_slice(array_values(array_filter((array) ($s['accent'] ?? []), 'is_string')), 0, 3),
@@ -170,7 +176,7 @@ class GenerateCarouselVideoJob implements ShouldQueue
                         'total' => $total,
                         'tone' => ($c['tone'] ?? 'light') === 'dark' ? 'dark' : 'light',
                         'signature' => (string) ($c['signature'] ?? ''),
-                        'reveal' => $k + 1, // blocos 0..k visíveis; o resto com opacidade 0
+                        'reveal' => $revelados, // blocos visíveis; o resto com opacidade 0
                     ],
                 ], 45);
                 if ($png === null) {
@@ -184,7 +190,7 @@ class GenerateCarouselVideoJob implements ShouldQueue
                 $beats[] = [
                     'image_url' => StudioController::storeMedia($png, 'png', 'image'),
                     'script' => $this->narracao ? StudioController::carrosselFala($bloco) : '',
-                    'duration' => StudioController::carrosselDuracaoBloco($bloco, (string) ($s['role'] ?? ''), $k === count($blocos) - 1),
+                    'duration' => StudioController::carrosselDuracaoBloco($bloco, $papel, $k === count($passos) - 1, $this->narracao),
                     // Rampa de zoom contínua ENTRE os quadros do mesmo slide (não reinicia).
                     'zoom_from' => round($zoomIni, 5),
                     'zoom_to' => round($zoomIni + $passo, 5),

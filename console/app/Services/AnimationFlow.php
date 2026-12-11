@@ -781,7 +781,18 @@ class AnimationFlow
                 }
             }
         }
-        $am = GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
+        // 🎙️ Modelo de voz escolhido para os diálogos (guardado no projeto pelo controller, já
+        // validado com o usuário); sem escolha, o 1º do catálogo, como antes. Com vozes próprias
+        // (HeyGen), cada personagem ganha uma voz diferente do modelo.
+        $escolhido = is_array($p->elements) ? (string) ($p->elements['audio_model'] ?? '') : '';
+        $am = ($escolhido !== '' ? GenModel::where('slug', $escolhido)->where('kind', 'audio')->where('is_active', true)->first() : null)
+            ?? GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
+        if (is_array($lines) && $lines !== []) {
+            $mapa = GenPayload::vozesDoElenco($am, array_column($lines, 'voice_id'), (string) ($p->lang ?: 'pt-BR'));
+            foreach ($lines as $k => $l) {
+                $lines[$k]['voice_id'] = $mapa[(string) ($l['voice_id'] ?? '')] ?? (string) ($l['voice_id'] ?? '');
+            }
+        }
         // ⏱️ started_at + stage: é o que a tela usa para dizer HÁ QUANTO TEMPO e EM QUE ETAPA a cena
         // está. Sem isso o card mostrava "animando a cena…" do primeiro ao último segundo, e um job
         // rodando há 8 minutos ficava visualmente idêntico a um travado — foi assim que uma geração

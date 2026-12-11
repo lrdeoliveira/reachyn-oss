@@ -26,7 +26,7 @@ final class MotionPrompt
     public const TECNICAS = [
         'realista', '3d', 'anime', 'comic', 'aquarela', 'cyberpunk', 'minimalista', 'produto',
         'pintura', 'pixel', 'epico', 'macro', 'livro', 'arquitetura', 'editorial', 'claymation',
-        'colagem',
+        'colagem', 'ilustracao',
     ];
 
     /** Duração pedida pelo usuário (o teto real do modelo de vídeo é 15s; abaixo de 4s não há peça). */
@@ -57,9 +57,12 @@ final class MotionPrompt
         'aquarela' => 'no vector flatness, no 3D render, no photographic texture — watercolor paper and pigment only.',
         'pixel' => 'no anti-aliasing, no smooth gradients, no 3D render — hard pixel grid only.',
         'claymation' => 'no smooth CGI, no photorealism, no vector flatness — sculpted clay surface only.',
+        'ilustracao' => 'no photorealistic people, no live-action footage — drawn characters stay hand-drawn 2D.',
         '3d' => 'no flat vector look, no hand-drawn linework, no live-action footage — rendered 3D only.',
         'realista' => 'no cartoon linework, no flat vector shapes, no illustrated look — photographic rendering only.',
     ];
+
+    private const TRAVA_GENERICA = 'no style drift, no re-rendering, no change of medium or palette between frames.';
 
     public static function estrutura(mixed $v): string
     {
@@ -114,8 +117,9 @@ final class MotionPrompt
      * @param  string  $descricao  o que é a peça (texto do usuário — entra como contexto, não como direção)
      * @param  int  $segundos  duração EFETIVA do clipe (a de `clipe()`), que marca os tempos
      * @param  string[]  $frases  cartelas, quando a estrutura é `cartelas`
+     * @param  bool  $propria  a tela é uma imagem TRAZIDA pelo usuário (foto, slide pronto), não uma tela desenhada para o motion
      */
-    public static function build(string $descricao, string $estrutura, int $segundos, array $frases, string $tecnica): string
+    public static function build(string $descricao, string $estrutura, int $segundos, array $frases, string $tecnica, bool $propria = false): string
     {
         $descricao = trim(mb_substr($descricao, 0, 600));
         $meio = round($segundos / 2, 1);
@@ -143,21 +147,38 @@ final class MotionPrompt
                     $a, $b, $i + 1, str_replace('"', "'", $frase)
                 );
             }
-            $linhas[] = sprintf('%ss–%ss · OUTRO: the last card leaves the frame; hold the clean empty frame to the end.', $s($outro), $s($segundos));
+            $linhas[] = sprintf('%ss–%ss · OUTRO: the last card stays on screen and holds still to the end.', $s($outro), $s($segundos));
+        } elseif ($propria) {
+            // IMAGEM TRAZIDA (foto, slide pronto). Ela não foi desenhada em camadas: mandar
+            // "montar elemento a elemento" fazia o modelo trocar a foto por uma colagem nova e
+            // redesenhar o título (visto em produção em 2026-12-11). Aqui a imagem GANHA VIDA
+            // no lugar, e o quadro final volta a ser a própria imagem.
+            $linhas[] = sprintf('0s–%ss · The attached image is on screen from the very first frame, exactly as it is. What is already in it comes alive in place with natural, subtle motion: hair, fabric, hands, light, steam, reflections, background depth. A very slow, gentle push-in (no more than 5%%).', $s($outro));
+            $linhas[] = sprintf('%ss–%ss · The motion settles and the frame holds still, matching the attached image.', $s($outro), $s($segundos));
+            $linhas[] = 'Any text, logo, caption or graphic already in the image stays perfectly static, sharp and unchanged for the whole clip: never redraw, move, warp or restyle lettering. Do not add any element, person or object that is not in the image. Do not crop or reframe.';
         } else {
-            // CAMADAS — a composição se MONTA elemento a elemento, segura, se desmonta na
-            // transição enquanto a próxima nasce através dela, e sai limpa no fim.
-            $linhas[] = sprintf('0s–%ss · SCENE 1: open on the empty background field; the background layer arrives first, then each figure is revealed one at a time with a short overshoot as it lands, and the detail layer (marks, arrows, underlines, textures) comes in last; hold the finished composition still for a beat.', $s($meio));
-            $linhas[] = sprintf('%ss · TRANSITION: the composition comes apart — elements leave in the order they arrived — while the next composition assembles through it, element by element. A single whoosh carries the change.', $s($meio));
-            $linhas[] = sprintf('%ss–%ss · SCENE 2: the same staging with the second composition — background, then figures one at a time, then the detail layer; the frame settles and holds.', $s($meio), $s($outro));
-            $linhas[] = sprintf('%ss–%ss · OUTRO: every element leaves the frame in staggered order; hold the clean empty frame to the end.', $s($outro), $s($segundos));
+            // CAMADAS — a peça ganha vida EM CAMADAS, sem sair do quadro aprovado. O modelo de
+            // imagem-para-vídeo começa NO quadro que recebe: pedir "abra no fundo vazio" e uma
+            // "cena 2" que não existe fazia ele inventar elementos (um entregador, uma estante) e
+            // terminar num quadro vazio, ruim de juntar (2026-12-11). Uma cena só; termina no still.
+            $terco = round($segundos / 3, 1);
+            $linhas[] = sprintf('0s–%ss · The attached still is on screen from the very first frame. Its elements wake up one at a time, in reading order: each figure gives a short pop in place (a small scale-up with overshoot, then rest), the background layer first, the detail layer (marks, arrows, underlines, textures) last.', $s($terco));
+            $linhas[] = sprintf('%ss–%ss · The composition is alive: figures drift, tilt or bob a few pixels in place, detail marks draw themselves on, small parts loop. Nothing leaves the frame and nothing new appears.', $s($terco), $s($outro));
+            $linhas[] = sprintf('%ss–%ss · Everything settles back and the frame holds still, matching the attached still exactly.', $s($outro), $s($segundos));
+            $linhas[] = 'Text and lettering never move, warp or get redrawn: they stay static and sharp while the figures around them move.';
         }
 
-        $linhas[] = 'SOUND: a soft foley tick for each element entering, a low thump when a layer lands, one whoosh on the transition — '.self::REGRA_SEM_VOZ;
+        $linhas[] = ($propria
+            ? 'SOUND: soft, natural ambience that fits the scene — '
+            : 'SOUND: a soft foley tick for each element moving, a low thump when a layer lands — ').self::REGRA_SEM_VOZ;
         $linhas[] = self::REGRA_ELEMENTOS;
-        $linhas[] = 'Camera is locked: no pan, no zoom, no parallax drift — only the elements move.';
+        if (! $propria) {
+            $linhas[] = 'Camera is locked: no pan, no zoom, no parallax drift — only the elements move.';
+        }
+        // Imagem trazida: a técnica do seletor NÃO vale (ela descreve como DESENHAR a tela). Travar
+        // "colagem" sobre uma foto era o que a transformava em recorte de papel.
         $linhas[] = 'STYLE LOCK: keep the exact visual technique of the attached still — '
-            .(self::TRAVA_ESTILO[$tecnica] ?? 'no style drift, no re-rendering, no change of medium or palette between frames.');
+            .($propria ? self::TRAVA_GENERICA : (self::TRAVA_ESTILO[$tecnica] ?? self::TRAVA_GENERICA));
 
         return implode("\n", $linhas);
     }

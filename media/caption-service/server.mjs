@@ -111,6 +111,40 @@ function sanitize(body) {
   return {words, duration, fps, width, height, preset, style};
 }
 
+// Títulos do Motion: até 4 linhas curtas, tempos dentro do clipe. Mesma régua da legenda.
+function sanitizeTitulos(body) {
+  const duration = clamp(body.duration, 0.5, 180, null);
+  if (duration === null) throw new BadRequest('duration: 0.5..180s');
+  if (!Array.isArray(body.itens) || body.itens.length < 1 || body.itens.length > 4) {
+    throw new BadRequest('itens: array de 1..4 itens');
+  }
+  const itens = body.itens
+    .map((it) => {
+      const texto = String(it && it.texto ? it.texto : '').replace(/\s+/g, ' ').trim().slice(0, 90);
+      const inicio = clamp(it && it.inicio, 0, duration, 0);
+      let fim = clamp(it && it.fim, 0, duration, duration);
+      if (fim <= inicio + 0.3) fim = Math.min(duration, inicio + 0.3);
+      if (!texto) return null;
+      return {texto, inicio, fim, papel: it && it.papel === 'apoio' ? 'apoio' : 'titulo'};
+    })
+    .filter(Boolean);
+  if (!itens.length) throw new BadRequest('itens: nenhum texto válido');
+  const even = (v, fb) => {
+    const n = Math.round(clamp(v, 16, 2160, fb));
+    return n - (n % 2);
+  };
+  return {
+    itens, duration,
+    fps: Math.round(clamp(body.fps, 12, 60, 30)),
+    width: even(body.width, 1080),
+    height: even(body.height, 1920),
+    posicao: ['cima', 'meio'].includes(body.posicao) ? body.posicao : 'baixo',
+    cor: hex(body.cor, '#FFFFFF'),
+    destaque: hex(body.destaque, '#E8323C'),
+    faixa: body.faixa !== false,
+  };
+}
+
 const authOk = (req) => {
   const got = String(req.headers['x-service-token'] || '');
   const a = Buffer.from(got);
@@ -141,12 +175,12 @@ const json = (res, code, obj) => {
   res.end(b);
 };
 
-async function render(inputProps) {
+async function render(inputProps, id = 'captions') {
   const out = path.join(os.tmpdir(), `caption_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.webm`);
   const {cancelSignal, cancel} = makeCancelSignal();
   const watchdog = setTimeout(() => cancel(), RENDER_TIMEOUT_MS);
   try {
-    const composition = await selectComposition({serveUrl, id: 'captions', inputProps});
+    const composition = await selectComposition({serveUrl, id, inputProps});
     await renderMedia({
       composition,
       serveUrl,
@@ -171,7 +205,8 @@ const server = http.createServer(async (req, res) => {
       json(res, 200, {ok: true, queue: queueLen});
       return;
     }
-    if (req.method !== 'POST' || req.url !== '/render') {
+    const rota = req.url === '/render' ? 'captions' : req.url === '/render-titulos' ? 'titulos' : '';
+    if (req.method !== 'POST' || !rota) {
       json(res, 404, {error: 'not found'});
       return;
     }
@@ -185,13 +220,14 @@ const server = http.createServer(async (req, res) => {
     }
     let inputProps;
     try {
-      inputProps = sanitize(JSON.parse((await readBody(req)).toString('utf8')));
+      const corpo = JSON.parse((await readBody(req)).toString('utf8'));
+      inputProps = rota === 'titulos' ? sanitizeTitulos(corpo) : sanitize(corpo);
     } catch (e) {
       json(res, 400, {error: e instanceof BadRequest ? e.message : 'JSON inválido'});
       return;
     }
     const t0 = Date.now();
-    const out = await enqueue(() => render(inputProps));
+    const out = await enqueue(() => render(inputProps, rota));
     try {
       const st = await fs.stat(out);
       res.writeHead(200, {'Content-Type': 'video/webm', 'Content-Length': st.size});
@@ -201,7 +237,7 @@ const server = http.createServer(async (req, res) => {
         rs.on('end', resolve);
         rs.on('error', reject);
       });
-      console.log(`render ok: ${inputProps.words.length} palavras, ${inputProps.duration}s, ${Date.now() - t0}ms`);
+      console.log(`render ok (${rota}): ${(inputProps.words || inputProps.itens).length} itens, ${inputProps.duration}s, ${Date.now() - t0}ms`);
     } finally {
       fs.unlink(out).catch(() => {});
     }

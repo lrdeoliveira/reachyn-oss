@@ -262,6 +262,16 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // 💳 Luz de saldo do provedor (leitura, barata) — a tela avisa antes de o cliente gastar.
     Route::get('/studio/saldo', [StudioController::class, 'saldoProvedor']);
     Route::post('/studio/vox-roteiro', [StudioController::class, 'voxRoteiro'])->middleware(['throttle:20,1,vox-roteiro', 'throttle:texto-ia']);
+    // ✅ Gate rápido de conformidade ("nunca diga", ritmo, abertura e fecho) — sem custo de IA/GPU.
+    Route::post('/studio/revisar-roteiro', [StudioController::class, 'revisarRoteiro'])->middleware('throttle:60,1,review-script');
+    // 🎨 Extrator de Estilo do Canal (keyframes -> StyleSpec JSON, refino focal e preview 10s).
+    Route::post('/studio/extrair-estilo', [StudioController::class, 'extrairEstilo'])->middleware('throttle:10,1,style-extract');
+    Route::post('/studio/refinar-estilo', [StudioController::class, 'refinarEstilo'])->middleware('throttle:20,1,style-refine');
+    Route::post('/studio/testar-estilo', [StudioController::class, 'testarEstilo'])->middleware(['subscribed', 'throttle:10,1,style-test']);
+    Route::post('/studio/testar-estilo-quadro', [StudioController::class, 'testarEstiloQuadro'])->middleware(['subscribed', 'throttle:15,1,style-test-frame']);
+    // 🔎 Sugestor de temas (YouTube Autocomplete) e 🎞️ B-roll livre (Pixabay).
+    Route::post('/studio/sugerir-temas', [StudioController::class, 'sugerirTemas'])->middleware('throttle:30,1,topics-suggest');
+    Route::post('/studio/stock-search', [StudioController::class, 'stockSearch'])->middleware('throttle:30,1,stock-search');
     // 🎬 Montador da aba Vox: concatena clipes do acervo (subidos ou da galeria) na ordem dada,
     // via o MESMO /v1/filmassemble da aba Filme. Ver StudioController::voxMontar.
     Route::post('/studio/vox-montar', [StudioController::class, 'voxMontar'])->middleware('throttle:10,1,vox-montar');
@@ -570,6 +580,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::get('/pronuncias', [PronunciaController::class, 'index']);
     Route::post('/pronuncias', [PronunciaController::class, 'store'])->middleware('throttle:60,1,pronuncias');
     Route::post('/pronuncias/previa', [PronunciaController::class, 'previa'])->middleware('throttle:60,1,pronuncias-previa');
+    Route::post('/pronuncias/testar-ab', [PronunciaController::class, 'testarAb'])->middleware('throttle:20,1,pronuncias-ab');
     Route::patch('/pronuncias/perfis/{id}/velocidade', [PronunciaController::class, 'velocidade'])->middleware('throttle:30,1,pronuncias-velocidade');
     Route::patch('/pronuncias/{id}', [PronunciaController::class, 'update'])->middleware('throttle:60,1,pronuncias');
     Route::delete('/pronuncias/{id}', [PronunciaController::class, 'destroy'])->middleware('throttle:60,1,pronuncias');

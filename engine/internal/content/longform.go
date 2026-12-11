@@ -454,6 +454,7 @@ type VideoOptions struct {
 	Duration  string              // "6"|"8"|"10": duração de CADA clipe Hailuo (default "6")
 	Narration bool                // gerar narração TTS por cena
 	VoiceID   string              // voz da narração (usada se Narration || Subtitles)
+	TTSModel  string              // modelo de síntese escolhido (catálogo kind=audio; vazio = padrão do serviço)
 	Lang      string              // "pt-BR"|"en-US" (default pt-BR) — narração/legenda
 	Subtitles bool                // queimar legenda
 	Music     bool                // trilha de fundo
@@ -1145,7 +1146,7 @@ func (s *Service) GenerateVideoUnified(ctx context.Context, opt VideoOptions) (S
 	}
 	// Montagem com etapas CONDICIONAIS: o ffmpeg-service pula TTS/legenda/música conforme as flags.
 	fin := acabamento(&opt)
-	videoURL, err := s.media.Shortform(ctx, out, opt.VoiceID, opt.Narration, opt.Subtitles, opt.Music, "", false, opt.Lang, opt.Aspect, opt.Sub, media.NarrationOpts{}, fin, media.TransitionOpts{})
+	videoURL, err := s.media.Shortform(ctx, out, opt.VoiceID, opt.Narration, opt.Subtitles, opt.Music, "", false, opt.Lang, opt.Aspect, opt.Sub, media.NarrationOpts{Model: opt.TTSModel}, fin, media.TransitionOpts{})
 	if err != nil {
 		return ShortResult{}, err
 	}
@@ -1200,12 +1201,16 @@ func acabamento(opt *VideoOptions) media.FinishOpts {
 }
 
 // VoxCenaPronta — uma cena aprovada do Vídeo, pronta para a montagem do Vox.
+// SceneType vazio/"i2v_clip"/"image_zoom" usa ClipURL; "motion_card" renderiza a diretiva MotionDSL.
 type VoxCenaPronta struct {
-	ClipURL   string `json:"clip_url"`
-	ImageBURL string `json:"image_b_url"`
-	Caption   string `json:"caption"`
-	Script    string `json:"script"`
-	Sfx       string `json:"sfx"`
+	SceneType string  `json:"scene_type,omitempty"`
+	MotionDSL string  `json:"motion_dsl,omitempty"`
+	Duration  float64 `json:"duration,omitempty"`
+	ClipURL   string  `json:"clip_url"`
+	ImageBURL string  `json:"image_b_url"`
+	Caption   string  `json:"caption"`
+	Script    string  `json:"script"`
+	Sfx       string  `json:"sfx"`
 }
 
 // AssembleVox — monta as cenas aprovadas do Vídeo com o MESMO acabamento do filme completo do
@@ -1215,16 +1220,28 @@ func (s *Service) AssembleVox(ctx context.Context, cenas []VoxCenaPronta, musicP
 	opt.Preset = VoxPreset
 	var out []media.ShortBeat
 	for _, c := range cenas {
-		if strings.TrimSpace(c.ClipURL) == "" {
+		clipURL := strings.TrimSpace(c.ClipURL)
+		if strings.EqualFold(strings.TrimSpace(c.SceneType), "motion_card") && clipURL == "" {
+			spec, err := ParseMotionDSL(c.MotionDSL, c.Caption, opt.Aspect, c.Duration, nil)
+			if err != nil {
+				return "", err
+			}
+			rendered, err := s.renderMotionCard(ctx, spec)
+			if err != nil {
+				return "", err
+			}
+			clipURL = rendered
+		}
+		if clipURL == "" {
 			continue
 		}
-		out = append(out, voxSegmentos(VoxPreset, c.ClipURL, c.ImageBURL, Beat{Caption: c.Caption, Script: c.Script, Sfx: c.Sfx})...)
+		out = append(out, voxSegmentos(VoxPreset, clipURL, c.ImageBURL, Beat{Caption: c.Caption, Script: c.Script, Sfx: c.Sfx})...)
 	}
 	if len(out) == 0 {
 		return "", fmt.Errorf("nenhuma cena pronta para montar")
 	}
 	fin := acabamento(&opt)
-	videoURL, err := s.media.Shortform(ctx, out, opt.VoiceID, opt.Narration, opt.Subtitles, opt.Music, musicPrompt, false, opt.Lang, opt.Aspect, opt.Sub, media.NarrationOpts{}, fin, media.TransitionOpts{})
+	videoURL, err := s.media.Shortform(ctx, out, opt.VoiceID, opt.Narration, opt.Subtitles, opt.Music, musicPrompt, false, opt.Lang, opt.Aspect, opt.Sub, media.NarrationOpts{Model: opt.TTSModel}, fin, media.TransitionOpts{})
 	if err != nil {
 		return "", err
 	}
@@ -1334,6 +1351,17 @@ func (s *Service) SynthesizeSpeech(ctx context.Context, text, voiceID, lang, mod
 		return s.media.PersistBytes(ctx, data, "tts", ext)
 	}
 
+	// 🎙️ HeyGen Voice 1 (voz pública ou clone; escolha explícita, sem reserva: a reserva falaria
+	// com outra voz)
+	if speech.IsHeygenSpeech(model) {
+		data, ext, err := s.speech.HeygenTTS(ctx, model, text, voiceID, lang)
+		if err != nil {
+			log.Printf("narração: heygen falhou: %v — sem fallback (escolha explícita)", err)
+			return "", err
+		}
+		return s.media.PersistBytes(ctx, data, "tts", ext)
+	}
+
 	// 🎙️ Google Gemini TTS (baixo custo / documentários / narração rápida)
 	if isGoogleSpeech(model) {
 		data, ext, err := s.speech.GoogleTTS(ctx, model, text, voiceID, lang, style)
@@ -1383,6 +1411,7 @@ func (s *Service) SynthesizeSpeech(ctx context.Context, text, voiceID, lang, mod
 // bytes crus sem alinhamento — pra não mentir precisão, modelo de bridge é ERRO aqui (o
 // chamador que quer timestamps escolhe um modelo que os tenha, e o erro diz isso).
 func (s *Service) SynthesizeSpeechWords(ctx context.Context, text, voiceID, lang, model, format, style string) (string, []media.Word, error) {
+	// A voz da HeyGen passa: o serviço de mídia a sintetiza com tempos por caractere (voz_heygen.py).
 	if adapter := cliSpeechAdapter(model); adapter != "" {
 		return "", nil, gerr.Configf("o modelo de narração %q não fornece timestamps por palavra — use o modelo padrão", model)
 	}

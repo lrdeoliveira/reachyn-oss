@@ -8,6 +8,7 @@
 import { useMemo, useState } from "react";
 import { Palette as PaletteIcon, Copy } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
+import { CardExtratorEstilo } from "@/components/studio/CardExtratorEstilo";
 import { CATEGORIES, PALETTES, type Palette } from "@/lib/colorPalettes";
 
 export default function PaletaDeCoresPage() {
@@ -34,6 +35,8 @@ export default function PaletaDeCoresPage() {
       <p className="sub">
         {`${PALETTES.length} paletas curadas por psicologia das cores, pra dar identidade visual consistente a personagens, cenários e marcas. Clique numa cor pra copiar o HEX, ou use "Copiar tudo" pra levar a paleta inteira.`}
       </p>
+
+      <CardExtratorEstilo />
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28 }}>
         <button type="button" className={`chip${filtro === "Todos" ? " on" : ""}`} onClick={() => setFiltro("Todos")}>

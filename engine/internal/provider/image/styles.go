@@ -34,6 +34,7 @@ var Styles = map[string]string{
 	// Texto legível é barrado de propósito — IA erra letra, e a legenda real é queimada na montagem.
 	"colagem":    ", editorial mixed-media collage in the style of explanatory-journalism motion graphics: archival photo cutouts with rough torn white paper borders, flat bold color fields (warm yellow, off-white paper, deep navy, coral red), halftone dot texture and paper grain, tape strips and subtle drop shadows, hand-drawn black marker circles, arrows and underlines, abstract unlabeled charts and stylized flat maps, generous negative space with FEW elements per frame, one dominant color per composition. Avoid: photorealism, live-action footage, 3D render, readable text, letters, words, numbers, captions, watermark, logo, talking characters, lip-sync, cluttered composition, color drift.",
 	"claymation": ", stop-motion claymation aesthetic, hand-sculpted clay texture with visible fingerprints and tool marks, charming imperfect forms, warm practical studio lighting, tactile handcrafted feel. Avoid: text, logos, watermarks, smooth CGI look, photorealism, distorted anatomy, AI artifacts.",
+	"ilustracao": ", hand-drawn 2D illustration, clean confident linework, readable shapes, flat consistent colors on every drawn element, drawn characters stay 2D even when the setting has depth. Avoid: text, logos, watermarks, photorealistic people, distorted anatomy, AI artifacts.",
 }
 
 // StylePrefix — vai no INÍCIO do prompt (peso máximo no difusor). Sem isso, temas
@@ -59,6 +60,7 @@ var StylePrefix = map[string]string{
 	"editorial":   "High-fashion editorial magazine photograph, dramatic studio lighting: ",
 	"colagem":     "Editorial mixed-media paper-collage motion-graphics frame, flat non-photorealistic cut-paper illustration (NOT a photograph, NOT live-action): ",
 	"claymation":  "Stop-motion claymation still, hand-sculpted clay texture (not photorealistic, not CGI): ",
+	"ilustracao":  "Hand-drawn 2D illustration (drawn characters are NOT photorealistic): ",
 }
 
 // StyledPrompt — monta o prompt com o estilo: prefixo (início, peso máx) + prompt + sufixo

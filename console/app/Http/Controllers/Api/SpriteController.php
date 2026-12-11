@@ -285,7 +285,14 @@ class SpriteController extends Controller implements HasMiddleware
     private function relay(Response $res): JsonResponse
     {
         if ($res->status() < 500) {
-            return response()->json($res->json() ?? [], $res->status());
+            $corpo = $res->json() ?? [];
+            // `notice` é aviso interno do fornecedor (versão de skill, link de terceiro): white-label,
+            // só o operador recebe.
+            if (is_array($corpo) && ! auth()->user()?->isOperator()) {
+                unset($corpo['notice']);
+            }
+
+            return response()->json($corpo, $res->status());
         }
 
         Log::warning('[sprite] engine falhou', [

@@ -30,8 +30,8 @@ const CATALOGO = {
     { voice_id: "v-en", name: "John US", language: "en-US", gender: "male" },
   ],
   engines: [
-    { id: "heygen-avatar-6-turbo", label: "Avatar 6 Turbo", credits: 35, desc: "Rápido com lip sync natural" },
-    { id: "heygen-avatar-6-pro", label: "Avatar 6 Pro", credits: 60, desc: "Máxima qualidade facial" },
+    { id: "heygen-avatar-6-turbo", label: "Avatar 6 Turbo", creditsPorSegundo: { "1080p": 10, "2k": 17.5 }, desc: "Rápido com lip sync natural" },
+    { id: "heygen-avatar-6-pro", label: "Avatar 6 Pro", creditsPorSegundo: { "1080p": 20, "2k": 29 }, desc: "Máxima qualidade facial" },
   ],
 };
 
@@ -200,7 +200,7 @@ describe("ApresentadorStudio", () => {
       ],
       engines: [
         ...CATALOGO.engines,
-        { id: "avatar_iv", label: "Avatar IV · Versátil", credits: 60 },
+        { id: "avatar_iv", label: "Avatar IV · Versátil", creditsPorSegundo: { image: 7.7, avatar: 16.1 } },
       ],
     };
 
@@ -225,5 +225,21 @@ describe("ApresentadorStudio", () => {
     fireEvent.change(selectMotor, { target: { value: "heygen-avatar-6-pro" } });
     expect(screen.getByRole("alert")).toHaveTextContent(/não suporta o motor selecionado/i);
     expect(screen.getByRole("alert")).toHaveTextContent(/Avatar IV/i);
+  });
+});
+
+describe("creditosEstimados (preço por segundo do apresentador)", () => {
+  it("multiplica os segundos da fala pelos créditos por segundo da resolução", async () => {
+    const { creditosEstimados } = await import("@/components/video/ApresentadorStudio");
+    const m = { id: "heygen-avatar-6-turbo", label: "x", creditsPorSegundo: { "1080p": 10, "2k": 17.5 } };
+    // 122 caracteres = 10 s de fala
+    expect(creditosEstimados(m, "1080p", "avatar", "a".repeat(122))).toBe(100);
+    expect(creditosEstimados(m, "2k", "avatar", "a".repeat(122))).toBe(175);
+    // fala curta: mínimo de 5 s
+    expect(creditosEstimados(m, "1080p", "avatar", "oi")).toBe(50);
+    // sem roteiro (áudio enviado): 30 s
+    expect(creditosEstimados(m, "1080p", "avatar", "")).toBe(300);
+    // motor sem tabela: sem estimativa
+    expect(creditosEstimados({ id: "x", label: "x" }, "1080p", "avatar", "oi")).toBeNull();
   });
 });
