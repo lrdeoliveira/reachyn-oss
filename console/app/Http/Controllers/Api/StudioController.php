@@ -763,6 +763,78 @@ class StudioController extends Controller implements HasMiddleware
     }
 
     /**
+     * POST /api/studio/carousel-enhance { draftId, index }
+     * ✨ Melhora UM slide do carrossel NO LUGAR.
+     *
+     * Por que não é o /enhance comum: aquele processa o arquivo final e anexa OUTRA imagem. No
+     * carrossel isso dava dois problemas: o upscale por IA mexe nas letras já desenhadas, e o
+     * resultado virava um arquivo solto, fora da ordem dos slides. Aqui o que é melhorado é o
+     * FUNDO (sem texto); o mesmo texto é recomposto por cima, nítido, e o arquivo do slide é
+     * trocado. No modo arte-total (texto dentro da imagem) não há fundo separado: melhora a
+     * própria imagem.
+     *
+     * Custo: o do modelo de melhorar (grátis quando roda na máquina local), estornado se falhar.
+     */
+    public function carouselEnhance(Request $r): JsonResponse
+    {
+        $t = $this->tenant($r);
+        $d = $this->draft($r, $r->input('draftId'));
+        $c = is_array($d->carousel) ? $d->carousel : [];
+        $slides = is_array($c['slides'] ?? null) ? $c['slides'] : [];
+        $i = (int) $r->input('index', -1);
+        $bg = trim((string) ($slides[$i]['image_url'] ?? ''));
+        if (! isset($slides[$i]) || ($slides[$i]['status'] ?? '') !== 'ready' || ! self::isOwnMediaUrl($bg)) {
+            return response()->json(['ok' => false, 'error' => 'Renderize o slide antes de melhorar.'], 422);
+        }
+        $mode = ($c['mode'] ?? 'editorial') === 'arte-total' ? 'arte-total' : 'editorial';
+        $format = in_array($c['format'] ?? '', ['feed', 'retrato', 'story', 'paisagem'], true) ? (string) $c['format'] : 'retrato';
+        if ($mode === 'editorial' && ! Composer::disponivel()) {
+            return response()->json(['ok' => false, 'error' => 'Compositor indisponível (config).'], 503);
+        }
+
+        // Mesma escolha do ✨ Melhorar da galeria: máquina local primeiro (grátis), senão nuvem.
+        $gm = GenModel::resolveSelectable(self::UPSCALE_LOCAL, 'image', $t->plan);
+        $local = $gm !== null;
+        $gm ??= GenModel::resolveSelectable('edit-upscale-pro', 'edit', $t->plan);
+        if (! $gm) {
+            return response()->json(['ok' => false, 'error' => 'Melhorar está indisponível agora (nenhum motor de ampliação ativo).'], 404);
+        }
+        $weight = $this->usage->weightFor('image');
+        $cost = $gm->cost_credits;
+        if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
+            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
+        }
+
+        try {
+            $novo = $this->engine()->timeout($local ? 580 : 300)->post(
+                '/v1/enhance',
+                GenPayload::enhancePayload($gm, self::downscaledImageUrl($bg, $local ? 1024 : 1536), $local ? 'png' : 'jpg')
+            )->json('url');
+        } catch (\Throwable) {
+            $novo = null;
+        }
+        $novo = is_string($novo) ? trim($novo) : '';
+        $final = $novo;
+        if ($novo !== '' && $mode === 'editorial') {
+            // Sem a recomposição o slide ficaria SEM o texto: nesse caso nada é trocado.
+            $final = (string) GenerateCarouselSlideJob::comporSlide($d, $t, $i, $novo, $format);
+        }
+        if ($novo === '' || $final === '') {
+            $this->usage->refund($t, 'image', $weight, $cost);
+
+            return response()->json(['ok' => false, 'error' => 'Não foi possível melhorar este slide. Nada foi cobrado e o slide ficou como estava.'], 502);
+        }
+
+        $gravado = GenerateCarouselSlideJob::gravarSlide($d->id, $i, $novo, $final, $mode === 'editorial', true);
+        Audit::log('studio.carousel.enhance', ['tenant_id' => $t->id, 'draft_id' => $d->id, 'slide' => $i + 1]);
+
+        return response()->json([
+            'ok' => true, 'draftId' => $d->id,
+            'carousel' => $gravado['carousel'] ?? $c, 'media' => $gravado['media'] ?? ($d->media ?? []),
+        ]);
+    }
+
+    /**
      * Palavras/segundo de LEITURA SILENCIOSA de texto curto na tela. Adulto lê prosa a ~3,3–4,2
      * p/s; texto editorial curto, quebrado em blocos e com realce, lê mais rápido que prosa —
      * mas o espectador também precisa VER a imagem. 3,6 é o meio-termo que sobreviveu ao teste.

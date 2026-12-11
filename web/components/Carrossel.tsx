@@ -29,6 +29,7 @@ type Slide = {
   slide_url?: string;
   status?: string;
   error?: string;
+  enhanced?: boolean;
 };
 
 type Plano = {
@@ -87,7 +88,8 @@ export function Carrossel({
   // slides por clique) e era a única que não deixava escolher o motor.
   const [imageModels, setImageModels] = useState<{ slug: string; display_name: string; cost_credits: number | null; real_name?: string; qualities?: unknown[]; origem?: string }[]>([]);
   const [imageModel, setImageModel] = useState("");
-  const [busy, setBusy] = useState<"" | "plano" | "render" | "video">("");
+  const [busy, setBusy] = useState<"" | "plano" | "render" | "video" | "melhorar">("");
+  const [melhorando, setMelhorando] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
   useRedeDeProtecao((m) => { setBusy(""); setMsg("❌ " + m); });
   const [plano, setPlano] = useState<Plano | null>(null);
@@ -170,6 +172,28 @@ export function Carrossel({
 
   // 🎬 Junta os slides prontos num vídeo (o backend /studio/carousel-video já existia e nunca
   // teve botão: o carrossel virava vídeo só por quem chamasse a API na mão).
+  // ✨ Melhorar NO LUGAR: o servidor refaz o fundo do slide em alta e recompõe o mesmo texto por
+  // cima. Não nasce arquivo novo — o slide continua sendo um só, na mesma posição.
+  async function melhorar(i: number) {
+    if (!draftId || busy !== "") return;
+    setBusy("melhorar"); setMelhorando(i); setMsg("✨ Melhorando o slide… pode levar alguns minutos; não feche a página.");
+    try {
+      const r = await sfetch("/api/studio/carousel-enhance", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draftId, index: i }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!d.ok) { setMsg("❌ " + (d.message || d.error || "não foi possível melhorar")); return; }
+      if (d.carousel) setPlano(d.carousel);
+      onMedia?.();
+      setMsg("✅ Slide melhorado.");
+    } catch {
+      setMsg("❌ não foi possível melhorar o slide");
+    } finally {
+      setBusy(""); setMelhorando(null);
+    }
+  }
+
   async function virarVideo() {
     const did = draftId || "";
     if (!did) { setMsg("❌ Gere o plano primeiro."); return; }
@@ -302,11 +326,19 @@ export function Carrossel({
                   <p key={j} className="txt" style={{ margin: 0, fontSize: j === 0 ? ".84rem" : ".76rem", fontWeight: j === 0 ? 700 : 400, color: j === 0 ? "var(--text)" : "var(--muted)" }}>{b}</p>
                 ))}
                 {s.slide_url || s.status === "error" ? (
-                  // Re-render POR SLIDE: consertar um slide fraco não deve custar o carrossel inteiro.
-                  <button className="btn edit xs" disabled={busy !== ""} onClick={() => renderizar(i)}
-                    title="Gera de novo só este slide, usando a capa já pronta como referência (1 imagem).">
-                    🔁 Refazer este slide
-                  </button>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: "auto" }}>
+                    {/* Re-render POR SLIDE: consertar um slide fraco não deve custar o carrossel inteiro. */}
+                    <button className="btn edit xs" style={{ flex: 1 }} disabled={busy !== ""} onClick={() => renderizar(i)}
+                      title="Gera de novo só este slide, usando a capa já pronta como referência (1 imagem).">
+                      🔁 Refazer
+                    </button>
+                    {s.slide_url && s.status === "ready" && (
+                      <button className="btn edit xs" style={{ flex: 1 }} disabled={busy !== "" || !!s.enhanced} onClick={() => melhorar(i)}
+                        title={s.enhanced ? "Este slide já foi melhorado." : "Dobra a qualidade da imagem deste slide e redesenha o texto por cima. Troca o arquivo do slide, sem criar outro."}>
+                        {melhorando === i ? "✨ Melhorando…" : s.enhanced ? "✨ Melhorado" : "✨ Melhorar"}
+                      </button>
+                    )}
+                  </div>
                 ) : null}
               </div>
             ))}
