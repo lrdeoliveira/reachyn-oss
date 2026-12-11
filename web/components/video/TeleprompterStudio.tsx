@@ -28,6 +28,8 @@ export function TeleprompterStudio() {
   const [recording, setRecording] = useState(false);
   const [recordMode, setRecordMode] = useState<"element-capture" | "webcam-only" | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  // Nome do arquivo fixado quando a gravação termina (Date.now() no render é impuro: o lint barra).
+  const [downloadName, setDownloadName] = useState("reachyn-aula.webm");
 
   const [showPrompter, setShowPrompter] = useState(true);
   const [scrolling, setScrolling] = useState(false);
@@ -164,6 +166,7 @@ export function TeleprompterStudio() {
       rec.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: mime });
         if (blob.size > 0) {
+          setDownloadName(`reachyn-aula-${Date.now()}.webm`);
           setDownloadUrl(URL.createObjectURL(blob));
           toast.ok("Gravação pronta! Confira abaixo ou baixe o vídeo.");
         }
@@ -398,7 +401,7 @@ export function TeleprompterStudio() {
         <div style={{ padding: 14, borderRadius: 12, border: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <strong>Gravação pronta ({recordMode === "element-capture" ? "Palco 16:9 sem teleprompter" : "Câmera direta"})</strong>
-            <a href={downloadUrl} download={`reachyn-aula-${Date.now()}.webm`} className="btn ok sm">
+            <a href={downloadUrl} download={downloadName} className="btn ok sm">
               <Download size={14} /> Baixar vídeo (.webm)
             </a>
           </div>
