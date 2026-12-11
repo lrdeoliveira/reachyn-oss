@@ -35,7 +35,7 @@ describe("Modelo (seletor único)", () => {
     estado.modelos = [VIDEO[1], VIDEO[2]];
     render(<Modelo kind="video" />);
     await waitFor(() => expect(screen.getByRole("combobox")).toHaveValue("vid-api-b"));
-    expect(modeloEscolhido("video")).toBe("vid-api-b");
+    await waitFor(() => expect(modeloEscolhido("video")).toBe("vid-api-b"));
     await userEvent.selectOptions(screen.getByRole("combobox"), "vid-api-instavel");
     expect(modeloEscolhido("video")).toBe("vid-api-instavel");
     expect(screen.getByRole("combobox").title).toMatch(/fora do ar/);
@@ -51,7 +51,9 @@ describe("Modelo (seletor único)", () => {
   it("comRef mostra só quem aceita imagem de referência e guarda a escolha em chave própria", async () => {
     render(<Modelo kind="video" comRef />);
     await waitFor(() => expect(opcoes()).toEqual(["vid-grok"]));
-    expect(modeloEscolhido("video", true)).toBe("vid-grok");
+    // A escolha é gravada num efeito DEPOIS de a lista aparecer: ler na mesma volta falhava de
+    // vez em quando com a suíte inteira rodando em paralelo.
+    await waitFor(() => expect(modeloEscolhido("video", true)).toBe("vid-grok"));
     expect(modeloEscolhido("video")).toBe("");
   });
 
