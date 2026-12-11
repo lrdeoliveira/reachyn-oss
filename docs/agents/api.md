@@ -41,6 +41,13 @@ Mesmo grupo autenticado. Síncrono; modelo `async` do catálogo = 422 (vai por `
 | POST | `/api/generate/video` |
 | POST | `/api/generate/thumbnail` |
 
+ComfyUI no Google Colab (botão ☁️ Colab, só operador; guia em `docs/COMFYUI-NO-COLAB.md`):
+
+| Método | Rota | Função |
+|---|---|---|
+| GET | `/api/comfy/server` | Status do controle (`configured`, `reachable`, `service`, `ready`, `gpu`, `units`). Quem não é operador recebe `configured=false` |
+| POST | `/api/comfy/server/{start\|stop}` | Liga (`?gpu=`) ou desliga a sessão. Não operador = 403; 10 por minuto |
+
 ## MCP (`console`)
 
 `POST /api/mcp/reachyn`. Ability `mcp`. Tools (delegam ao `StudioController`):
@@ -51,6 +58,6 @@ Mesmo grupo autenticado. Síncrono; modelo `async` do catálogo = 422 (vai por `
 
 `GET /health` é público (liveness). Toda `/v1/*` exige `X-Admin-Token` = `ENGINE_ADMIN_TOKEN` do console. Sem token = 403.
 
-Núcleo: `POST /v1/research`, `/v1/text`, `/v1/image`, `/v1/video`, `/v1/tts`, `/v1/music`, `/v1/veo`, `/v1/thumbnail`. Lista completa: `engine/internal/api/api.go` → `Routes()`.
+Núcleo: `POST /v1/research`, `/v1/text`, `/v1/image`, `/v1/video`, `/v1/tts`, `/v1/music`, `/v1/veo`, `/v1/thumbnail`. Lista completa: `engine/internal/api/api.go` → `Routes()`. O controle do Colab é `GET /v1/comfy/server` e `POST /v1/comfy/server/{start|stop}`, repassados a `COMFY_CONTROL_URL` com `X-Control-Token` (`engine/internal/api/comfyserver.go`).
 
 O engine escolhe o adapter pelo slug do modelo (`minimax`, `ollama`, `fal`, `veo`, …). Esses slugs são contrato de fio — **não renomeie**.
