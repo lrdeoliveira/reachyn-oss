@@ -143,6 +143,31 @@ export function Carrossel({
     }, 4000);
   }, [parar, onMedia]);
 
+  // Reabrir a página (ou voltar para a aba) com um rascunho que JÁ tem carrossel: o plano e os
+  // slides vivem no rascunho, mas a tela só os lia durante a geração. Depois de recarregar, os
+  // cartões sumiam, e como a grade de baixo não repete mais os slides (2026-12-10), o carrossel
+  // pronto ficava sem lugar para aparecer. Aqui a tela lê o rascunho ao abrir.
+  const carregadoRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!draftId || carregadoRef.current === draftId) return;
+    carregadoRef.current = draftId;
+    // Sem "cancelar no cleanup": o `acompanhar` muda de identidade a cada render do Estúdio, o
+    // efeito reexecuta e um cleanup descartaria a resposta desta leitura. A trava é a ref.
+    sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).then((r) => {
+      const c: Plano | null = r?.ok ? (r.draft.carousel ?? null) : null;
+      if (carregadoRef.current !== draftId || !c) return;
+      setPlano((atual) => atual ?? c);
+      if (c.format) setFormat(c.format);
+      if (c.mode) setMode(c.mode);
+      if (c.tone) setTone(c.tone);
+      // Só retoma o acompanhamento se ninguém estiver acompanhando (quem acabou de pedir o plano já está).
+      if (!pollRef.current && (c.status === "generating" || (c.slides ?? []).some((sl) => sl.status === "rendering"))) {
+        setBusy(c.status === "generating" ? "plano" : "render");
+        acompanhar(draftId);
+      }
+    }).catch(() => {});
+  }, [draftId, acompanhar]);
+
   async function gerarPlano() {
     if (!topic.trim()) { setMsg("❌ Descreva o tema ou cole o conteúdo."); return; }
     setBusy("plano"); setMsg("✍️ Escrevendo o carrossel…");
