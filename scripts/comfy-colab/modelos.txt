@@ -1,0 +1,78 @@
+# Modelos que o ComfyUI do Colab baixa (com o Drive montado, ficam em MyDrive/ComfyUI/models).
+#
+# Uma linha por arquivo:   <pacote>  <arquivo>  [<pasta em models/>  <link>]
+#
+# Sem pasta e link, o arquivo é procurado pelo nome no índice dos modelos de fluxo que vêm com o
+# ComfyUI (comfyui_workflow_templates), que já traz pasta e link oficiais. Para achar um nome:
+#   ./scripts/comfy-colab/modelos.sh buscar <trecho>
+# Com pasta e link, o arquivo é baixado do link e gravado com o nome da linha (serve para renomear).
+#
+# Os nomes abaixo são os que o engine usa nos fluxos (engine/internal/provider/*/comfy*.go).
+# Confira a licença de cada modelo antes de uso comercial.
+# --- imagem
+imagem  z_image_turbo_bf16.safetensors
+imagem  qwen_3_4b.safetensors
+imagem  z_image_ae.safetensors  vae  https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors
+imagem  Z-Image-Turbo-Fun-Controlnet-Union.safetensors
+imagem  qwen_image_2.1_int8_convrot.safetensors
+imagem  qwen3vl_8b_int8_convrot.safetensors
+imagem  qwen_image_2.1_vae_bf16.safetensors
+imagem  sd_xl_base_1.0.safetensors
+imagem  v1-5-pruned-emaonly-fp16.safetensors  checkpoints  https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors
+imagem  dreamshaper_8.safetensors  checkpoints  https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors
+imagem  pixel-art-xl-v1.1.safetensors  loras  https://huggingface.co/nerijs/pixel-art-xl/resolve/main/pixel-art-xl.safetensors
+
+# --- vídeo
+video   wan2.2_ti2v_5B_fp16.safetensors
+video   wan2.2_vae.safetensors
+video   umt5_xxl_fp8_e4m3fn_scaled.safetensors
+video   wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors
+video   wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors
+video   wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors
+video   wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors
+video   wan_2.1_vae.safetensors
+video   film_net_fp16.safetensors
+video   seedvr2_3b_int8_convrot.safetensors
+video   seedvr2_ema_vae_fp16.safetensors
+
+# --- vídeo com áudio (MiniMax H3, o maior de todos)
+h3      minimax_h3_fl2va_pruned_int8_convrot.safetensors
+h3      qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+h3      minimax_h3_video_vae_fp16.safetensors
+h3      minimax_h3_audio_vae_fp32.safetensors
+# Pika H3 Flex: o engine usa o nome "comfy_bf16"; o arquivo oficial é o v1_bf16 (baixado e renomeado)
+h3      pika_h3_flex_fl2va_comfy_bf16.safetensors  loras  https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/pika_h3_flex_fl2va_v1_bf16.safetensors
+# H3: VAE de vídeo int8 (i2v) e codificador int8 (edição de imagem). O codificador nvfp4 exige GPU Blackwell (G4).
+h3      minimax_h3_video_vae_int8_convrot.safetensors  vae  https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors
+h3      qwen3vl_32b_minimax_h3_int8_convrot.safetensors  text_encoders  https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+
+# --- 3D
+3d      hunyuan_3d_v2.1.safetensors
+3d      hunyuan3d-dit-v2_fp16.safetensors
+3d      trellis_2_int8_convrot.safetensors
+3d      trellis_2_shape_vae_bf16.safetensors
+3d      trellis_2_texture_vae_bf16.safetensors
+3d      pixal3d_int8_convrot.safetensors
+3d      dino_v3_L_naf_fp32.safetensors
+3d      moge_2_vitl_normal_fp16.safetensors
+
+3d      hunyuan3d-dit-v2-mv_fp16.safetensors
+3d      hunyuan3d-dit-v2-mv-turbo_fp16.safetensors
+3d      pixal3d_multiview_int8_convrot.safetensors
+3d      sam_3d_body_dinov3_bf16.safetensors
+3d      rt_detr_v4-x-hgnet_fp32.safetensors
+
+# --- áudio (música e efeitos; conjuntos completos tirados dos fluxos prontos audio_*.json)
+audio   yue2_3b_int8_convrot.safetensors
+audio   ace_step_1.5_turbo_aio.safetensors
+audio   minimax_music3_dit_fp16.safetensors
+audio   minimax_music3_dav.safetensors
+audio   minimax_music3_text_encoder_pruned_int8_convrot.safetensors
+audio   stable_audio_3_medium.safetensors
+audio   qwen3.5_2b_bf16.safetensors
+audio   t5gemma_b_b_ul2.safetensors
+
+# --- apoio (recorte, segmentação)
+apoio   birefnet.safetensors
+apoio   sam3.1_multiplex_fp16.safetensors
+
