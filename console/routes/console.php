@@ -32,6 +32,18 @@ Schedule::command('reachyn:publish-due')
     ->everyMinute()
     ->withoutOverlapping();
 
+// 🤖 PILOTO AUTOMÁTICO: cada peça anda no máximo um passo por tique. A cada 5 minutos — os
+// passos longos (cenas, montagem) levam mais que isso, então consultar mais vezes não adianta.
+// Sem PILOTO_ATIVO=true o comando sai sem fazer nada.
+Schedule::command('reachyn:piloto-tique')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();
+
+// Lixeira da Galeria: some de vez o que foi apagado há mais de 30 dias (registro + arquivo).
+Schedule::command('reachyn:lixeira-limpar')
+    ->dailyAt('03:40')
+    ->withoutOverlapping();
+
 // LINK DO POST: várias redes só liberam o permalink minutos depois do aceite, fora da espera
 // curta da publicação. Volta a cada 10 minutos nas publicações dos últimos 3 dias e preenche o
 // que faltar; depois disso quem ainda está sem link não vai ter (rede que não devolve).

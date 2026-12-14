@@ -50,6 +50,8 @@ class AssembleFilmJob implements ShouldQueue
         // Quadros das cenas (mesma ordem dos clipes): só servem pra carimbar no filme o modelo de
         // imagem. Fora do payload porque o engine não usa.
         public array $imageUrls = [],
+        public ?int $debitoId = null,     // débito da montagem 'short' (UsageService::ultimoDebito no despacho)
+        public ?int $debitoEfeito = null, // débito da narração/legenda 'effect' cobrada junto
     ) {}
 
     public function handle(): void
@@ -104,9 +106,9 @@ class AssembleFilmJob implements ShouldQueue
         }
         if ($t = Tenant::find($this->tenantId)) {
             $usage = app(UsageService::class);
-            $usage->refund($t, 'short', 1);
+            $usage->refund($t, 'short', 1, null, $this->debitoId);
             if ($this->effectCost > 0) {
-                $usage->refund($t, 'effect', $this->effectCost);
+                $usage->refund($t, 'effect', $this->effectCost, null, $this->debitoEfeito);
             }
         }
     }

@@ -5,6 +5,7 @@
 // peça completa (voz + legenda + trilha) pelo /api/studio/vox-montar → /v1/filmassemble. Antes
 // ficava dentro do Filme e a tela tinha dois "Montar vídeo" fazendo coisas diferentes.
 
+import { VolumeDaTrilha, volumeDaTrilhaSalvo } from "@/components/VolumeDaTrilha";
 import { useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useJobs } from "@/lib/jobs";
@@ -161,7 +162,7 @@ export function MontadorClipes() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           draftId, clipUrls: clipes.map((c) => c.url), aspect: montAspect,
-          music: montMusica, ...(montMusica && montMusicaDesc.trim() ? { musicPrompt: montMusicaDesc.trim() } : {}),
+          music: montMusica, musicVolume: volumeDaTrilhaSalvo(), ...(montMusica && montMusicaDesc.trim() ? { musicPrompt: montMusicaDesc.trim() } : {}),
           // 🎙️ Montagem COMPLETA: a fala de cada cena + a duração real medida no arquivo (é ela
           // que o servidor usa pra recobrar o teto). Sem narração, nada disto vai — e o servidor
           // faz o concat puro de sempre.
@@ -298,6 +299,7 @@ export function MontadorClipes() {
           style={{ display: "flex", alignItems: "center", gap: 6, fontSize: ".82rem", cursor: "pointer", paddingBottom: 9 }}>
           <input type="checkbox" checked={montMusica} onChange={(e) => setMontMusica(e.target.checked)} /> 🎵 Trilha de fundo
         </label>
+        {montMusica && <VolumeDaTrilha />}
         {montMusica && (
           <input value={montMusicaDesc} onChange={(e) => setMontMusicaDesc(e.target.value)} maxLength={300}
             placeholder="Clima da trilha (opcional) — ex.: documental, tensa, piano minimalista"
@@ -310,7 +312,6 @@ export function MontadorClipes() {
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         {capaUrl
-          // eslint-disable-next-line @next/next/no-img-element -- miniatura do nosso storage, sem otimizador
           ? <img src={capaUrl} alt="Capa escolhida" style={{ width: 40, height: 40, objectFit: "cover", borderRadius: 6, border: "1px solid var(--line)" }} />
           : null}
         <button className="btn edit sm" type="button" disabled={anyBusy} onClick={() => setEscolhendoCapa(true)}

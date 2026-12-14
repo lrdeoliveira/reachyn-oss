@@ -61,30 +61,84 @@ final class GenPayload
      * (de outro provedor) daria erro. Voz fora da lista → a 1ª do idioma (ou a 1ª da lista).
      * Modelo sem lista própria → a voz recebida, intacta.
      */
-    public static function vozParaModelo(?GenModel $am, string $voiceId, string $lang): string
+    public static function vozParaModelo(?GenModel $am, string $voiceId, string $lang, string $propria = ''): string
     {
         $vs = $am?->capabilities[$am->provider]['voices'] ?? null;
         if (! is_array($vs) || ! $vs) {
             return $voiceId;
         }
+        // A voz que a marca clonou neste provedor não está na lista do catálogo, e vale.
+        if ($propria !== '' && $voiceId === $propria) {
+            return $voiceId;
+        }
         $ids = [];
-        $doIdioma = null;
-        $prefixo = strtolower(substr($lang, 0, 2));
         foreach ($vs as $v) {
             $id = is_array($v) ? (string) ($v['id'] ?? '') : '';
-            if ($id === '') {
-                continue;
-            }
-            $ids[] = $id;
-            if ($doIdioma === null && str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo)) {
-                $doIdioma = $id;
+            if ($id !== '') {
+                $ids[] = $id;
             }
         }
         if ($voiceId !== '' && in_array($voiceId, $ids, true)) {
             return $voiceId;
         }
+        $doIdioma = self::vozesDoIdioma($vs, $lang)[0]['id'] ?? null;
 
         return $doIdioma ?? ($ids[0] ?? $voiceId);
+    }
+
+    /**
+     * Vozes de uma lista [{id,language,...}] para o idioma pedido. Prefere o CÓDIGO COMPLETO
+     * (pt-BR não pega pt-PT; en-US não pega en-GB); só cai no prefixo do idioma ('pt', 'en')
+     * quando nenhuma voz tem o código exato. Sem nenhuma do idioma, devolve [].
+     *
+     * @param  array<int,mixed>  $vozes
+     * @return list<array>
+     */
+    public static function vozesDoIdioma(array $vozes, string $lang): array
+    {
+        $validas = array_values(array_filter($vozes, fn ($v) => is_array($v) && (string) ($v['id'] ?? '') !== ''));
+        $cod = strtolower(str_replace('_', '-', trim($lang)));
+        $exatas = array_values(array_filter($validas, fn ($v) => strtolower((string) ($v['language'] ?? '')) === $cod));
+        if ($exatas !== []) {
+            return $exatas;
+        }
+        $prefixo = substr($cod, 0, 2);
+
+        return array_values(array_filter($validas, fn ($v) => str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo)));
+    }
+
+    /**
+     * Vozes do ELENCO DO PROJETO inteiro (todas as falas de todas as cenas): cada PERSONAGEM ganha
+     * uma voz própria do modelo e a mantém em todas as cenas. A atribuição é feita UMA vez, na ordem
+     * de aparição — calculada por cena, o mesmo personagem trocava de voz e personagens diferentes
+     * repetiam a mesma. Voz de origem que já é do modelo fica; as demais pegam as livres do idioma.
+     * Modelo sem lista própria → cada personagem fica com a voz de origem.
+     *
+     * @param  array<string,string>  $personagens  nome → voz de origem ('' = sem voz definida)
+     * @return array<string,string> nome → voz a usar
+     */
+    public static function vozesDoProjeto(?GenModel $am, array $personagens, string $lang): array
+    {
+        $vs = $am?->capabilities[$am->provider]['voices'] ?? null;
+        if (! is_array($vs) || ! $vs) {
+            return array_map('strval', $personagens);
+        }
+        $todas = array_values(array_filter(array_map(fn ($v) => is_array($v) ? (string) ($v['id'] ?? '') : '', $vs)));
+        $doIdioma = array_values(array_filter(array_map(fn ($v) => (string) $v['id'], self::vozesDoIdioma($vs, $lang)))) ?: $todas;
+        $reservadas = array_values(array_filter($personagens, fn ($id) => in_array((string) $id, $todas, true)));
+        $livres = array_values(array_diff($doIdioma, $reservadas)) ?: $doIdioma;
+        $mapa = [];
+        $k = 0;
+        foreach ($personagens as $nome => $origem) {
+            if (in_array((string) $origem, $todas, true)) {
+                $mapa[$nome] = (string) $origem;
+            } else {
+                $mapa[$nome] = $livres[$k % count($livres)];
+                $k++;
+            }
+        }
+
+        return $mapa;
     }
 
     /**
@@ -104,11 +158,7 @@ final class GenPayload
             return array_combine($origem, $origem) ?: [];
         }
         $todas = array_values(array_filter(array_map(fn ($v) => is_array($v) ? (string) ($v['id'] ?? '') : '', $vs)));
-        $prefixo = strtolower(substr($lang, 0, 2));
-        $doIdioma = array_values(array_filter(array_map(
-            fn ($v) => is_array($v) && str_starts_with(strtolower((string) ($v['language'] ?? '')), $prefixo) ? (string) ($v['id'] ?? '') : '',
-            $vs,
-        ))) ?: $todas;
+        $doIdioma = array_values(array_filter(array_map(fn ($v) => (string) $v['id'], self::vozesDoIdioma($vs, $lang)))) ?: $todas;
         $usadas = array_values(array_filter($origem, fn ($id) => in_array($id, $todas, true)));
         $livres = array_values(array_diff($doIdioma, $usadas)) ?: $doIdioma;
         $mapa = [];
@@ -123,6 +173,24 @@ final class GenPayload
         }
 
         return $mapa;
+    }
+
+    /**
+     * Preço (créditos) de UM clipe de `$segundos` s. Padrão do catálogo: p5 para ≤ 9 s, p10 para
+     * ≥ 10 s, senão cost_credits. Modelos da HeyGen cobram POR SEGUNDO: fora de 5/10 s o preço
+     * sai proporcional ao p5 do próprio catálogo (p5 / 5 por segundo, arredondado pra cima) —
+     * sem isso um clipe de 6 ou 8 s era cobrado como 5 s.
+     */
+    public static function precoClipe(?GenModel $gm, ?array $q, int $segundos): ?int
+    {
+        $segundos = max(1, $segundos);
+        $p5 = isset($q['p5']) && is_numeric($q['p5']) ? (int) $q['p5'] : null;
+        if ($gm?->provider === 'heygen' && $p5 !== null && ! in_array($segundos, [5, 10], true)) {
+            return (int) ceil($p5 / 5 * $segundos);
+        }
+        $p = $q[$segundos >= 10 ? 'p10' : 'p5'] ?? $q['p5'] ?? null;
+
+        return $p !== null ? (int) $p : $gm?->cost_credits;
     }
 
     public static function quality(?GenModel $gm, ?string $want): ?array
@@ -187,6 +255,13 @@ final class GenPayload
             $line['magnific'] = self::motorSpec($vm, $quality) ?: new \stdClass;
         } elseif ($vm->provider === 'kie') {
             $line['kie'] = self::motorSpec($vm, $quality) ?: new \stdClass;
+        } elseif ($vm->provider === 'higgsfield') {
+            // A faixa (resolução/modo) viaja no id: "base@480p". O engine põe no campo certo do
+            // schema de cada workflow (provider/higgsfield/models.go). Sem escolha → padrão/1ª.
+            $q = $quality ?? self::quality($vm, null);
+            if (! empty($q['key']) && ! str_contains((string) $vm->provider_model_id, '@')) {
+                $line['primary'] = $vm->provider_model_id.'@'.$q['key'];
+            }
         }
 
         return ['video' => $line];

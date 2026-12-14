@@ -43,3 +43,22 @@ func (c *Client) HiggsfieldVideo(ctx context.Context, model, prompt, aspect, dur
 
 	return c.higgsfield.Run(ctx, path, body)
 }
+
+// HiggsfieldReferencia — reference-to-video: o vídeo de referência (ex.: a prévia em blocos) dita
+// câmera, posição e tempo; as imagens dão a aparência ("image N" no prompt, na ordem). Devolve a
+// URL efêmera (7 dias); quem chama persiste.
+func (c *Client) HiggsfieldReferencia(ctx context.Context, model, prompt, aspect, duration, resolution string, images, videos []string) (string, error) {
+	if !c.HasHiggsfield() {
+		return "", fmt.Errorf("vídeo: motor não configurado")
+	}
+	fam, ok := higgsfield.Lookup(model)
+	if !ok || fam.Kind != higgsfield.KindVideo {
+		return "", gerr.Configf("vídeo: modelo não suportado")
+	}
+	path, body, err := fam.BuildRef(prompt, aspect, duration, resolution, images, videos)
+	if err != nil {
+		return "", err
+	}
+
+	return c.higgsfield.Run(ctx, path, body)
+}

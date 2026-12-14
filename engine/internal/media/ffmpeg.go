@@ -142,6 +142,22 @@ type CoverMusicOpts struct {
 	CoverFirstFrames *bool
 }
 
+// Volume da trilha pedido na requisição (0..100; 50 = o nível padrão da mixagem), levado pelo
+// contexto até as duas montagens. Sem valor no contexto o payload fica idêntico ao antigo.
+type chaveVolumeDaTrilha struct{}
+
+// ComVolumeDaTrilha devolve um contexto que carrega o volume da trilha (limitado a 0..100).
+func ComVolumeDaTrilha(ctx context.Context, v int) context.Context {
+	return context.WithValue(ctx, chaveVolumeDaTrilha{}, max(0, min(100, v)))
+}
+
+// volumeDaTrilha põe o volume no body da montagem, se a requisição trouxe um.
+func volumeDaTrilha(ctx context.Context, body map[string]any) {
+	if v, ok := ctx.Value(chaveVolumeDaTrilha{}).(int); ok {
+		body["music_volume"] = v
+	}
+}
+
 // apply — põe no body só o que foi informado: sem nenhum campo o payload fica idêntico ao antigo.
 func (o CoverMusicOpts) apply(body map[string]any) {
 	if o.MusicURL != "" {
@@ -303,6 +319,7 @@ func (c *Client) Shortform(ctx context.Context, beats []ShortBeat, voiceID strin
 		body["transitions"] = tb // 🎬 F1 (o serviço degrada xfade→fadeblack no shortform)
 	}
 	fin.CoverMusic.apply(body)
+	volumeDaTrilha(ctx, body)
 	if err := c.post(ctx, "/shortform", body, &out); err != nil {
 		return "", err
 	}
@@ -504,6 +521,7 @@ func (c *Client) ConcatClips(ctx context.Context, clipURLs []string, o FilmMixOp
 		body["overlay_urls"] = o.OverlayURLs // F4: overlay de partículas por trecho
 	}
 	o.CoverMusic.apply(body)
+	volumeDaTrilha(ctx, body)
 	if err := c.post(ctx, "/concat-clips", body, &out); err != nil {
 		return "", err
 	}
@@ -673,13 +691,18 @@ func (c *Client) Ingest(ctx context.Context, url string) (string, error) {
 	return out.VideoURL, nil
 }
 
-// Thumbnail — frame + título queimado (ffmpeg-service /thumbnail).
-func (c *Client) Thumbnail(ctx context.Context, videoURL, title string) (string, error) {
+// Thumbnail — frame + título queimado (ffmpeg-service /thumbnail). cores (opcional): paleta do
+// canal para o título, {texto, borda, caixa} em #RRGGBB; o serviço ignora o que for inválido.
+func (c *Client) Thumbnail(ctx context.Context, videoURL, title string, cores map[string]string) (string, error) {
 	var out struct {
 		URL   string `json:"url"`
 		Error string `json:"error"`
 	}
-	if err := c.post(ctx, "/thumbnail", map[string]any{"video_url": videoURL, "title": title}, &out); err != nil {
+	body := map[string]any{"video_url": videoURL, "title": title}
+	if len(cores) > 0 {
+		body["cores"] = cores
+	}
+	if err := c.post(ctx, "/thumbnail", body, &out); err != nil {
 		return "", err
 	}
 	if out.URL == "" {
@@ -712,6 +735,38 @@ func (c *Client) PersistWithHeaders(ctx context.Context, url, kind, ext string, 
 		return url
 	}
 	return out.URL
+}
+
+// persistBackoff — esperas entre as tentativas do PersistDurable (variável pra os testes).
+var persistBackoff = []time.Duration{time.Second, 3 * time.Second}
+
+// PersistDurable — igual ao Persist, mas SEM fallback pra URL de origem: tenta de novo (3
+// tentativas, backoff curto) e, se ainda falhar, devolve erro. Pra mídia cuja URL de origem é
+// efêmera (ex.: provedor expira em 7 dias) e não pode ir pra Galeria; quem chama estorna.
+func (c *Client) PersistDurable(ctx context.Context, url, kind, ext string) (string, error) {
+	if url == "" {
+		return "", fmt.Errorf("persist: URL vazia")
+	}
+	if strings.Contains(url, "s3.example.com") {
+		return url, nil
+	}
+	for i := 0; ; i++ {
+		var out struct {
+			URL string `json:"url"`
+		}
+		err := c.post(ctx, "/persist", map[string]any{"url": url, "kind": kind, "ext": ext}, &out)
+		if err == nil && out.URL != "" {
+			return out.URL, nil
+		}
+		if i >= len(persistBackoff) {
+			return "", fmt.Errorf("não foi possível salvar a mídia gerada de forma durável")
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(persistBackoff[i]):
+		}
+	}
 }
 
 // NormalizeImage — devolve uma URL cuja imagem é PNG/JPEG de verdade, com extensão e

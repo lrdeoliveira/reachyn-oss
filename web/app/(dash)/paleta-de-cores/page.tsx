@@ -9,6 +9,7 @@ import { useMemo, useState } from "react";
 import { Palette as PaletteIcon, Copy } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { CardExtratorEstilo } from "@/components/studio/CardExtratorEstilo";
+import { RegrasDaMarca } from "@/components/piloto/RegrasDaMarca";
 import { CATEGORIES, PALETTES, type Palette } from "@/lib/colorPalettes";
 
 export default function PaletaDeCoresPage() {
@@ -37,6 +38,7 @@ export default function PaletaDeCoresPage() {
       </p>
 
       <CardExtratorEstilo />
+      <RegrasDaMarca />
 
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 28 }}>
         <button type="button" className={`chip${filtro === "Todos" ? " on" : ""}`} onClick={() => setFiltro("Todos")}>

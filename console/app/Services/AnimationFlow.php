@@ -8,10 +8,12 @@ use App\Jobs\AnimationElementJob;
 use App\Jobs\AnimationFrameJob;
 use App\Jobs\AnimationSceneJob;
 use App\Models\AnimationProject;
+use App\Models\Character;
 use App\Models\GenModel;
 use App\Models\Tenant;
 use App\Services\Concerns\BuildsShortMontage;
 use App\Support\GenPayload;
+use App\Support\VistaDaCena;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -313,7 +315,34 @@ class AnimationFlow
                 $locks[] = 'FINAL FRAME — the FIRST reference image is the START frame of this exact shot: keep the SAME setting, framing, lighting, art style and character identity; only advance the subject to the END of the motion.';
             }
         }
+        // 🔄 VISTA DO ÂNGULO (2026-12-12): cena de costas/perfil/3/4 leva também a vista solta do
+        // turnaround do personagem da biblioteca. Entra POR ÚLTIMO: se o cap de 4 cortar, corta ela,
+        // nunca a base, a locação ou o quadro anterior. Lida do texto cru da cena, não dos locks.
+        $textoDaCena = trim((string) ($sc['image_prompt'] ?? $sc['action'] ?? ''));
+        if ($end && ($fimTxt = trim((string) ($sc['end_image_prompt'] ?? ''))) !== '') {
+            $textoDaCena = $fimTxt;
+        }
+        $vistas = [];
+        if (VistaDaCena::pedido($textoDaCena) !== null) {
+            foreach (array_slice((array) ($sc['characters'] ?? []), 0, 3) as $nm) {
+                $el = $byName[mb_strtolower((string) $nm)] ?? null;
+                $cid = (int) ($el['character_id'] ?? 0);
+                if ($cid <= 0 || ($el['ref_url'] ?? '') === '') {
+                    continue;
+                }
+                $ch = Character::where('tenant_id', $p->tenant_id)->find($cid);
+                if ($ch && ($u = $ch->vistaPara($textoDaCena)) && StudioController::isOwnMediaUrl($u)) {
+                    $refs[] = $u;
+                    $vistas[$u] = (string) ($el['name'] ?? $ch->name);
+                }
+            }
+        }
         $refs = array_slice(array_values(array_unique($refs)), 0, 4); // cap prático do i2i multi-ref
+        foreach ($vistas as $u => $nome) {
+            if (in_array($u, $refs, true)) {
+                $locks[] = 'ANGLE VIEW —'.VistaDaCena::papel($nome);
+            }
+        }
 
         // Corpo do prompt: cena inicial (image_prompt) ou, no frame final, end_image_prompt (com
         // fallback pro image_prompt quando o operador não escreveu o prompt do fim).
@@ -378,6 +407,7 @@ class AnimationFlow
                 $emotion = trim((string) ($sc['spec']['emotion'] ?? ''));
                 $lines[] = [
                     'text' => $text,
+                    'character' => $key, // só pra atribuir a voz do elenco; sai antes de ir ao engine
                     'voice_id' => $voiceOf[$key] ?? '',
                     'tts_style' => self::ttsStyleFor($emotion),
                 ];
@@ -564,9 +594,10 @@ class AnimationFlow
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm?->cost_credits)) {
             return 'Limite do plano atingido para geração de imagem.';
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $els[$type][$i]['status'] = 'generating';
         $p->update(['elements' => $els]);
-        AnimationElementJob::dispatch($p->id, $t->id, $type, $i, $this->elementPayload($p, $type, $el), $weight, $gm?->cost_credits);
+        AnimationElementJob::dispatch($p->id, $t->id, $type, $i, $this->elementPayload($p, $type, $el), $weight, $gm?->cost_credits, debitoId: $debitoJob);
 
         return null;
     }
@@ -613,8 +644,9 @@ class AnimationFlow
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm?->cost_credits)) {
             return 'Limite do plano atingido para geração de imagem.';
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $this->patchScene($p, $i, ['keyframe_status' => 'generating']);
-        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits, $chainNext);
+        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits, $chainNext, debitoId: $debitoJob);
 
         return null;
     }
@@ -662,8 +694,9 @@ class AnimationFlow
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm?->cost_credits)) {
             return 'Limite do plano atingido para geração de imagem.';
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $this->patchScene($p, $i, ['end_keyframe_status' => 'generating']);
-        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits, false, true);
+        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits, false, true, debitoId: $debitoJob);
 
         return null;
     }
@@ -733,6 +766,7 @@ class AnimationFlow
                     'payload' => GenPayload::enhancePayload($em, $clip['imageUrl']),
                     'weight' => $uw,
                     'cost' => $em->cost_credits,
+                    'debito' => $this->usage->ultimoDebito(), // o job estorna o upscale citando ESTE débito
                 ];
             }
         }
@@ -759,38 +793,36 @@ class AnimationFlow
         $weight = $this->usage->weightFor('video');
         if (! $this->usage->tryConsume($t, 'video', $weight, $videoCostModel?->cost_credits)) {
             if ($upscale) {
-                $this->usage->refund($t, 'image', $upscale['weight'], $upscale['cost']);
+                $this->usage->refund($t, 'image', $upscale['weight'], $upscale['cost'], $upscale['debito']);
             }
 
             return 'Limite do plano atingido para geração de vídeo.';
         }
+        $debitoVideo = $this->usage->ultimoDebito();
         $nLines = is_array($lines) ? count($lines) : 0;
         if ($nLines > 0 && ! $this->usage->tryConsume($t, 'audio', $nLines, 1)) {
-            $this->usage->refund($t, 'video', $weight, $videoCostModel?->cost_credits);
+            $this->usage->refund($t, 'video', $weight, $videoCostModel?->cost_credits, $debitoVideo);
             if ($upscale) {
-                $this->usage->refund($t, 'image', $upscale['weight'], $upscale['cost']);
+                $this->usage->refund($t, 'image', $upscale['weight'], $upscale['cost'], $upscale['debito']);
             }
 
             return 'Limite do plano atingido para narração/fala.';
         }
-        // Voz padrão da conta pra quem ficou sem cast (fallback do serviço se vazio).
-        if (is_array($lines)) {
-            foreach ($lines as $k => $l) {
-                if (($l['voice_id'] ?? '') === '') {
-                    $lines[$k]['voice_id'] = (string) ($t->voice_id ?? '');
-                }
-            }
-        }
+        $debitoAudio = $nLines > 0 ? $this->usage->ultimoDebito() : null;
         // 🎙️ Modelo de voz escolhido para os diálogos (guardado no projeto pelo controller, já
-        // validado com o usuário); sem escolha, o 1º do catálogo, como antes. Com vozes próprias
-        // (HeyGen), cada personagem ganha uma voz diferente do modelo.
+        // validado com o usuário); sem escolha, o 1º do catálogo, como antes.
         $escolhido = is_array($p->elements) ? (string) ($p->elements['audio_model'] ?? '') : '';
         $am = ($escolhido !== '' ? GenModel::where('slug', $escolhido)->where('kind', 'audio')->where('is_active', true)->first() : null)
             ?? GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
         if (is_array($lines) && $lines !== []) {
-            $mapa = GenPayload::vozesDoElenco($am, array_column($lines, 'voice_id'), (string) ($p->lang ?: 'pt-BR'));
+            // Voz do ELENCO calculada UMA vez pro projeto inteiro (todas as cenas): o mesmo
+            // personagem mantém a voz entre cenas e personagens diferentes não repetem.
+            $mapa = $this->vozesDoElenco($p, $t, $am);
             foreach ($lines as $k => $l) {
-                $lines[$k]['voice_id'] = $mapa[(string) ($l['voice_id'] ?? '')] ?? (string) ($l['voice_id'] ?? '');
+                $voz = (string) ($mapa[(string) ($l['character'] ?? '')] ?? $l['voice_id'] ?? '');
+                // Sem voz definida (e modelo sem vozes próprias): voz padrão da conta; vazio = fallback do serviço.
+                $lines[$k]['voice_id'] = $voz !== '' ? $voz : (string) ($t->voice_id ?? '');
+                unset($lines[$k]['character']);
             }
         }
         // ⏱️ started_at + stage: é o que a tela usa para dizer HÁ QUANTO TEMPO e EM QUE ETAPA a cena
@@ -802,9 +834,48 @@ class AnimationFlow
             'video_started_at' => now()->timestamp,
             'video_stage' => $nLines > 0 ? 'dialogo' : 'clipe',
         ]);
-        AnimationSceneJob::dispatch($p->id, $t->id, $i, $lines, $clip, $weight, $videoCostModel?->cost_credits, $nLines, $am?->provider_model_id ?? '', $upscale, $lipLine);
+        AnimationSceneJob::dispatch($p->id, $t->id, $i, $lines, $clip, $weight, $videoCostModel?->cost_credits, $nLines, $am?->provider_model_id ?? '', $upscale, $lipLine, $debitoVideo, $debitoAudio);
 
         return null;
+    }
+
+    /**
+     * 🎙️ Mapa personagem → voz do projeto INTEIRO. Lê as falas de todas as cenas, atribui as vozes
+     * uma vez (GenPayload::vozesDoProjeto) e persiste em elements.voz_elenco, junto do modelo de
+     * voz e do idioma usados. Reaproveita o salvo enquanto o modelo/idioma/elenco são os mesmos;
+     * personagem novo (ou troca de modelo) recalcula tudo.
+     *
+     * @return array<string,string> nome (minúsculo) → voz
+     */
+    public function vozesDoElenco(AnimationProject $p, Tenant $t, ?GenModel $am): array
+    {
+        $els = (array) $p->elements;
+        $voiceOf = [];
+        foreach ((array) ($els['characters'] ?? []) as $c) {
+            $voiceOf[mb_strtolower((string) ($c['name'] ?? ''))] = (string) ($c['voice_id'] ?? '');
+        }
+        $elenco = []; // ordem de primeira aparição, em todas as cenas
+        foreach (array_values((array) $p->storyboard) as $sc) {
+            foreach ((array) ($sc['dialogue'] ?? []) as $dl) {
+                if (trim((string) ($dl['line'] ?? '')) === '') {
+                    continue;
+                }
+                $nome = mb_strtolower((string) ($dl['character'] ?? ''));
+                $elenco[$nome] ??= $voiceOf[$nome] ?? '';
+            }
+        }
+        $lang = (string) ($p->lang ?: 'pt-BR');
+        $salvo = is_array($els['voz_elenco'] ?? null) ? $els['voz_elenco'] : [];
+        $assinatura = ($am?->slug ?? '').'|'.$lang;
+        $mapaSalvo = is_array($salvo['mapa'] ?? null) ? $salvo['mapa'] : [];
+        if (($salvo['assinatura'] ?? null) === $assinatura && array_diff_key($elenco, $mapaSalvo) === []) {
+            return $mapaSalvo;
+        }
+        $mapa = GenPayload::vozesDoProjeto($am, $elenco, $lang);
+        $els['voz_elenco'] = ['assinatura' => $assinatura, 'mapa' => $mapa];
+        $p->update(['elements' => $els]);
+
+        return $mapa;
     }
 
     public function dispatchAllScenes(AnimationProject $p, Tenant $t, array $opts = []): int
@@ -849,6 +920,7 @@ class AnimationFlow
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return 'Limite de vídeos do plano atingido.';
         }
+        $debitoShort = $this->usage->ultimoDebito();
         $musicPrompt = trim((string) ($opts['musicPrompt'] ?? $p->music_prompt))
             ?: 'gentle playful orchestral soundtrack for an animated short film, warm and family-friendly';
 
@@ -863,12 +935,13 @@ class AnimationFlow
         foreach (array_keys($clips) as $i) {
             $sfx[] = mb_substr(trim((string) ($sfxIn[$i] ?? '')), 0, 200);
         }
-        $fxCount = ($ambience !== '' ? 3 : 0) + 3 * count(array_filter($sfx));
+        $fxCount = ($ambience !== '' ? StudioController::CUSTO_AMBIENCIA : 0) + StudioController::CUSTO_SFX * count(array_filter($sfx));
         if ($fxCount > 0 && ! $this->usage->tryConsume($t, 'effect', $fxCount)) {
-            $this->usage->refund($t, 'short', 1);
+            $this->usage->refund($t, 'short', 1, null, $debitoShort);
 
             return 'Limite de efeitos do plano atingido.';
         }
+        $debitoFx = $fxCount > 0 ? $this->usage->ultimoDebito() : null;
 
         $payload = [
             'clipUrls' => $clips,
@@ -886,7 +959,7 @@ class AnimationFlow
         ];
         $p->update(['status' => 'assembling']);
         // fxCount viaja pro job: é ele quem estorna o bucket 'effect' se a montagem falhar.
-        AnimationAssembleJob::dispatch($p->id, $t->id, $payload, fxCount: $fxCount);
+        AnimationAssembleJob::dispatch($p->id, $t->id, $payload, fxCount: $fxCount, debitoId: $debitoShort, debitoEfeito: $debitoFx);
 
         return null;
     }
@@ -937,17 +1010,19 @@ class AnimationFlow
         if (! $this->usage->tryConsume($t, 'short', 1, $shortCost)) {
             return 'Limite de vídeos do plano atingido.';
         }
+        $debitoShort = $this->usage->ultimoDebito();
         [$payload, $fxCount, $platforms] = $this->buildShortMontage($r, $t, $beats, $p->lang, $p->aspect, (string) $p->voice_id);
         if ($payload['musicPrompt'] === '' && trim((string) $p->music_prompt) !== '') {
             $payload['musicPrompt'] = mb_substr(trim((string) $p->music_prompt), 0, 300); // trilha salva no projeto
         }
         if ($fxCount > 0 && ! $this->usage->tryConsume($t, 'effect', $fxCount)) {
-            $this->usage->refund($t, 'short', 1, $shortCost);
+            $this->usage->refund($t, 'short', 1, $shortCost, $debitoShort);
 
             return 'Créditos insuficientes para os efeitos ('.$fxCount.').';
         }
+        $debitoFx = $fxCount > 0 ? $this->usage->ultimoDebito() : null;
         $p->update(['status' => 'assembling']);
-        AnimationAssembleJob::dispatch($p->id, $t->id, $payload, '/v1/storyvideo', $shortCost, $fxCount, $platforms, $p->mode);
+        AnimationAssembleJob::dispatch($p->id, $t->id, $payload, '/v1/storyvideo', $shortCost, $fxCount, $platforms, $p->mode, $debitoShort, $debitoFx);
 
         return null;
     }

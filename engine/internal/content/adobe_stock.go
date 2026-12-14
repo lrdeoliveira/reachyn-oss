@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -65,7 +66,8 @@ func SearchAdobeStock(ctx context.Context, query, kind, orientation string, perP
 	req.Header.Set("x-product", product)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("busca no Adobe Stock falhou: %w", err)
+		log.Printf("adobe stock: busca falhou: %v", unwrapURLErr(err))
+		return nil, fmt.Errorf("busca no Adobe Stock falhou (serviço indisponível)")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))

@@ -3,8 +3,10 @@ package content
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -73,11 +75,13 @@ func SearchStockMedia(ctx context.Context, query, kind, orientation string, perP
 	client := &http.Client{Timeout: 12 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+params.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("busca no banco de mídia: pedido inválido")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("busca no banco de mídia falhou: %w", err)
+		// NUNCA envolver err: o *url.Error carrega a URL com key= e a mensagem chega ao navegador.
+		log.Printf("pixabay: busca falhou: %v", unwrapURLErr(err))
+		return nil, fmt.Errorf("busca no banco de mídia falhou (serviço indisponível)")
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
@@ -88,12 +92,12 @@ func SearchStockMedia(ctx context.Context, query, kind, orientation string, perP
 	if k == "image" {
 		var raw struct {
 			Hits []struct {
-				ID           int    `json:"id"`
-				PreviewURL   string `json:"webformatURL"`
-				LargeURL     string `json:"largeImageURL"`
-				ImageWidth   int    `json:"imageWidth"`
-				ImageHeight  int    `json:"imageHeight"`
-				Tags         string `json:"tags"`
+				ID          int    `json:"id"`
+				PreviewURL  string `json:"webformatURL"`
+				LargeURL    string `json:"largeImageURL"`
+				ImageWidth  int    `json:"imageWidth"`
+				ImageHeight int    `json:"imageHeight"`
+				Tags        string `json:"tags"`
 			} `json:"hits"`
 		}
 		if err := json.Unmarshal(body, &raw); err != nil {
@@ -164,4 +168,14 @@ func SearchStockMedia(ctx context.Context, query, kind, orientation string, perP
 		})
 	}
 	return out, nil
+}
+
+// unwrapURLErr devolve o erro interno de um *url.Error (sem a URL, que traz a chave).
+func unwrapURLErr(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+
+	return err
 }

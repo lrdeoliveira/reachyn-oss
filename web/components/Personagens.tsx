@@ -15,7 +15,7 @@ import { FichaPersonagem } from "@/components/FichaPersonagem";
 import { HistoricoDeVersoes } from "@/components/HistoricoDeVersoes";
 import { useDialogo } from "@/components/ui/Dialogo";
 import { useJobs } from "@/lib/jobs";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { INP } from "@/components/ui/Etapas";
 
 // Biblioteca de PERSONAGENS reutilizáveis. Cada personagem é uma BASE: descrição + estilo →
@@ -117,6 +117,9 @@ const sheetLabel = (k: string) => SHEET_LABELS[k] ?? "📋 Prancha";
 // `vintage`, que é look de COR e migrou pro seletor 🎨 Cor.
 import { IMAGE_STYLES as STYLES, imageStyleLabel as styleLabel } from "@/lib/imageStyles";
 import { emOrdem } from "@/lib/ordem";
+import { emSeguida } from "@/lib/navegador";
+import { useSaudeMalha } from "@/lib/hooks/useSaudeMalha";
+import { MALHA_DESLIGADA, MALHA_INDISPONIVEL } from "@/lib/saudeMalha";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -163,12 +166,9 @@ export function Personagens() {
   const [textModel, setTextModel] = useState(""); // seletor de modelo da bíblia (texto)
   // 🧊 Gerar malha DIRETO daqui (a malha é do personagem — a aba 3D é o acervo/viewer).
   // Só aparece com o gerador instalado no Estúdio (mesma luz da aba 3D).
-  const [temGeradorMalha, setTemGeradorMalha] = useState(false);
+  const { gerador: temGeradorMalha, indisponivel: malhaIndisponivel, desligado: malhaDesligada } = useSaudeMalha();
   const { ligadasChave } = useMaquina();
   const [gerandoMalhaId, setGerandoMalhaId] = useState<number | null>(null);
-  useEffect(() => {
-    sfetch("/api/mesh-health").then((r) => r.json()).then((d) => setTemGeradorMalha(!!d?.ok)).catch(() => setTemGeradorMalha(false));
-  }, []);
   useEffect(() => {
     sfetch("/api/gen-models?kind=image").then((r) => r.json()).then((j) => {
       const list = (Array.isArray(j) ? j : j?.data ?? []).filter((m: { subtype?: string }) => m.subtype === "text_to_image");
@@ -406,7 +406,7 @@ export function Personagens() {
     } catch { setItems([]); }
     setLoading(false);
   }
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void emSeguida(load); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function novo() {
     setEditId(null); setName(""); setDescription(""); setStyle("realista"); setOpen(true); setMsg(null);
@@ -681,6 +681,58 @@ export function Personagens() {
       setMsg("✅ Foto enviada como base. Ajuste a imagem se precisar e clique em 🧬 Extrair da foto quando estiver boa.");
     } catch { setMsg("❌ não foi possível agora."); setBusy(false); }
   }
+  // 📸 NOVO personagem a partir de 2 a 4 FOTOS do mesmo sujeito (rosto de perto, corpo inteiro,
+  // outro ângulo): a IA junta tudo numa base limpa, de frente. Uma foto só não mostra o rosto e o
+  // corpo inteiros, e a base saía parecida em vez de igual. Gasta 1 imagem.
+  async function criarComFotos(files: File[]) {
+    if (busy) return;
+    if (files.length < 2 || files.length > 4) { setMsg("❌ Escolha de 2 a 4 fotos da mesma pessoa (ou do mesmo bicho/objeto)."); return; }
+    setBusy(true); setMsg(`📤 Criando personagem e enviando ${files.length} fotos…`);
+    try {
+      const r = await sfetch("/api/characters", { method: "POST", body: JSON.stringify({ name: name.trim(), description: description.trim() || undefined, style, text_model: textModel || undefined }) });
+      const d = await r.json();
+      if (!r.ok || !d?.ok) { setMsg("❌ " + (d?.error || d?.message || "não foi possível criar o personagem")); setBusy(false); return; }
+      const c = d.character as Character;
+      upsert(c); setSelId(c.id); fechar(); setBusy(false);
+      const fd = new FormData();
+      files.forEach((f) => fd.append("files[]", f));
+      if (description.trim()) fd.append("description", description.trim());
+      upsert({ ...c, status: "base" });
+      const rb = await sfetch(`/api/characters/${c.id}/base-from-photos`, { method: "POST", body: fd });
+      const db = await rb.json();
+      if (!rb.ok || !db?.ok) { upsert({ ...c, status: "" }); setMsg("❌ " + (db?.error || db?.message || "não foi possível gerar a base")); return; }
+      upsert(db.character as Character);
+      setMsg("🎨 Juntando as fotos numa imagem-base… (cerca de 1 minuto)");
+      jobs.registerJob({ type: "character", charId: c.id, href: "/biblioteca?sec=personagens", label: `🧍 ${c.name} — imagem-base das fotos` });
+      const done = await poll(c.id);
+      setMsg(done?.base_url ? "✅ Base pronta a partir das fotos. Confira e, se estiver boa, gere o model sheet." : "❌ A base não saiu — tente de novo (a cota foi estornada).");
+    } catch { setMsg("❌ não foi possível agora."); setBusy(false); }
+  }
+
+  // 🎭 ELENCO PRONTO: personagens nossos, já com imagem-base. Copiar para a conta não gasta nada.
+  const [elenco, setElenco] = useState<{ chave: string; nome: string; papel: string; estilo: string; base_url: string }[] | null>(null);
+  const [elencoAberto, setElencoAberto] = useState(false);
+  async function abrirElenco() {
+    setElencoAberto((v) => !v);
+    if (elenco !== null) return;
+    try {
+      const r = await sfetch("/api/characters/elenco");
+      const d = await r.json();
+      setElenco(Array.isArray(d?.elenco) ? d.elenco : []);
+    } catch { setElenco([]); }
+  }
+  async function usarDoElenco(chave: string) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await sfetch(`/api/characters/elenco/${encodeURIComponent(chave)}`, { method: "POST" });
+      const d = await r.json();
+      if (!r.ok || !d?.ok) { setMsg("❌ " + (d?.error || "não foi possível adicionar")); return; }
+      const c = d.character as Character;
+      upsert(c); setSelId(c.id); setElencoAberto(false);
+      setMsg(`✅ ${c.name} entrou no seu elenco. Ele é seu agora: edite à vontade e gere o model sheet quando quiser.`);
+    } catch { setMsg("❌ não foi possível agora."); } finally { setBusy(false); }
+  }
   // Criar e gerar deixaram de ser o mesmo clique (2026-07-25, pedido do dono): criar só grava
   // a ficha; a base sai no botão do card. Cada geração é uma decisão sua, não um efeito colateral
   // de salvar — mesma razão que já separava o model sheet da base.
@@ -718,8 +770,34 @@ export function Personagens() {
           <h2 className="h1">Personagens</h2>
           <p className="sub" style={{ marginBottom: 0 }}>Crie um personagem-base com todas as opções de estilo e gere o <strong>model sheet</strong> de referência — pra manter a integridade dele em todas as cenas.</p>
         </div>
-        <button className="btn ok auto" onClick={novo}>+ Novo personagem</button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn edit auto" onClick={() => void abrirElenco()} title="Personagens prontos, já com imagem-base — adicionar não gasta crédito">🎭 Elenco pronto</button>
+          <button className="btn ok auto" onClick={novo}>+ Novo personagem</button>
+        </div>
       </div>
+
+      {elencoAberto && (
+        <div style={{ ...card, marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <strong style={{ fontSize: ".95rem", color: "var(--peach)" }}>Elenco pronto</strong>
+          <p className="sub" style={{ margin: 0 }}>Escolha um personagem e ele vira seu, com a imagem-base pronta. Adicionar é grátis; o model sheet você gera depois, como em qualquer personagem.</p>
+          {elenco === null ? (
+            <div className="empty">Carregando…</div>
+          ) : elenco.length === 0 ? (
+            <div className="empty">O elenco ainda está sendo preparado. Volte em breve.</div>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))", gap: 10 }}>
+              {elenco.map((e) => (
+                <div key={e.chave} style={{ display: "flex", flexDirection: "column", gap: 6, border: "1px solid var(--line)", borderRadius: 10, padding: 8, background: "var(--bg2)" }}>
+                  <img src={e.base_url} alt={e.nome} loading="lazy" style={{ width: "100%", aspectRatio: "3 / 4", objectFit: "cover", borderRadius: 8, background: "var(--bg)" }} />
+                  <strong style={{ fontSize: ".86rem" }}>{e.nome}</strong>
+                  <span className="txt" style={{ color: "var(--muted)", fontSize: ".74rem", lineHeight: 1.35 }}>{e.papel}</span>
+                  <button className="btn ok xs" disabled={busy} onClick={() => void usarDoElenco(e.chave)}>+ Usar</button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {open && (
         <div ref={editorRef} style={{ ...card, marginTop: 14, display: "flex", flexDirection: "column", gap: 10, borderColor: "rgba(34,197,94,.4)" }}>
@@ -772,6 +850,9 @@ export function Personagens() {
             <button className="btn ok auto" style={{ background: editId ? undefined : "linear-gradient(135deg,#22c55e,#16a34a)" }} disabled={travado || (!editId && !description.trim())} onClick={salvar} title={editId ? "Salva as alterações" : "Cria o personagem — sem gerar imagem. A base você gera depois, no botão do card."}>{busy ? "Salvando…" : (editId ? "💾 Salvar" : "✨ Criar personagem")}</button>
             {!editId && (
               <label className="btn ok auto" aria-disabled={travado} title="Cria o personagem com a foto como base — sem gastar cota. A leitura da identidade (🧬 Extrair da foto) e o model sheet ficam nos botões do card, quando a imagem estiver do jeito que você quer">📤 Criar com uma foto<input type="file" accept="image/*" disabled={travado} style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.currentTarget.value = ""; if (f) criarComFoto(f); }} /></label>
+            )}
+            {!editId && (
+              <label className="btn ok auto" aria-disabled={travado} title="Envie de 2 a 4 fotos do MESMO sujeito (rosto de perto, corpo inteiro, outro ângulo). A IA junta tudo numa imagem-base limpa, de frente — sai mais fiel do que com uma foto só. Gasta 1 imagem.">📸 Criar com 2 a 4 fotos<input type="file" accept="image/*" multiple disabled={travado} style={{ display: "none" }} onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.currentTarget.value = ""; if (fs.length) void criarComFotos(fs); }} /></label>
             )}
             <button className="btn edit auto" onClick={fechar}>Cancelar</button>
           </div>
@@ -894,6 +975,8 @@ export function Personagens() {
                   <div className="pc-bloco">
                     <span className="pc-bloco-titulo">🧊 Malha 3D</span>
                     <div className="pc-linha">
+                      {malhaIndisponivel && <span role="status" style={{ fontSize: ".72rem", color: "var(--peach)" }}>⚠️ {MALHA_INDISPONIVEL}</span>}
+                      {malhaDesligada && <span role="status" style={{ fontSize: ".72rem", opacity: 0.7 }}>{MALHA_DESLIGADA}</span>}
                       {temGeradorMalha && (
                     <button className="btn ok sm"
                       /* "gerando" vem do BANCO (`mesh_status`) além do flag local: a fila corre no

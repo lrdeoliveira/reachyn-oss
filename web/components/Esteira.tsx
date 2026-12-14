@@ -238,7 +238,6 @@ export function Esteira() {
           return (
             <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 12, background: "var(--panel)", border: `1px solid ${String(i.id) === corrente ? "var(--line2)" : "var(--line)"}`, borderRadius: 12, padding: 10 }}>
               <div style={{ width: 54, height: 54, flex: "none", borderRadius: 8, background: "var(--bg2)", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted)", fontSize: ".7rem" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- miniatura do nosso storage, sem otimizador */}
                 {i.capa ? <img src={i.capa} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : "sem mídia"}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>

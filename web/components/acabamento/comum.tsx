@@ -183,7 +183,8 @@ export function CaixaResultado({ resultado, nome }: { resultado: Resultado; nome
     try {
       const destino = salvo || (await enviarAoAcervo(resultado.arquivo, nome));
       setSalvo(destino); setEstado("salvo");
-      if (irPublicar) window.location.href = `/publicar?novo=1&midia=${encodeURIComponent(destino)}`;
+      // Recarga completa de propósito; a URL absoluta só deixa isso explícito.
+      if (irPublicar) window.location.href = new URL(`/publicar?novo=1&midia=${encodeURIComponent(destino)}`, window.location.origin).href;
     } catch (e) { setEstado(""); setErro((e as Error).message); }
   }
 

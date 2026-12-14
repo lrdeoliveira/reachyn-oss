@@ -147,7 +147,6 @@ export function Cenarios() {
            imagem alta saía cortada sem scroll — mesmo fix dos elementos/galeria. */
         <div onClick={() => setZoom(null)}
           style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,.9)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, cursor: "zoom-out" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={zoom.image_url} alt={zoom.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
           <div style={{ position: "absolute", top: 16, left: 20, color: "#fff", fontSize: ".85rem", fontWeight: 700, textShadow: "0 1px 3px rgba(0,0,0,.8)" }}>
             {zoom.name}

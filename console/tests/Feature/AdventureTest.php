@@ -33,6 +33,7 @@ class AdventureTest extends TestCase
         $this->cliente = User::factory()->create(['tenant_id' => $this->marca->id, 'organization_id' => $this->marca->organization_id, 'role' => 'client']);
         // Cota nunca é o assunto destes testes — o UsageService tem suíte própria.
         $this->mock(UsageService::class, function ($m) {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturn(true);
             $m->shouldReceive('refund');
             $m->shouldReceive('weightFor')->andReturn(1);

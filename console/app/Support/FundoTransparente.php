@@ -33,10 +33,14 @@ final class FundoTransparente
      * Bytes PNG com o fundo transparente, ou null quando a imagem não tem fundo liso.
      *
      * @param  bool  $pixelArt  recorte seco (sem semitransparência na borda, ideal para sprites pixel art)
-     * @param  bool  $despill   remove halo verde na borda quando o fundo detectado é verde chroma
+     * @param  bool  $despill  remove halo verde na borda quando o fundo detectado é verde chroma
      */
     public static function aplicar(string $bytes, bool $pixelArt = false, bool $despill = true): ?string
     {
+        // Bytes que não são imagem: o GD avisa (warning) mesmo com @; sai antes, sem chamar o GD.
+        if (! EhImagem::bytes($bytes)) {
+            return null;
+        }
         $img = @imagecreatefromstring($bytes);
         if ($img === false) {
             return null;

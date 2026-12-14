@@ -69,6 +69,8 @@ class GenerateCarouselVideoJob implements ShouldQueue
         public int $custo,
         public int $fxCount,
         public bool $narracao,
+        public ?int $debitoId = null,     // débito individual da montagem
+        public ?int $debitoEfeito = null, // débito individual dos efeitos
     ) {}
 
     public function handle(UsageService $usage): void
@@ -230,9 +232,9 @@ class GenerateCarouselVideoJob implements ShouldQueue
     private function falhar(UsageService $usage, string $msg): void
     {
         Log::warning('GenerateCarouselVideoJob falhou', ['draft' => $this->draftId, 'erro' => $msg]);
-        $usage->refund(Tenant::find($this->tenantId) ?? new Tenant, 'short', 1, $this->custo);
+        $usage->refund(Tenant::find($this->tenantId) ?? new Tenant, 'short', 1, $this->custo, $this->debitoId);
         if ($this->fxCount > 0) {
-            $usage->refund(Tenant::find($this->tenantId) ?? new Tenant, 'effect', $this->fxCount);
+            $usage->refund(Tenant::find($this->tenantId) ?? new Tenant, 'effect', $this->fxCount, null, $this->debitoEfeito);
         }
         DB::transaction(function () use ($msg) {
             $d = Draft::withoutGlobalScopes()->lockForUpdate()->find($this->draftId);

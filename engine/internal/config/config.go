@@ -14,6 +14,7 @@ type Config struct {
 	Port              string
 	Tavily            string
 	Brave             string
+	YouTube           string // chave da API de dados do YouTube (prova de procura do piloto)
 	ScrapeCreators    string
 	Jina              string
 	Ollama            string
@@ -48,6 +49,7 @@ func Load() Config {
 		Port:              envOr("PORT", "8080"),
 		Tavily:            os.Getenv("TAVILY_API_KEY"),
 		Brave:             os.Getenv("BRAVE_API_KEY"),
+		YouTube:           os.Getenv("YOUTUBE_API_KEY"),
 		ScrapeCreators:    os.Getenv("SCRAPECREATORS_API_KEY"),
 		Jina:              os.Getenv("JINA_API_KEY"),
 		Ollama:            os.Getenv("OLLAMA_API_KEY"),

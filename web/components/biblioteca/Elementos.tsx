@@ -34,7 +34,7 @@ export function Elementos() {
   const [itens, setItens] = useState<Element[]>([]);
   const [cats, setCats] = useState<Opcao[]>([]);
   const [loading, setLoading] = useState(true);
-  const [abertoId, setAbertoId] = useState<number | null>(null);
+  const [, setAbertoId] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | "novo" | null>(null);
   const [zoom, setZoom] = useState<Element | null>(null);
 
@@ -172,7 +172,6 @@ export function Elementos() {
            container fixed e clampa. Mesmo fix do lightbox da galeria (344f640). */
         <div onClick={() => setZoom(null)}
           style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,.9)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, cursor: "zoom-out" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={zoom.image_url} alt={zoom.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
           <div style={{ position: "absolute", top: 16, left: 20, color: "#fff", fontSize: ".85rem", fontWeight: 700 }}>{zoom.name}</div>
           <button className="fechar claro" type="button" onClick={() => setZoom(null)} title="Fechar (Esc)"
@@ -196,12 +195,16 @@ function Cartao({ el, cats, busy, onZoom, onSalvar, onExcluir, onDetalhar, onGer
   // o que estava sendo digitado — os campos não são desabilitados durante a geração.
   // A sincronia segue valendo pro que vem de fora (image_url, status) enquanto nada está sujo.
   const [sujo, setSujo] = useState(false);
-  useEffect(() => {
+  // Ajuste de estado pela prop, na renderização (sem efeito): roda quando chega um `el` novo.
+  const [elAntes, setElAntes] = useState(el);
+  if (el !== elAntes) {
+    setElAntes(el);
     const servidorJaTem = el.name === e.name && el.categoria === e.categoria && (el.description ?? "") === (e.description ?? "");
-    if (sujo && !servidorJaTem) return;          // digitação em andamento: o poll não atropela
-    if (sujo) setSujo(false);                    // salvou: o servidor já reflete a tela
-    if (el !== e) setE(el);                      // adota o que veio (image_url, status…)
-  }, [el, e, sujo]);
+    if (!sujo || servidorJaTem) {                // digitação em andamento: o poll não atropela
+      if (sujo) setSujo(false);                  // salvou: o servidor já reflete a tela
+      setE(el);                                  // adota o que veio (image_url, status…)
+    }
+  }
   const up = <K extends keyof Element>(k: K, v: Element[K]) => { setSujo(true); setE((p) => ({ ...p, [k]: v })); };
   const gerando = e.status === "base";
 

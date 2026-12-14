@@ -4,7 +4,8 @@
 //
 // Contrato (docs.kie.ai, conferido ao vivo em 2026-12-08):
 //
-//	POST {base}/createTask  {model:"ai-music-api/generate", input:{custom_mode:false, instrumental, model, prompt, lyrics?}}
+//	POST {base}/createTask  {model:"ai-music-api/generate", input:{custom_mode:false, instrumental, model, prompt}}
+//	     com letra: input:{custom_mode:true, instrumental:false, model, style, title, lyrics}
 //	     → {code:200, data:{taskId}}
 //	GET  {base}/recordInfo?taskId=…  → {code:200, data:{state: waiting|queuing|generating|success|fail,
 //	     resultJson:"{\"data\":[{\"audio_url\":…,\"duration\":…}]}", failMsg}}
@@ -34,6 +35,8 @@ const (
 	kiePadrao      = "V6_MINI"
 	kiePromptMax   = 3000
 	kieLyricsMax   = 5000
+	kieStyleMax    = 1000
+	kieTituloMax   = 80
 	kieEspera      = 6 * time.Minute
 	kieIntervaloMs = 5000
 )
@@ -72,7 +75,11 @@ func (c *Client) KieMusic(ctx context.Context, model, prompt, lyrics string, ins
 		if len([]rune(lyrics)) > kieLyricsMax {
 			return "", fmt.Errorf("music: letra acima de %d caracteres", kieLyricsMax)
 		}
-		input["lyrics"] = lyrics
+		// Letra do cliente = modo personalizado. No automático (custom_mode:false) o serviço ignora
+		// `lyrics` e inventa a própria letra: no teste de 2026-12-13 só o modo personalizado cantou a
+		// letra pedida (98% das palavras). Nele a descrição vira `style` e o título é obrigatório.
+		input = map[string]any{"custom_mode": true, "instrumental": false, "model": m,
+			"style": corta(prompt, kieStyleMax), "title": tituloDaFaixa(prompt), "lyrics": lyrics}
 	}
 	body, _ := json.Marshal(map[string]any{"model": "ai-music-api/generate", "input": input})
 
@@ -169,4 +176,21 @@ func (c *Client) kieJSON(ctx context.Context, metodo, endereco string, corpo []b
 		return fmt.Errorf("music: resposta inválida")
 	}
 	return nil
+}
+
+func corta(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}
+
+// tituloDaFaixa — o modo personalizado exige título; sai da primeira linha da descrição.
+func tituloDaFaixa(prompt string) string {
+	t := strings.TrimSpace(strings.SplitN(prompt, "\n", 2)[0])
+	t = strings.Trim(corta(t, kieTituloMax), " .,;:")
+	if t == "" {
+		return "Faixa"
+	}
+	return t
 }

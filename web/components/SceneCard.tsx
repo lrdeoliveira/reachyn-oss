@@ -4,7 +4,7 @@
 // (motivação/objetivo/conflito/virada/tamanho/resumo) e ligações personagem × cenário (selects
 // da biblioteca do tenant). Salva via PATCH /api/scenes/{id}; subir/descer/excluir sobem pro pai.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { ChevronUp, ChevronDown, Trash2, Save } from "lucide-react";
@@ -47,7 +47,12 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
   // regravaria o texto antigo por cima. Adota o que vem do servidor, exceto se houver edição
   // em andamento nesta tela (aí quem manda é o usuário).
   const [sujo, setSujo] = useState(false);
-  useEffect(() => { if (!sujo) setS(scene); }, [scene, sujo]);
+  // Adota a cena que veio de fora quando ela (ou o `sujo`) muda — comparado na renderização.
+  const [visto, setVisto] = useState({ scene, sujo });
+  if (visto.scene !== scene || visto.sujo !== sujo) {
+    setVisto({ scene, sujo });
+    if (!sujo) setS(scene);
+  }
   const up = <K extends keyof Scene>(k: K, v: Scene[K]) => { setSujo(true); setS((p) => ({ ...p, [k]: v })); };
 
   const toggleChar = (cid: number) => {
@@ -124,7 +129,6 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
             {(() => {
               const sc = scenarios.find((x) => x.id === s.scenario_id);
               return sc?.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img src={sc.url} alt={sc.name} title={`${sc.name} — âncora de lugar`}
                   style={{ width: 34, height: 34, objectFit: "cover", borderRadius: 6, border: "1px solid var(--line2)", flex: "none" }} />
               ) : s.scenario_id ? (
@@ -154,7 +158,6 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
                   title={c?.url ? "Tirar da cena (tem imagem-base = âncora)" : "Tirar da cena — sem imagem-base, só o lock textual"}
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   {c?.url && (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img src={c.url} alt="" style={{ width: 20, height: 20, objectFit: "cover", borderRadius: 4 }} />
                   )}
                   {c?.name ?? `#${cid}`} ✕
@@ -187,7 +190,6 @@ export function SceneCard({ scene, index, scenarios, characters, elements = [], 
                   title={el?.url ? "Tirar da cena (tem imagem = âncora)" : "Tirar da cena — sem imagem, entra só pelo nome"}
                   style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   {el?.url && (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img src={el.url} alt="" style={{ width: 20, height: 20, objectFit: "cover", borderRadius: 4 }} />
                   )}
                   {el?.name ?? `#${eid}`} ✕

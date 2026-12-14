@@ -9,10 +9,10 @@ use App\Models\Draft;
 use App\Models\Profile;
 use App\Models\Pronuncia;
 use App\Models\Tenant;
-use App\Scopes\TenantScope;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use App\Support\Locucao;
+use App\Support\MarcaAtiva;
 use App\Support\TextoFalado;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -68,7 +68,7 @@ class HeygenStudioController extends Controller
     /** Créditos por dólar de custo (mesma regra do catálogo inteiro). */
     private const CREDITOS_POR_DOLAR = 200;
 
-    /** Duração cobrada quando o apresentador fala um áudio enviado (não há como medir aqui). */
+    /** Duração cobrada quando há áudio enviado mas sem duração medida (legado). */
     public const SEGUNDOS_AUDIO_ENVIADO = 30;
 
     /** US$/s do motor para a resolução (Avatar 6) ou o modo (Avatar 4/5). */
@@ -79,14 +79,22 @@ class HeygenStudioController extends Controller
         return (float) ($tabela[$resolution] ?? $tabela[$mode] ?? max($tabela ?: [0.0]));
     }
 
-    /** Segundos de fala estimados: roteiro pela régua de locução (12,2 c/s); áudio enviado = 30 s. Mínimo 5 s. */
-    public static function segundosEstimados(string $script): int
+    /**
+     * Segundos de fala cobrados. Roteiro pela régua de locução (12,2 c/s), mínimo 5 s. Com áudio
+     * enviado o engine fala O ÁUDIO, então a duração medida entra: cobra-se max(roteiro, áudio).
+     * Áudio sem medida (só no uso legado/sem sonda) cai no valor fixo de 30 s.
+     */
+    public static function segundosEstimados(string $script, ?float $audioSegundos = null): int
     {
-        if (trim($script) === '') {
+        $porRoteiro = trim($script) === '' ? 0 : max(5, (int) ceil(mb_strlen($script) / Locucao::CHARS_POR_SEGUNDO));
+        if ($audioSegundos !== null && $audioSegundos > 0) {
+            return max($porRoteiro, 5, (int) ceil($audioSegundos));
+        }
+        if ($porRoteiro === 0) {
             return self::SEGUNDOS_AUDIO_ENVIADO;
         }
 
-        return max(5, (int) ceil(mb_strlen($script) / Locucao::CHARS_POR_SEGUNDO));
+        return $porRoteiro;
     }
 
     /** Créditos de um apresentador: segundos × US$/s × 200, arredondado para cima. */
@@ -254,6 +262,16 @@ class HeygenStudioController extends Controller
             return response()->json(['ok' => false, 'error' => 'Informe o roteiro ou envie um áudio para o apresentador.'], 422);
         }
 
+        // O engine fala o ÁUDIO enviado, não o roteiro: mede a duração real (sonda do ffmpeg-service)
+        // pra cobrar max(roteiro, áudio). Sem medida confiável não dá pra cobrar certo → recusa.
+        $audioSegundos = null;
+        if ($audioUrl !== null) {
+            $audioSegundos = (float) (Draft::probeMeta($audioUrl)['dur'] ?? 0);
+            if ($audioSegundos <= 0) {
+                return response()->json(['ok' => false, 'error' => 'Não consegui medir a duração do áudio. Reenvie o arquivo (MP3 ou WAV) e tente de novo.'], 422);
+            }
+        }
+
         $draftId = $this->resolveDraftId($tenant, isset($data['draftId']) ? (int) $data['draftId'] : null);
 
         // Normaliza pronúncia quando há roteiro falado (dicionário da marca + perfil).
@@ -268,11 +286,12 @@ class HeygenStudioController extends Controller
         $engineMeta = self::ENGINES[$engineId];
         // 💳 Por SEGUNDO (a HeyGen cobra assim): antes era um preço fixo por vídeo, que ficava ~7×
         // abaixo do custo numa fala de 30 s.
-        $creditCost = self::creditosApresentador($engineId, $resolution, $mode, self::segundosEstimados($scriptFalado));
+        $creditCost = self::creditosApresentador($engineId, $resolution, $mode, self::segundosEstimados($scriptFalado, $audioSegundos));
 
         if (! $this->usage->tryConsume($tenant, 'video', 1, $creditCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         $jobId = (string) Str::uuid();
         $userId = (int) $r->user()->id;
@@ -304,7 +323,7 @@ class HeygenStudioController extends Controller
             $draftId,
             $payload,
             $creditCost,
-            $engineMeta['label'],
+            $engineMeta['label'], debitoId: $debitoJob
         );
 
         return response()->json([
@@ -412,6 +431,7 @@ class HeygenStudioController extends Controller
         if (! $this->usage->tryConsume($tenant, 'video', 1, $creditCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         $jobId = (string) Str::uuid();
         $userId = (int) $r->user()->id;
@@ -436,7 +456,7 @@ class HeygenStudioController extends Controller
             $userId,
             $draftId,
             $payload,
-            $creditCost,
+            $creditCost, debitoId: $debitoJob
         );
 
         return response()->json([
@@ -473,7 +493,7 @@ class HeygenStudioController extends Controller
 
     private function tenant(Request $r): Tenant
     {
-        $t = TenantScope::activeTenant() ?? $r->user()->tenant;
+        $t = MarcaAtiva::de($r);
         abort_unless($t instanceof Tenant, 404, 'Usuário sem tenant.');
 
         return $t;

@@ -35,6 +35,7 @@ class ProviderCreditTest extends TestCase
             'services.elevenlabs.key' => '',
             'services.heygen.key' => '',
             'services.cli_bridge.url' => '',
+            'services.higgsfield.key' => '',
         ]);
     }
 
@@ -293,5 +294,87 @@ class ProviderCreditTest extends TestCase
         $this->assertEquals(25.5, $por3['heygen']['saldo']);
         $this->assertSame(1800, $por3['elevenlabs']['saldo']);
         Http::assertSentCount(4);
+    }
+
+    public function test_higgsfield_api_saldo_e_recarga_menos_consumo(): void
+    {
+        config(['services.higgsfield.key' => 'kid:segredo']);
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 20, '--em' => '2026-12-11T00:00:00Z'])->assertSuccessful();
+        Http::fake(['*/v1/provedores/higgsfield' => Http::response(['semSaldoDesde' => null]), 'api.higgsfield.ai/models/usage*' => Http::response([
+            'time_series' => [['bucket' => '2026-12-01T00:00:00', 'results' => [
+                ['model' => 'bytedance/seedance-2.5/reference-to-video', 'cost' => '0.6935'],
+                ['model' => 'z-image/turbo', 'cost' => '0.0150'],
+            ]]],
+            'total' => 2, 'page' => 1, 'limit' => 100,
+        ])]);
+
+        $res = $this->actingAs($this->usuario('operator'))->getJson('/api/provider-credit')->assertOk();
+        $hf = collect($res->json('provedores'))->firstWhere('id', 'higgsfield-api');
+
+        $this->assertTrue($hf['ok']);
+        $this->assertSame('moeda', $hf['tipo']);
+        $this->assertEqualsWithDelta(19.29, $hf['saldo'], 0.001);
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'start=2026-12-11T00%3A00%3A00Z')
+            && $r->header('Authorization')[0] === 'Key kid:segredo');
+        $this->assertStringNotContainsString('segredo', $res->getContent());
+    }
+
+    public function test_higgsfield_api_recusa_por_saldo_zera_o_card(): void
+    {
+        config(['services.higgsfield.key' => 'kid:segredo']);
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 20, '--em' => '2026-12-11T00:00:00Z'])->assertSuccessful();
+        Http::fake([
+            'api.higgsfield.ai/models/usage*' => Http::response(['time_series' => [], 'total' => 0]),
+            '*/v1/provedores/higgsfield' => Http::response(['semSaldoDesde' => '2026-12-11T22:00:00Z']),
+        ]);
+        $hf = collect($this->actingAs($this->usuario('operator'))->getJson('/api/provider-credit')->json('provedores'))
+            ->firstWhere('id', 'higgsfield-api');
+
+        $this->assertTrue($hf['ok']);
+        $this->assertSame(0, (int) $hf['saldo']); // a conta daria US$20, mas a API recusou
+        $this->assertStringContainsString('Recarregue', $hf['erro']);
+    }
+
+    public function test_higgsfield_api_recarga_posterior_a_recusa_volta_ao_saldo_calculado(): void
+    {
+        config(['services.higgsfield.key' => 'kid:segredo']);
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 20, '--em' => '2026-12-11T00:00:00Z'])->assertSuccessful();
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 10, '--em' => '2026-12-11T23:00:00Z'])->assertSuccessful();
+        Http::fake([
+            'api.higgsfield.ai/models/usage*' => Http::response(['time_series' => [], 'total' => 0]),
+            '*/v1/provedores/higgsfield' => Http::response(['semSaldoDesde' => '2026-12-11T22:00:00Z']),
+        ]);
+        $hf = collect($this->actingAs($this->usuario('operator'))->getJson('/api/provider-credit')->json('provedores'))
+            ->firstWhere('id', 'higgsfield-api');
+
+        $this->assertEqualsWithDelta(30.0, $hf['saldo'], 0.001);
+        $this->assertNull($hf['erro']);
+    }
+
+    public function test_recarga_avisa_o_engine_e_tolera_falha(): void
+    {
+        Http::fake(['*/v1/provedores/higgsfield' => Http::response('erro', 500)]);
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 5])->assertSuccessful();
+        Http::assertSent(fn ($r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/v1/provedores/higgsfield'));
+
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('fora'));
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => 5])->assertSuccessful();
+    }
+
+    public function test_higgsfield_api_sem_recarga_nao_chama_a_api(): void
+    {
+        config(['services.higgsfield.key' => 'kid:segredo']);
+        Http::fake();
+        $res = $this->actingAs($this->usuario('operator'))->getJson('/api/provider-credit')->assertOk();
+        $hf = collect($res->json('provedores'))->firstWhere('id', 'higgsfield-api');
+
+        $this->assertFalse($hf['ok']);
+        $this->assertStringContainsString('provedor:higgsfield-recarga', $hf['erro']);
+        Http::assertNothingSent();
+    }
+
+    public function test_recarga_exige_valor_positivo(): void
+    {
+        $this->artisan('provedor:higgsfield-recarga', ['usd' => '0'])->assertFailed();
     }
 }

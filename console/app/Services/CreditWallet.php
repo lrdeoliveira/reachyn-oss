@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\InsufficientCreditsException;
 use App\Models\CreditTransaction;
 use App\Models\Organization;
+use App\Support\DebitosDoContexto;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,6 +21,50 @@ use Illuminate\Support\Facades\DB;
  */
 class CreditWallet
 {
+    /** @var array<int,array<string,mixed>> pilha de meta carimbada nos lançamentos feitos dentro de comMeta() */
+    private static array $metaDoContexto = [];
+
+    /**
+     * Roda `$fn` carimbando `$meta` em TODO lançamento (débito, estorno, isento) criado dentro dela,
+     * neste processo. É como o piloto distingue o gasto da própria etapa de um gasto manual da
+     * mesma marca no mesmo instante (revisão 7, A3). Lançamentos de outros processos não levam o carimbo.
+     *
+     * @template T
+     *
+     * @param  array<string,mixed>  $meta
+     * @param  callable():T  $fn
+     * @return T
+     */
+    public static function comMeta(array $meta, callable $fn): mixed
+    {
+        self::$metaDoContexto[] = $meta;
+        try {
+            return $fn();
+        } finally {
+            array_pop(self::$metaDoContexto);
+        }
+    }
+
+    /** @return array<string,mixed> */
+    private static function metaCarimbada(array $meta): array
+    {
+        foreach (self::$metaDoContexto as $c) {
+            $meta = array_merge($meta, $c);
+        }
+
+        return $meta;
+    }
+
+    /** Todo débito de geração entra no contexto do processo: o estorno de depois cita o id dele (B5). */
+    private static function lembrarDebito(CreditTransaction $t): CreditTransaction
+    {
+        if ($t->type === 'debit_generation') {
+            app(DebitosDoContexto::class)->registrar((int) $t->getKey());
+        }
+
+        return $t;
+    }
+
     public function balance(Organization $org): int
     {
         return (int) $org->credit_balance;
@@ -62,7 +107,7 @@ class CreditWallet
      *  meta.would_be (negativo = gasto, positivo = estorno) + meta.exempt. Aparece no extrato. */
     private function logExempt(Organization $org, int $wouldBe, string $type, array $opts): CreditTransaction
     {
-        return CreditTransaction::create([
+        return self::lembrarDebito(CreditTransaction::create([
             'organization_id' => $org->getKey(),
             'tenant_id' => $opts['tenant_id'] ?? null,
             'delta' => 0,
@@ -71,8 +116,8 @@ class CreditWallet
             'reference_type' => $opts['reference_type'] ?? null,
             'reference_id' => $opts['reference_id'] ?? null,
             'idempotency_key' => $opts['idempotency_key'] ?? null,
-            'meta' => array_merge($opts['meta'] ?? [], ['exempt' => true, 'would_be' => $wouldBe]),
-        ]);
+            'meta' => self::metaCarimbada(array_merge($opts['meta'] ?? [], ['exempt' => true, 'would_be' => $wouldBe])),
+        ]));
     }
 
     /** Ajuste manual do operador (pode ser + ou -). Sempre logado com nota. */
@@ -111,7 +156,7 @@ class CreditWallet
             $locked->forceFill(['credit_balance' => $after])->save();
             $org->credit_balance = $after; // mantém a instância do chamador coerente
 
-            return CreditTransaction::create([
+            return self::lembrarDebito(CreditTransaction::create([
                 'organization_id' => $locked->getKey(),
                 'tenant_id' => $opts['tenant_id'] ?? null, // qual marca gastou (débitos de geração)
                 'delta' => $delta,
@@ -120,8 +165,8 @@ class CreditWallet
                 'reference_type' => $opts['reference_type'] ?? null,
                 'reference_id' => $opts['reference_id'] ?? null,
                 'idempotency_key' => $key,
-                'meta' => $opts['meta'] ?? [],
-            ]);
+                'meta' => self::metaCarimbada($opts['meta'] ?? []),
+            ]));
         });
     }
 }

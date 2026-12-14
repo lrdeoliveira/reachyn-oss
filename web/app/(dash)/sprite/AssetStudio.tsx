@@ -194,7 +194,6 @@ export function AssetStudio() {
             </span>
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
               <figure style={{ margin: 0, flex: "1 1 320px", maxWidth: 560 }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={resultado} alt="asset" style={{ width: "100%", display: "block", imageRendering: estilo.startsWith("pixel") ? "pixelated" : "auto", borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
                 <figcaption style={{ ...capText, fontSize: ".72rem", textAlign: "center" }}>asset</figcaption>
               </figure>

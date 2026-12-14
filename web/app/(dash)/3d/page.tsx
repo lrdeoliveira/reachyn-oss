@@ -18,6 +18,12 @@ import { Viewer3D } from "@/components/Viewer3D";
 import { Box, Camera, Compass, Package, PersonStanding, Ratio, RotateCw, Scan, Trash2, Upload, Users } from "lucide-react";
 import { confirmar } from "@/components/ui/Dialogo";
 import { Campo, GRADE, SEL } from "@/components/ui/Etapas";
+import { emSeguida } from "@/lib/navegador";
+import { useSaudeMalha } from "@/lib/hooks/useSaudeMalha";
+import { MALHA_DESLIGADA, MALHA_INDISPONIVEL } from "@/lib/saudeMalha";
+import { lerListaOk } from "@/lib/leituraJson";
+import { acompanharComRecuo } from "@/lib/recuo";
+import { useRetomadaComRecuo } from "@/lib/hooks/useRetomadaComRecuo";
 
 type Asset = {
   tipo: "character" | "element";
@@ -54,13 +60,11 @@ const ENQUADRAMENTOS: [string, string][] = [
   ["medio", "Meio corpo"],
 ];
 
-const selectStyle: React.CSSProperties = SEL;
 const capText: React.CSSProperties = { color: "var(--muted)", fontSize: ".78rem" };
 // Motivo único do gate das receitas 3D (tooltip + legenda): fala de LUGAR/capacidade, nunca do
 // nome do programa que renderiza por baixo — white-label (#6), vocabulário de lib/motor.ts.
 const ESTUDIO_3D_OFF =
   "Indisponível agora: o render 3D roda no seu estúdio local, que não está respondendo. Ligue o estúdio e recarregue esta página.";
-const fieldLabel: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 5 };
 
 // ☁️ Malha por API paga. O engine só oferece os que têm chave (GET /api/mesh-health → nuvem).
 // Custo em créditos = AssetVersionController::MALHA_NUVEM_CREDITOS (estornado se falhar).
@@ -82,14 +86,14 @@ export default function TresDPage() {
   // O gerador de malha existe NESTE Estúdio? O ComfyUI pode estar de pé sem o modelo de malha
   // (é o estado de toda sessão nova do servidor remoto). Sem isto o botão apareceria e falharia depois de
   // minutos de espera — o oposto de uma interface honesta.
-  const [temGerador, setTemGerador] = useState(false);
+  // Leitura de /api/mesh-health com `res.ok`: 5xx/rede = `indisponivel` (aviso + nova tentativa),
+  // NÃO "sem gerador" nem "saudável".
+  const { gerador: temGerador, render: temRender, nuvem, indisponivel: malhaIndisponivel, desligado: malhaDesligada } = useSaudeMalha();
   // Render (blender-bridge) é capacidade SEPARADA do gerador de malha: desde 2026-08-01 o
   // bridge roda em container e funciona em produção, enquanto o gerador segue exigindo
   // COMFY_URL. Gatear o render pelo sinal do gerador desabilitava um recurso que funciona.
-  const [temRender, setTemRender] = useState(false);
   // Malha por API paga (nuvem): só os provedores com chave no engine. Roda sem máquina local/GPU pequena ligados.
   // Rótulos sem nome de provedor (white-label): quem vê a tela vê "nuvem", não a marca.
-  const [nuvem, setNuvem] = useState<string[]>([]);
   // render de âncora
   const [angulo, setAngulo] = useState("frontal");
   const [altura, setAltura] = useState("olhos");
@@ -101,37 +105,39 @@ export default function TresDPage() {
   const [receitaBusy, setReceitaBusy] = useState<"" | "turntable" | "direcoes">("");
   const [receitaFiles, setReceitaFiles] = useState<{ name: string; url: string; mime: string }[]>([]);
 
-  const carregar = useCallback(async () => {
-    try {
-      const [rc, re] = await Promise.all([sfetch("/api/characters"), sfetch("/api/elements")]);
-      const jc = await rc.json().catch(() => []);
-      const je = await re.json().catch(() => []);
-      type Row = { id: number; name: string; mesh_url?: string | null; mesh_status?: string | null; mesh_msg?: string | null };
-      const chars = (Array.isArray(jc) ? jc : jc?.data ?? []) as (Row & { base_url?: string | null })[];
-      const elems = (Array.isArray(je) ? je : je?.data ?? []) as (Row & { image_url?: string | null })[];
-      const lista: Asset[] = [
-        ...chars.map((c) => ({ tipo: "character" as const, id: c.id, nome: c.name, thumb: c.base_url ?? null, mesh: !!c.mesh_url, meshStatus: c.mesh_status ?? null, meshMsg: c.mesh_msg ?? null })),
-        ...elems.map((e) => ({ tipo: "element" as const, id: e.id, nome: e.name, thumb: e.image_url ?? null, mesh: !!e.mesh_url, meshStatus: e.mesh_status ?? null, meshMsg: e.mesh_msg ?? null })),
-      ];
-      // Quem tem malha vem primeiro — a aba é sobre 3D, não sobre o cadastro.
-      lista.sort((a, b) => Number(b.mesh) - Number(a.mesh));
-      setAssets(lista);
-      setSel((prev) => (prev ? lista.find((a) => a.tipo === prev.tipo && a.id === prev.id) ?? null : null));
-      return lista;
-    } catch {
-      /* console fora do ar: a lista fica vazia e o vazio orienta */
-      return null;
-    }
+  // Cada fonte é lida e validada SOZINHA (A6, revisão 7): 503/rede numa delas não vira "lista
+  // vazia" nem apaga a seleção — a parte que falhou mantém o que já estava na tela, a tela avisa
+  // e a carga é retomada com recuo. "Nenhum personagem ou elemento" só depois de leituras válidas.
+  const ultimo = useRef<Record<Asset["tipo"], Asset[]>>({ character: [], element: [] });
+  const [lido, setLido] = useState<Record<Asset["tipo"], boolean>>({ character: false, element: false });
+  const [indisponiveis, setIndisponiveis] = useState<Asset["tipo"][]>([]);
+  const [falhas, setFalhas] = useState(0);
+
+  const carregar = useCallback(async (): Promise<{ lista: Asset[]; lidos: Record<Asset["tipo"], boolean> }> => {
+    type Row = { id: number; name: string; mesh_url?: string | null; mesh_status?: string | null; mesh_msg?: string | null };
+    const [rc, re] = await Promise.all([
+      lerListaOk<Row & { base_url?: string | null }>(() => sfetch("/api/characters")),
+      lerListaOk<Row & { image_url?: string | null }>(() => sfetch("/api/elements")),
+    ]);
+    if (rc.ok) ultimo.current.character = rc.dados.map((c) => ({ tipo: "character" as const, id: c.id, nome: c.name, thumb: c.base_url ?? null, mesh: !!c.mesh_url, meshStatus: c.mesh_status ?? null, meshMsg: c.mesh_msg ?? null }));
+    if (re.ok) ultimo.current.element = re.dados.map((e) => ({ tipo: "element" as const, id: e.id, nome: e.name, thumb: e.image_url ?? null, mesh: !!e.mesh_url, meshStatus: e.mesh_status ?? null, meshMsg: e.mesh_msg ?? null }));
+    const falhou: Asset["tipo"][] = [];
+    if (!rc.ok) falhou.push("character");
+    if (!re.ok) falhou.push("element");
+    const lista: Asset[] = [...ultimo.current.character, ...ultimo.current.element];
+    // Quem tem malha vem primeiro — a aba é sobre 3D, não sobre o cadastro.
+    lista.sort((a, b) => Number(b.mesh) - Number(a.mesh));
+    setAssets(lista);
+    setLido((l) => ({ character: l.character || rc.ok, element: l.element || re.ok }));
+    setIndisponiveis(falhou);
+    setFalhas((n) => (falhou.length ? n + 1 : 0));
+    setSel((prev) => (prev ? lista.find((a) => a.tipo === prev.tipo && a.id === prev.id) ?? null : null));
+    return { lista, lidos: { character: rc.ok, element: re.ok } };
   }, []);
+  useRetomadaComRecuo(falhas, carregar);
 
   useEffect(() => {
-    carregar();
-    // O gerador de malha só aparece se ESTE Estúdio o tiver instalado. Nunca derruba a aba:
-    // falhou a consulta, o botão simplesmente não existe e o upload segue como sempre.
-    sfetch("/api/mesh-health")
-      .then((r) => r.json())
-      .then((d) => { setTemGerador(!!d?.ok); setTemRender(!!d?.render); setNuvem(Array.isArray(d?.nuvem) ? d.nuvem : []); })
-      .catch(() => setTemGerador(false));
+    void emSeguida(carregar);
   }, [carregar]);
 
   // 🔁 POLLING da malha — o único jeito de saber que terminou.
@@ -140,18 +146,32 @@ export default function TresDPage() {
   // fechada pelo cliente): a malha até saía, mas a tela nunca ficava sabendo. Agora o POST só
   // enfileira e volta na hora; quem descobre o fim é este laço, relendo o `mesh_status` do asset.
   const aguardarMalha = useCallback(async (a: Asset): Promise<string | null> => {
-    // 420 × 5s = 35 min de teto: cobre a malha com textura (~21 min medidos, 30 de teto no engine).
-    // Se estourar, o servidor destrava o asset sozinho (auto-heal de 40 min).
-    for (let n = 0; n < 420 && vivo.current; n++) {
-      await new Promise((r) => setTimeout(r, 5000));
-      const lista = await carregar();
-      const at = lista?.find((x) => x.tipo === a.tipo && x.id === a.id);
-      if (!at) return "sumiu";
-      // null = pronta (é o estado limpo no banco); "erro"/"aviso" falam por si.
-      if (at.meshStatus !== "gerando") return at.meshStatus;
-    }
-    return "timeout";
-  }, [carregar]);
+    // 420 leituras × 5s = 35 min de teto: cobre a malha com textura (~21 min medidos, 30 de teto
+    // no engine). Se estourar, o servidor destrava o asset sozinho (auto-heal de 40 min).
+    //
+    // Falha de CONSULTA (rede, 503) NÃO é "a malha sumiu" nem "falhou": o trabalho segue no
+    // servidor. O laço continua com recuo e avisa que está tentando de novo (A6, revisão 7).
+    let avisou = false;
+    const fim = await acompanharComRecuo<Asset | undefined, string | null>({
+      vivo: () => vivo.current,
+      esperar: (ms) => new Promise((r) => setTimeout(r, ms)),
+      ler: async () => {
+        const { lista, lidos } = await carregar();
+        // Só vale como leitura a do tipo deste asset: a outra fonte falhar não diz nada sobre ele.
+        if (!lidos[a.tipo]) return { ok: false };
+        return { ok: true, valor: lista.find((x) => x.tipo === a.tipo && x.id === a.id) };
+      },
+      // Leitura válida e o item não está mais na lista = removido de fato. null = pronta.
+      decidir: (at) => (!at ? "sumiu" : at.meshStatus !== "gerando" ? at.meshStatus : undefined),
+      aoFalhar: () => {
+        if (avisou) return;
+        avisou = true;
+        toast.err("Sem resposta do servidor ao consultar a malha. A geração continua; vou tentar de novo automaticamente.");
+      },
+      aoVoltar: () => { avisou = false; },
+    });
+    return fim === "cancelado" ? null : fim;
+  }, [carregar, toast]);
 
   // Retoma o acompanhamento de qualquer malha que ficou gerando de uma sessão anterior (recarregou
   // a página, trocou de aba). A fila continua rodando no servidor — a tela é que precisa reencontrá-la.
@@ -226,8 +246,10 @@ export default function TresDPage() {
         // O juiz de visão do engine entregou a malha COM ressalva (pedestal, parte faltando):
         // ela está no viewer e a decisão de regerar é sua.
         toast.err("Malha pronta, mas com ressalva do controle de qualidade — confira no viewer.");
-      } else if (fim === "timeout" || fim === "sumiu") {
-        toast.err("A malha ainda está sendo gerada — recarregue a página em alguns minutos.");
+      } else if (fim === "sumiu") {
+        toast.err("Este item não está mais na biblioteca — a geração foi interrompida na tela.");
+      } else if (fim === "timeout") {
+        toast.err("A malha ainda está sendo gerada — confira a aba daqui a alguns minutos.");
       } else {
         toast.ok("Malha pronta — inspecione no viewer.");
       }
@@ -326,7 +348,13 @@ export default function TresDPage() {
         sprites direcionais.
       </p>
 
-      {assets.length === 0 && (
+      {indisponiveis.length > 0 && (
+        <p role="status" style={{ ...capText, marginBottom: 12 }}>
+          ⚠️ {indisponiveis.map((t) => (t === "character" ? "Seus personagens" : "Seus elementos")).join(" e ")} estão indisponíveis agora.
+          {assets.length > 0 ? " Mostrando o que já estava na tela; " : " "}Tentando de novo automaticamente.
+        </p>
+      )}
+      {assets.length === 0 && lido.character && lido.element && (
         <p style={capText}>
           Nenhum personagem ou elemento ainda — crie em <a href="/biblioteca?sec=personagens" style={{ color: "var(--text)" }}>Personagens</a>{" "}
           ou <a href="/biblioteca?sec=elementos" style={{ color: "var(--text)" }}>Elementos</a> e volte aqui pra dar corpo 3D a eles. 🧊
@@ -343,7 +371,6 @@ export default function TresDPage() {
             style={{ textAlign: "left", padding: 10, borderRadius: 12, background: "var(--panel)", display: "flex", flexDirection: "column", gap: 8 }}
 >
             {a.thumb ? (
-              /* eslint-disable-next-line @next/next/no-img-element */
               <img src={a.thumb} alt={a.nome} style={{ width: "100%", aspectRatio: "1", objectFit: "cover", borderRadius: 8, background: "var(--bg2)" }} />
             ) : (
               <div style={{ width: "100%", aspectRatio: "1", borderRadius: 8, background: "var(--bg2)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted)" }}>
@@ -371,6 +398,8 @@ export default function TresDPage() {
               {/* 🎛️ Gerar no Estúdio: a geometria nasce da imagem do próprio asset, sem sair
                   daqui e sem crédito. Só aparece com o gerador instalado no servidor, e só
                   habilita com imagem — o gerador parte de uma. */}
+              {malhaIndisponivel && <span role="status" style={{ fontSize: ".72rem", color: "var(--peach)" }}>⚠️ {MALHA_INDISPONIVEL}</span>}
+              {malhaDesligada && <span role="status" style={{ fontSize: ".72rem", opacity: 0.7 }}>{MALHA_DESLIGADA}</span>}
               {temGerador && (() => {
                 // "Gerando" vem do BANCO (`mesh_status`), não de um flag local: a fila continua
                 // rodando mesmo se a página for recarregada ou aberta noutra aba, e o botão tem
@@ -529,7 +558,6 @@ export default function TresDPage() {
 
                 {ancora && (
                   <figure style={{ margin: 0 }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={ancora} alt="âncora" style={{ maxHeight: 240, borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
                     <figcaption style={{ ...capText, marginTop: 5 }}>
                       Na Galeria — sirva como referência de pose/ângulo em Imagem, Montagem ou Sprites.
@@ -581,7 +609,6 @@ export default function TresDPage() {
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: 8 }}>
                         {receitaFiles.map((f) => (
                           <figure key={f.url} style={{ margin: 0 }}>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={f.url} alt={f.name} style={{ width: "100%", aspectRatio: "1", objectFit: "contain", borderRadius: 8, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
                             <figcaption style={{ ...capText, fontSize: ".68rem", textAlign: "center" }}>{f.name.replace(".png", "")}</figcaption>
                           </figure>

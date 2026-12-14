@@ -9,11 +9,13 @@ use App\Models\Tenant;
 use App\Support\AntiEstatico;
 use App\Support\Audit;
 use App\Support\CanalDoPerfil;
+use App\Support\MarcaAtiva;
 use App\Support\PacotePublicacao;
 use App\Support\Pauta;
 use App\Support\PlanoDeCenas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 📦 Pacote de publicação, checagem anti-estático, arquivo do canal e pauta sem repetição.
@@ -25,8 +27,7 @@ class PacoteController extends Controller
 {
     private function tenant(Request $r): Tenant
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -70,23 +71,33 @@ class PacoteController extends Controller
         $t = $this->tenant($r);
         $d = $this->draft($r, $t);
         $pacote = PacotePublicacao::limpar((array) $r->all());
-        $upd = ['pacote' => $pacote];
+        // Relê o rascunho com trava: um job de texto que termina agora grava outra rede no mesmo
+        // `texts`, e regravar a cópia lida antes apagaria esse texto (varredura de 2026-12-13).
+        $res = DB::transaction(function () use ($r, $d, $pacote) {
+            $atual = Draft::whereKey($d->id)->lockForUpdate()->firstOrFail();
+            $upd = ['pacote' => $pacote];
+            if (! $r->boolean('aplicar_youtube')) {
+                $atual->update($upd);
 
-        $aplicado = false;
-        if ($r->boolean('aplicar_youtube')) {
-            $texts = is_array($d->texts) ? $d->texts : [];
+                return false;
+            }
+            $texts = is_array($atual->texts) ? $atual->texts : [];
             if (! array_key_exists('youtube', $texts)) {
-                return response()->json(['ok' => false, 'error' => 'O YouTube não é rede deste post. Gere o texto do YouTube antes de aplicar o pacote.'], 422);
+                return null;
             }
             $desc = trim($pacote['descricao']);
             if ($pacote['hashtags'] !== []) {
                 $desc .= ($desc !== '' ? "\n\n" : '').implode(' ', $pacote['hashtags']);
             }
             $texts['youtube'] = $desc;
-            $upd['texts'] = $texts;
-            $aplicado = true;
+            $atual->update($upd + ['texts' => $texts]);
+
+            return true;
+        });
+        if ($res === null) {
+            return response()->json(['ok' => false, 'error' => 'O YouTube não é rede deste post. Gere o texto do YouTube antes de aplicar o pacote.'], 422);
         }
-        $d->update($upd);
+        $aplicado = $res;
         Audit::log('studio.pacote.salvo', ['tenant_id' => $t->id, 'draft_id' => $d->id, 'aplicado_youtube' => $aplicado]);
 
         return response()->json(['ok' => true, 'pacote' => $pacote, 'aplicado_youtube' => $aplicado]);
@@ -149,7 +160,9 @@ class PacoteController extends Controller
         if ($r->has('horarios') && CanalDoPerfil::horarios($r->input('horarios')) === []) {
             return response()->json(['ok' => false, 'error' => 'Informe ao menos um horário no formato 12:00.'], 422);
         }
-        $p->update(['canal' => $canal]);
+        // Grava relendo com trava; as notas do que o piloto aprendeu nunca vêm da tela (rota própria).
+        $pedido = array_diff_key((array) $r->all(), ['aprendizados' => true]);
+        $canal = CanalDoPerfil::mudar($p, fn (array $atual) => array_merge($atual, $pedido));
         Audit::log('profile.canal.salvo', ['tenant_id' => $t->id, 'profile_id' => $p->id]);
 
         return response()->json(['ok' => true, 'canal' => $canal, 'pauta' => Pauta::anotar($canal['backlog'], Pauta::produzidos($t->id))]);

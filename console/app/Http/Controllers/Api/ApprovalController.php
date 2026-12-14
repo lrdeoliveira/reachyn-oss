@@ -7,6 +7,8 @@ use App\Models\Approval;
 use App\Models\Publication;
 use App\Services\PublishService;
 use App\Support\Audit;
+use App\Support\MarcaAtiva;
+use App\Support\Piloto\Aprendizados;
 use Illuminate\Http\Request;
 
 /**
@@ -18,7 +20,7 @@ class ApprovalController extends Controller
     /** Pendências do tenant do usuário. */
     public function index(Request $request)
     {
-        return Approval::where('tenant_id', $request->user()->tenant_id)
+        return Approval::where('tenant_id', MarcaAtiva::id($request))
             ->latest()
             ->limit(100)
             ->get();
@@ -44,7 +46,7 @@ class ApprovalController extends Controller
             }
         }
 
-        $data['tenant_id'] = $request->user()->tenant_id;
+        $data['tenant_id'] = MarcaAtiva::id($request);
         $data['status'] = 'pendente';
 
         return response()->json(Approval::create($data), 201);
@@ -66,7 +68,11 @@ class ApprovalController extends Controller
             'preview_text' => 'nullable|string|max:20000',
         ]);
 
-        $approval->update($data);
+        // Grava só se ainda estiver pendente: uma aprovação que começou depois da conferência
+        // acima não pode publicar um texto e guardar outro.
+        $ok = Approval::where('id', $approval->id)->where('tenant_id', $approval->tenant_id)
+            ->where('status', 'pendente')->update($data);
+        abort_if($ok !== 1, 409, 'Esta peça já foi processada e não pode ser editada.');
 
         // AUD-005: trilha da edição.
         Audit::log('approval.update', ['approval_id' => $approval->id, 'tenant_id' => $approval->tenant_id]);
@@ -88,8 +94,20 @@ class ApprovalController extends Controller
             ->where('status', 'pendente')
             ->update(['status' => 'publicando']);
         abort_if($claimed !== 1, 409, 'Já processado.');
+        // Publica o que está gravado AGORA, não o que foi lido antes da reivindicação: uma
+        // edição que entrou nesse meio-tempo tem de ir ao ar.
+        $approval->refresh();
 
-        $results = $publisher->publishApproval($approval);
+        try {
+            $results = $publisher->publishApproval($approval);
+        } catch (\Throwable $e) {
+            // Exceção só sai antes do primeiro post (lista de contas): os envios tratam os
+            // próprios erros. A peça volta para a fila em vez de ficar presa em "publicando".
+            Approval::where('id', $approval->id)->where('status', 'publicando')->update(['status' => 'pendente']);
+            report($e);
+
+            return response()->json(['ok' => false, 'error' => 'Não foi possível falar com as redes agora. A peça continua na fila; tente de novo.'], 502);
+        }
         $approval->update([
             'status' => 'aprovado',
             'meta' => array_merge($approval->meta ?? [], ['publish' => $results]),
@@ -134,6 +152,12 @@ class ApprovalController extends Controller
             ->update(['status' => 'rejeitado']);
         abort_if($claimed !== 1, 409, 'Já processado.');
 
+        // O motivo (opcional) vira nota em "O que o piloto aprendeu", da marca toda.
+        $motivo = mb_substr(trim((string) $request->input('motivo', '')), 0, 300);
+        if ($motivo !== '') {
+            Aprendizados::anotar((int) $approval->tenant_id, 'aprovacao_recusada', $motivo, (string) $approval->keyword);
+        }
+
         // AUD-005: trilha da decisão.
         Audit::log('approval.reject', ['approval_id' => $approval->id, 'tenant_id' => $approval->tenant_id]);
 
@@ -142,6 +166,6 @@ class ApprovalController extends Controller
 
     private function authorizeTenant(Request $request, Approval $approval): void
     {
-        abort_unless($approval->tenant_id === $request->user()->tenant_id, 403, 'Aprovação de outro tenant.');
+        abort_unless($approval->tenant_id === MarcaAtiva::id($request), 403, 'Aprovação de outro tenant.');
     }
 }

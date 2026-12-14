@@ -89,6 +89,7 @@ class SpriteJobsPorMarcaTest extends TestCase
         $this->motor();
         $this->mock(UsageService::class, function ($m): void {
             $m->shouldReceive('tryConsume')->andReturn(true);
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('refund');
         });
         $this->withoutMiddleware(EnsureSubscribed::class);

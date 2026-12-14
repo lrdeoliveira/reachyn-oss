@@ -12,7 +12,7 @@
 // 🎛️ MODELO DA VOZ junto do narrador (2026-12-11, "a narração precisamos poder escolher em qualquer
 // lugar"): toda tela com narrador escolhe também o modelo. Modelo com vozes próprias (HeyGen Voice)
 // troca a lista pelas vozes dele, sem "Padrão da conta" (a voz da conta não existe lá).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Mic, Play, Square, Volume2 } from "lucide-react";
 import { sfetch } from "@/lib/api";
 import { Campo, GRADE, SEL } from "@/components/ui/Etapas";
@@ -22,17 +22,13 @@ const soNarracao = (m: ModeloInfo) => !m.subtype || m.subtype === "text_to_speec
 
 /** O modelo de voz escolhido agora, acompanhando as trocas feitas em qualquer seletor da página. */
 export function useModeloVoz(): string {
-  const [modelo, setModelo] = useState("");
-  useEffect(() => {
-    setModelo(modeloEscolhido("audio"));
-    const ouvir = (e: Event) => {
-      const d = (e as CustomEvent<{ kind: string; comRef: boolean; slug: string }>).detail;
-      if (d?.kind === "audio" && !d.comRef) setModelo(d.slug);
-    };
-    window.addEventListener(EVENTO_MODELO, ouvir);
-    return () => window.removeEventListener(EVENTO_MODELO, ouvir);
-  }, []);
-  return modelo;
+  // O seletor grava no storage ANTES de disparar o evento: reler a chave no evento basta.
+  return useSyncExternalStore(assinarModelo, () => modeloEscolhido("audio"), () => "");
+}
+function assinarModelo(avisar: () => void): () => void {
+  window.addEventListener(EVENTO_MODELO, avisar);
+  window.addEventListener("storage", avisar);
+  return () => { window.removeEventListener(EVENTO_MODELO, avisar); window.removeEventListener("storage", avisar); };
 }
 
 export type VozNarrador = { id: string; name: string; gender?: string; accent?: string; language?: string; preview_url?: string };
@@ -42,7 +38,7 @@ const rotulo = (v: VozNarrador) => {
   return extra ? `${v.name} (${extra})` : v.name;
 };
 
-export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra, antes, acoes, semModelo = false }: {
+export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra, antes, acoes, semModelo = false, modelo: modeloFixo, versao = 0 }: {
   lang: string;
   value: string;
   onChange: (id: string) => void;
@@ -57,9 +53,14 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
   acoes?: ReactNode;
   /** A tela já mostra o seletor de modelo de voz em outro lugar (ex.: Narração avulsa). */
   semModelo?: boolean;
+  /** Modelo de voz desta peça, quando a tela guarda o seu (ex.: um dia do piloto). Sem isto, vale o escolhido no navegador. */
+  modelo?: string;
+  /** Muda quando a lista precisa ser lida de novo (ex.: depois de clonar uma voz). */
+  versao?: number;
 }) {
   const ingles = lang.startsWith("en");
-  const modelo = useModeloVoz();
+  const modeloDoNavegador = useModeloVoz();
+  const modelo = modeloFixo ?? modeloDoNavegador;
   const [vozes, setVozes] = useState<VozNarrador[]>([]);
   // true = a lista é do próprio modelo (HeyGen Voice): a voz da conta não vale aqui.
   const [propria, setPropria] = useState(false);
@@ -81,10 +82,10 @@ export function NarradorSeletor({ lang, value, onChange, texto, disabled, extra,
       })
       .catch(() => {});
     return () => { vivo = false; };
-  }, [ingles, modelo]);
+  }, [ingles, modelo, versao]);
   useEffect(() => {
     sfetch("/api/usage").then((r) => r.json()).then((d) => { if (d?.ok) setVozConta(String(d.voice_id ?? "")); }).catch(() => {});
-  }, []);
+  }, [versao]);
 
   // Em inglês (ou com vozes próprias do modelo), a voz escolhida tem de estar na lista: senão, a
   // primeira. Em português com a lista da conta, voz desconhecida volta para a da conta ("").

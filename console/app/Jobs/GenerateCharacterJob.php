@@ -47,6 +47,7 @@ class GenerateCharacterJob implements ShouldQueue
         public ?string $panelKind = null, // sheet-panel v3: 'angles' | 'head' | 'poses' | 'palette' | 'outfit'
         public ?string $panelId = null,   // sheet-panel: slot único p/ upsert (default = panelKind). Figurinos usam id próprio → coexistem vários.
         public ?string $panelLabel = null, // sheet-panel: rótulo amigável (ex: descrição do figurino/roupa)
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -126,6 +127,9 @@ class GenerateCharacterJob implements ShouldQueue
                 // prancha primária (retrocompat sheet_url usado por Histórias/Mídia/UI): angles (v3) ou turnaround (v2).
                 if (in_array($this->panelKind, ['angles', 'turnaround'], true)) {
                     $upd['sheet_url'] = $url;
+                    // Prancha desenhada inteira, sem vistas soltas: as guardadas eram da prancha
+                    // anterior e mostrariam outro personagem nas cenas de costas/perfil.
+                    $upd['views'] = null;
                 }
             }
             $pending = max(0, (int) $c->sheet_pending - 1);
@@ -149,7 +153,7 @@ class GenerateCharacterJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

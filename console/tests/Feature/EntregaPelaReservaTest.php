@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Api\Concerns\ResolvesTextModel;
 use App\Models\GenModel;
 use App\Models\Organization;
 use App\Models\Tenant;
@@ -10,6 +11,7 @@ use App\Scopes\TenantScope;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -76,6 +78,25 @@ class EntregaPelaReservaTest extends TestCase
         );
     }
 
+    /** Dois textos de mesmo preço na mesma marca: a diferença volta citando o débito da própria cobrança. */
+    public function test_a_devolucao_da_reserva_cita_o_debito_da_cobranca(): void
+    {
+        $topo = $this->nivel('txt-topo', 20);
+        $usage = app(UsageService::class);
+        $this->assertTrue($usage->tryConsume($this->marca, 'text', 1, $topo->cost_credits));
+        $primeiro = $usage->ultimoDebito();
+        $this->assertTrue($usage->tryConsume($this->marca, 'text', 1, $topo->cost_credits));
+        $segundo = $usage->ultimoDebito();
+        $this->assertNotSame($primeiro, $segundo);
+
+        $usage->ajustaParaReserva($this->marca, 'text', 1, $topo->cost_credits, $primeiro);
+
+        $meta = \Illuminate\Support\Facades\DB::table('credit_transactions')
+            ->where('reference_type', 'generation_downgrade')->value('meta');
+        $this->assertSame((string) $primeiro, json_decode((string) $meta, true)['estorna_debito'] ?? null,
+            'a devolução vai para o débito que a originou, não para o mais recente de mesmo valor');
+    }
+
     /** Quem pediu o nível básico e recebeu o básico não recebe nada de volta. */
     public function test_nao_devolve_nada_quando_o_pedido_ja_era_do_nivel_da_reserva(): void
     {
@@ -119,15 +140,15 @@ class EntregaPelaReservaTest extends TestCase
 
         $seletor = new class
         {
-            use \App\Http\Controllers\Api\Concerns\ResolvesTextModel;
+            use ResolvesTextModel;
 
-            public function escolhe(\Illuminate\Http\Request $r, ?string $plan): ?GenModel
+            public function escolhe(Request $r, ?string $plan): ?GenModel
             {
                 return $this->textModelFor($r, $plan);
             }
         };
 
-        $escolhido = $seletor->escolhe(\Illuminate\Http\Request::create('/', 'POST'), 'studio');
+        $escolhido = $seletor->escolhe(Request::create('/', 'POST'), 'studio');
 
         $this->assertSame($estavel->slug, $escolhido?->slug, 'não pode recomendar o nível instável');
     }
@@ -140,15 +161,15 @@ class EntregaPelaReservaTest extends TestCase
 
         $seletor = new class
         {
-            use \App\Http\Controllers\Api\Concerns\ResolvesTextModel;
+            use ResolvesTextModel;
 
-            public function escolhe(\Illuminate\Http\Request $r, ?string $plan): ?GenModel
+            public function escolhe(Request $r, ?string $plan): ?GenModel
             {
                 return $this->textModelFor($r, $plan);
             }
         };
 
-        $r = \Illuminate\Http\Request::create('/', 'POST', ['textModel' => 'txt-equilibrado']);
+        $r = Request::create('/', 'POST', ['textModel' => 'txt-equilibrado']);
 
         $this->assertSame('txt-equilibrado', $seletor->escolhe($r, 'studio')?->slug);
     }

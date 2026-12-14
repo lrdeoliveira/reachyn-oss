@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/redfoxcode/reachyn/engine/internal/provider/search"
 	"io"
 	"net/http"
 	"net/url"
@@ -98,4 +99,43 @@ func ParseSuggestResponse(raw []byte) []string {
 		}
 	}
 	return clean
+}
+
+// EmAlta — sinais de procura de um tema: notícias do último mês e vídeos fora da curva.
+type EmAlta struct {
+	Topic    string   `json:"topic"`
+	Recentes int      `json:"recentes"`
+	Medido   bool     `json:"medido"` // false = a busca de notícias não respondeu (não é zero)
+	Amostra  []Source `json:"amostra"`
+	// Vídeos dos últimos 90 dias, do maior multiplicador (views / inscritos) para o menor.
+	Videos       []search.ForaDaCurva `json:"videos"`
+	MedidoVideos bool                 `json:"medido_videos"` // false = sem chave ou a API não respondeu
+}
+
+// TopicsTrend mede, para até 5 temas, as notícias recentes e os vídeos fora da curva.
+func (s *Service) TopicsTrend(ctx context.Context, topics []string, pais, idioma string, keys map[string]string) []EmAlta {
+	cl := s.search
+	if len(keys) > 0 {
+		cl = s.search.With(keys)
+	}
+	if len(topics) > 5 {
+		topics = topics[:5]
+	}
+	out := make([]EmAlta, 0, len(topics))
+	for _, t := range topics {
+		n, am, ok := cl.Recentes(ctx, t, pais)
+		e := EmAlta{Topic: t, Recentes: n, Medido: ok, Amostra: []Source{}, Videos: []search.ForaDaCurva{}}
+		for _, r := range am {
+			e.Amostra = append(e.Amostra, Source{Title: r.Title, URL: r.URL, Source: r.Source})
+		}
+		if vs, okV := cl.ForaDaCurva(ctx, t, pais, idioma, 90); okV {
+			e.MedidoVideos = true
+			if len(vs) > 3 {
+				vs = vs[:3]
+			}
+			e.Videos = vs
+		}
+		out = append(out, e)
+	}
+	return out
 }

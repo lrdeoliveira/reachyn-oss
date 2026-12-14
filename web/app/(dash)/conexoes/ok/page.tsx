@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useParametroDaUrl } from "@/lib/navegador";
 import { useRouter } from "next/navigation";
 
 export default function ConexaoOkPage() {
   const router = useRouter();
-  const [rede, setRede] = useState("rede");
+  const rede = useParametroDaUrl("rede") ?? "rede";
   useEffect(() => {
-    setRede(new URLSearchParams(window.location.search).get("rede") ?? "rede");
     const t = setTimeout(() => router.push("/conexoes"), 2500);
     return () => clearTimeout(t);
   }, [router]);

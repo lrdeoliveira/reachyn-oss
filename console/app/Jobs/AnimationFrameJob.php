@@ -36,6 +36,7 @@ class AnimationFrameJob implements ShouldQueue
         public ?int $costCredits = null,
         public bool $chainNext = false, // 🔗 encadeado/plano: ao concluir, dispara o próximo keyframe (serial)
         public bool $isEnd = false, // 🔚 keyframe FINAL da cena (grava end_keyframe_*; fora do fluxo auto)
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {
         $this->onQueue('animation'); // ver AnimationSceneJob: fan-out isolado do resto da fila
     }
@@ -100,7 +101,7 @@ class AnimationFrameJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

@@ -318,3 +318,6 @@ button.jobs-go:disabled{ opacity:.5; cursor:not-allowed; }
   .etapa-campo.largo{ grid-column:auto; }
   .pronuncia-form{ grid-template-columns:1fr; }
 }
+
+/* Piloto automático: assunto + nome lado a lado; no celular, um embaixo do outro. */
+@media (max-width: 640px){ .piloto-linha{ grid-template-columns: 1fr !important; } }

@@ -109,4 +109,18 @@ class FichaDoFilmeNaGaleriaTest extends TestCase
         $m = $d->fresh()->media[0];
         $this->assertSame(['Hailuo 2.3', 'Nano Banana', 1080, 9000], [$m['model'], $m['image_model'], $m['w'], $m['bytes']]);
     }
+
+    public function test_galeria_entrega_pendente_e_aviso_do_acabamento(): void
+    {
+        Draft::factory()->create(['tenant_id' => $this->marca->id, 'media' => [
+            ['id' => 'p1', 'kind' => 'video', 'url' => self::BASE.'/clip/p.mp4', 'pendente' => ['acabamento'], 'aviso' => 'O acabamento (acabamento) não terminou; a mídia original foi mantida.'],
+            ['id' => 'p2', 'kind' => 'video', 'url' => self::BASE.'/clip/q.mp4'],
+        ]]);
+
+        $itens = collect($this->actingAs($this->cliente)->getJson('/api/media/list')->assertOk()->json('items'))->keyBy('id');
+
+        $this->assertSame(['acabamento'], $itens['p1']['pendente']);
+        $this->assertStringContainsString('original foi mantida', $itens['p1']['aviso']);
+        $this->assertNull($itens['p2']['pendente']);
+    }
 }

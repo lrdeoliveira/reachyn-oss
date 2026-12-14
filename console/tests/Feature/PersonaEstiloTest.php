@@ -38,6 +38,7 @@ class PersonaEstiloTest extends TestCase
             'role' => 'client',
         ]);
         $this->mock(UsageService::class, function ($m) {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturn(true);
             $m->shouldReceive('refund');
             $m->shouldReceive('weightFor')->andReturn(1);

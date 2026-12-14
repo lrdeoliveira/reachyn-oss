@@ -16,6 +16,9 @@ use App\Support\EstiloCatalogo;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
 use App\Support\Locucao;
+use App\Support\MarcaAtiva;
+use App\Support\Piloto\Aprendizados;
+use App\Support\VolumeDaTrilha;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\JsonResponse;
@@ -57,7 +60,7 @@ class GenerateController extends Controller implements HasMiddleware
     public function research(Request $r): JsonResponse
     {
         // Conta paga paga a busca (texto_ia.custos.pesquisa); a de teste segue só na cota diária.
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         $pago = $t && ! ($t->inTrial() && ! $t->hasActivePlan());
         if (! $pago) {
             return $this->researchGated($r, '/v1/research', $r->only('keyword', 'sources'));
@@ -73,21 +76,22 @@ class GenerateController extends Controller implements HasMiddleware
 
     public function text(Request $r): JsonResponse
     {
-        return $this->chargedText($r, fn () => $this->proxy('/v1/text', $r->only('keyword', 'brief', 'platform')));
+        return $this->chargedText($r, fn () => $this->proxy('/v1/text', $r->only('keyword', 'brief', 'platform') + ['rules' => Aprendizados::paraOMotor((int) MarcaAtiva::id($r))]));
     }
 
     /** Cobra 1 geração de TEXTO em volta do proxy — estornada se a resposta não for 2xx. O preço é
      *  o do modelo escolhido na tela (`textModel`); sem escolha, o do padrão (ver textModelFor). */
     private function chargedText(Request $r, \Closure $run): JsonResponse
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         $cost = $this->textModelFor($r, $t?->plan)?->cost_credits;
         if ($t && ! $this->usage->tryConsume($t, 'text', 1, $cost)) {
             return response()->json(['error' => 'insufficient_credits', 'message' => 'Créditos insuficientes para geração de texto.'], 402);
         }
+        $debito = $t ? $this->usage->ultimoDebito() : null;
         $res = $run();
         if ($t && $res->getStatusCode() >= 400) {
-            $this->usage->refund($t, 'text', 1, $cost);
+            $this->usage->refund($t, 'text', 1, $cost, $debito);
         }
 
         return $res;
@@ -119,7 +123,7 @@ class GenerateController extends Controller implements HasMiddleware
     public function image(Request $r): JsonResponse
     {
         EstiloCatalogo::aplicarTecnica($r, 'image'); // técnica vem do estilo do catálogo (se houver)
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'Sem marca ativa.'], 403);
         }
@@ -166,6 +170,7 @@ class GenerateController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
 
         $estilo = (string) ($data['style'] ?? 'realista');
         // IDENTITY LOCK resolvido AQUI: o engine não conhece `charIds` — quem lê o lock atual de
@@ -188,7 +193,7 @@ class GenerateController extends Controller implements HasMiddleware
             $d = Draft::create(['tenant_id' => $t->id, 'keyword' => mb_substr(trim($data['prompt']), 0, 80)]);
             // O job estorna sozinho se a geração falhar; ao terminar, a imagem entra no rascunho
             // (e por isso na Galeria) — o front NÃO salva de novo na galeria.
-            GenerateImageJob::dispatch($d->id, $t->id, $payload, $estilo, $weight, [], $gm->cost_credits, null, $gm->display_name);
+            GenerateImageJob::dispatch($d->id, $t->id, $payload, $estilo, $weight, [], $gm->cost_credits, null, $gm->display_name, debitoId: $debito);
 
             return response()->json([
                 'ok' => true, 'async' => true, 'draftId' => $d->id, 'name' => $gm->display_name, 'model' => $gm->slug,
@@ -199,13 +204,13 @@ class GenerateController extends Controller implements HasMiddleware
         try {
             $url = $this->engine()->post('/v1/image', $payload)->json('url');
         } catch (\Throwable $e) {
-            $this->usage->refund($t, 'image', $weight, $gm->cost_credits);
+            $this->usage->refund($t, 'image', $weight, $gm->cost_credits, $debito);
             Log::warning('[generate/image] engine falhou', ['error' => $e->getMessage()]);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível gerar a imagem.'], 502);
         }
         if (! $url) {
-            $this->usage->refund($t, 'image', $weight, $gm->cost_credits);
+            $this->usage->refund($t, 'image', $weight, $gm->cost_credits, $debito);
 
             return response()->json(['ok' => false, 'error' => 'geração não retornou URL'], 502);
         }
@@ -246,7 +251,7 @@ class GenerateController extends Controller implements HasMiddleware
     public function video(Request $r): JsonResponse
     {
         EstiloCatalogo::aplicarTecnica($r, 'video');
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'Sem marca ativa.'], 403);
         }
@@ -267,6 +272,7 @@ class GenerateController extends Controller implements HasMiddleware
             'lang' => 'nullable|string|max:10',
             'subtitles' => 'nullable|boolean',
             'music' => 'nullable|boolean',
+            'musicVolume' => 'nullable|integer|min:0|max:100',
             'charIds' => 'nullable|array|max:5',
             'charIds.*' => 'integer',
         ]);
@@ -315,6 +321,7 @@ class GenerateController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'video', $weight, $vm->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de vídeo.'], 402);
         }
+        $debitoVideo = $this->usage->ultimoDebito();
 
         $estilo = (string) ($data['style'] ?? '');
         // IDENTITY LOCK resolvido AQUI (o engine não conhece `charIds`) — igual ao image().
@@ -338,6 +345,7 @@ class GenerateController extends Controller implements HasMiddleware
             'lang' => in_array($data['lang'] ?? '', ['pt-BR', 'en-US'], true) ? $data['lang'] : 'pt-BR',
             'subtitles' => $subtitles,
             'music' => filter_var($data['music'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'musicVolume' => VolumeDaTrilha::valor($r),
             'gen_lines' => GenPayload::videoGenLine($vm, GenPayload::quality($vm, $data['quality'] ?? null)),
         ], $subtitles ? StudioController::subtitleStyleFrom($r) : []);
         if ($refsAceitas !== []) {
@@ -350,13 +358,13 @@ class GenerateController extends Controller implements HasMiddleware
             // o que não couber aí é motor errado pra esta tela e cai nas guardas acima.
             $url = $this->engine()->timeout(180)->post('/v1/video', $payload)->json('url');
         } catch (\Throwable $e) {
-            $this->usage->refund($t, 'video', $weight, $vm->cost_credits);
+            $this->usage->refund($t, 'video', $weight, $vm->cost_credits, $debitoVideo);
             Log::warning('[generate/video] engine falhou', ['error' => $e->getMessage()]);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível gerar o vídeo.'], 502);
         }
         if (! $url) {
-            $this->usage->refund($t, 'video', $weight, $vm->cost_credits);
+            $this->usage->refund($t, 'video', $weight, $vm->cost_credits, $debitoVideo);
 
             return response()->json(['ok' => false, 'error' => 'geração não retornou URL'], 502);
         }
@@ -378,7 +386,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     private function researchGated(Request $r, string $path, array $payload): JsonResponse
     {
-        $tenant = $r->user()?->tenant;
+        $tenant = MarcaAtiva::de($r);
         $trial = $tenant && $tenant->inTrial() && ! $tenant->hasActivePlan();
         if ($trial && ! $this->usage->tryConsumeDaily($tenant, 'research', UsageService::RESEARCH_TRIAL_DAILY)) {
             return response()->json([
@@ -490,7 +498,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function roteiroRender(Request $r): JsonResponse
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'sem workspace'], 422);
         }
@@ -530,6 +538,12 @@ class GenerateController extends Controller implements HasMiddleware
         $fila = 0;
         $prontas = 0;
         $avisos = [];
+        // O que esta rota muda em cada beat. É aplicado no fim sobre o filme ATUAL (relido com
+        // trava), e os jobs só saem depois: regravar a cópia lida no início apagava o clipe ou o
+        // erro que um RenderSceneClipJob tivesse gravado nesse meio-tempo.
+        $mudancas = [];
+        $jobs = [];
+        $debitoDoClipe = [];
 
         foreach ($cenas as $pos => $c) {
             // O card "Clipe de IA" manda UMA cena com o índice dela no caminho. Sem isso o
@@ -558,14 +572,15 @@ class GenerateController extends Controller implements HasMiddleware
             $forcar = filter_var($c['force'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $jaTem = ! $forcar && trim((string) ($beats[$i]['clip_url'] ?? '')) !== '';
             if (! $jaTem && ($u = StudioController::ownMediaUrl((string) ($c['clipUrl'] ?? '')))) {
-                $beats[$i]['clip_url'] = $u;
+                $mudancas[$i]['clip_url'] = $u;
                 $jaTem = true;
             }
-            $beats[$i] = array_merge($beats[$i] ?? [], [
+            $mudancas[$i] = array_merge($mudancas[$i] ?? [], [
                 'title' => mb_substr(trim((string) ($c['titulo'] ?? '')), 0, 120),
                 'frame_prompt' => $prompt,
                 'voiceover' => mb_substr(trim((string) ($c['narracao'] ?? '')), 0, 1200),
             ]);
+            $beats[$i] = array_merge($beats[$i] ?? [], $mudancas[$i]);
             if ($jaTem) {
                 $prontas++;
 
@@ -602,15 +617,33 @@ class GenerateController extends Controller implements HasMiddleware
 
                 continue;
             }
+            $debitoDoClipe[$i] = $this->usage->ultimoDebito(); // débito individual de cada cena
 
-            unset($beats[$i]['clip_error']);
-            $beats[$i]['clip_pending'] = true;
-            RenderSceneClipJob::dispatch($draft->id, $i, $payload, $vm->slug, $t->id, $vm->cost_credits);
+            $mudancas[$i]['clip_pending'] = true;
+            $mudancas[$i]['clip_error'] = null; // sai do beat na gravação
+            $jobs[$i] = $payload;
             $fila++;
         }
 
-        $film['beats'] = $beats;
-        $draft->update(['film' => $film]);
+        Draft::mudar($draft->id, function (Draft $x) use ($mudancas) {
+            $film = is_array($x->film) ? $x->film : [];
+            $beats = array_values((array) ($film['beats'] ?? []));
+            foreach ($mudancas as $i => $m) {
+                $b = array_merge($beats[$i] ?? [], $m);
+                if (array_key_exists('clip_error', $m)) {
+                    unset($b['clip_error']);
+                }
+                $beats[$i] = $b;
+            }
+            // Índices podem pular (cena 4 sem 1 a 3): o filme guarda a lista em ordem.
+            ksort($beats);
+            $film['beats'] = $beats;
+
+            return ['film' => $film];
+        });
+        foreach ($jobs as $i => $payload) {
+            RenderSceneClipJob::dispatch($draft->id, $i, $payload, $vm->slug, $t->id, $vm->cost_credits, debitoId: $debitoDoClipe[$i] ?? null);
+        }
 
         return response()->json(array_filter([
             'ok' => true, 'draftId' => $draft->id, 'fila' => $fila, 'prontas' => $prontas,
@@ -703,7 +736,7 @@ class GenerateController extends Controller implements HasMiddleware
     public function roteiroImagem(Request $r): JsonResponse
     {
         EstiloCatalogo::aplicarTecnica($r, 'image');
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'sem workspace'], 422);
         }
@@ -754,6 +787,7 @@ class GenerateController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         $estilo = (string) ($data['style'] ?? 'realista');
         $prompt = IdentityLock::aplicar(trim($data['prompt']), $t->id, (array) ($data['charIds'] ?? []));
@@ -783,7 +817,7 @@ class GenerateController extends Controller implements HasMiddleware
             : null;
         $draft ??= Draft::create(['tenant_id' => $t->id, 'keyword' => mb_substr(trim((string) ($data['name'] ?? 'roteiro')), 0, 80) ?: 'roteiro']);
 
-        RenderSceneImageJob::dispatch($draft->id, (int) $data['index'], $payload, $gm->slug, $t->id, $gm->cost_credits, $weight);
+        RenderSceneImageJob::dispatch($draft->id, (int) $data['index'], $payload, $gm->slug, $t->id, $gm->cost_credits, $weight, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $draft->id, 'queued' => true]);
     }
@@ -815,7 +849,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function roteiroCamclip(Request $r): JsonResponse
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'sem workspace'], 422);
         }
@@ -901,7 +935,7 @@ class GenerateController extends Controller implements HasMiddleware
     /** GET /api/roteiro/{draft} → estado das cenas (clipe pronto por índice), pro front acompanhar. */
     public function roteiroStatus(Request $r, int $draft): JsonResponse
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         $d = $t ? Draft::where('tenant_id', $t->id)->find($draft) : null;
         if (! $d) {
             return response()->json(['ok' => false, 'error' => 'roteiro não encontrado'], 404);
@@ -986,7 +1020,7 @@ class GenerateController extends Controller implements HasMiddleware
      */
     public function assemble(Request $r): JsonResponse
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return response()->json(['ok' => false, 'error' => 'sem workspace'], 422);
         }
@@ -1030,6 +1064,7 @@ class GenerateController extends Controller implements HasMiddleware
             'smooth' => filter_var($r->input('smooth'), FILTER_VALIDATE_BOOLEAN),
             'grade' => (string) $r->input('grade', ''),
             'music' => filter_var($r->input('music'), FILTER_VALIDATE_BOOLEAN),
+            'musicVolume' => VolumeDaTrilha::valor($r),
             'musicPrompt' => mb_substr(trim((string) $r->input('musicPrompt', '')), 0, 300),
             'narration' => $narration,
             'script' => $script,
@@ -1043,32 +1078,34 @@ class GenerateController extends Controller implements HasMiddleware
             ? GenModel::resolveSelectable((string) $r->input('audioModel'), 'audio', $t->plan) : null;
         if ($am) {
             $body['ttsModel'] = $am->provider_model_id;
-            $body['voiceId'] = GenPayload::vozParaModelo($am, $body['voiceId'], (string) ($t->content_lang ?? 'pt-BR'));
+            $body['voiceId'] = GenPayload::vozParaModelo($am, $body['voiceId'], (string) ($t->content_lang ?? 'pt-BR'), (string) ($t->heygen_voice_id ?? ''));
         }
 
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debitoShort = $this->usage->ultimoDebito();
         $effectCost = $narration ? 1 : 0;
         if ($effectCost > 0 && ! $this->usage->tryConsume($t, 'effect', $effectCost)) {
-            $this->usage->refund($t, 'short', 1);
+            $this->usage->refund($t, 'short', 1, null, $debitoShort);
 
             return response()->json(['ok' => false, 'error' => 'Créditos insuficientes para narração.'], 402);
         }
+        $debitoFx = $effectCost > 0 ? $this->usage->ultimoDebito() : null;
 
         // COM roteiro (draftId): vai pra FILA — a montagem custa ~1,25× a duração final e pode
         // passar do corte do nginx/php-fpm; na fila não há esse teto.
         if ($r->filled('draftId')) {
             $d = Draft::where('tenant_id', $t->id)->find((int) $r->input('draftId'));
             if (! $d) {
-                $this->usage->refund($t, 'short', 1);
+                $this->usage->refund($t, 'short', 1, null, $debitoShort);
                 if ($effectCost > 0) {
-                    $this->usage->refund($t, 'effect', $effectCost);
+                    $this->usage->refund($t, 'effect', $effectCost, null, $debitoFx);
                 }
 
                 return response()->json(['ok' => false, 'error' => 'roteiro não encontrado'], 404);
             }
-            AssembleFilmJob::dispatch($d->id, $body, $t->id, $effectCost, $quadros);
+            AssembleFilmJob::dispatch($d->id, $body, $t->id, $effectCost, $quadros, $debitoShort, $debitoFx);
 
             return response()->json(['ok' => true, 'queued' => true, 'draftId' => $d->id]);
         }
@@ -1077,9 +1114,9 @@ class GenerateController extends Controller implements HasMiddleware
         // 600 e o php em 700 — pedir mais só trocaria erro claro por 504 no meio da montagem.
         $res = $this->engine()->timeout(570)->post('/v1/filmassemble', $body);
         if ($res->status() >= 400) {
-            $this->usage->refund($t, 'short', 1);
+            $this->usage->refund($t, 'short', 1, null, $debitoShort);
             if ($effectCost > 0) {
-                $this->usage->refund($t, 'effect', $effectCost);
+                $this->usage->refund($t, 'effect', $effectCost, null, $debitoFx);
             }
         } elseif (($url = (string) $res->json('url')) !== '') {
             $this->attachToGallery($r, (string) $r->input('name', 'filme montado'), $url,
@@ -1093,7 +1130,7 @@ class GenerateController extends Controller implements HasMiddleware
      *  Best-effort: falha ao gravar não derruba a geração (a mídia já está no S3). */
     private function attachToGallery(Request $r, string $prompt, ?string $videoUrl, array $extra = []): void
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t || ! $videoUrl) {
             return;
         }

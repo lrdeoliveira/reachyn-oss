@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\GuardaVersoes;
+use App\Support\VistaDaCena;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -22,7 +23,7 @@ class Character extends Model
 
     protected $fillable = [
         'tenant_id', 'name', 'description', 'style', 'image_model', 'text_model',
-        'base_url', 'sheet_url', 'mesh_url', 'fbx_url', 'sheets', 'sheet_pending', 'lock', 'bible', 'status',
+        'base_url', 'sheet_url', 'mesh_url', 'fbx_url', 'sheets', 'views', 'sheet_pending', 'lock', 'bible', 'status',
         // mesh_status ('gerando'|'erro'|null): a geração de malha é ASSÍNCRONA (leva minutos) e o
         // front acompanha por polling. Separado de `status`, que é a geração de IMAGEM.
         // mesh_msg: o que o JUIZ disse sobre esta malha — a ressalva do 'aviso' ou o motivo do
@@ -36,6 +37,9 @@ class Character extends Model
     protected $casts = [
         'bible' => 'array',
         'sheets' => 'array', // MODEL SHEET v3: [{kind,url}] das pranchas (angles|head|poses|palette)
+        // Vistas soltas do turnaround: {front, front_left, left, back_left, back, back_right, right,
+        // front_right, top, bottom} → URL. A cena leva a do ângulo que pede (App\Support\VistaDaCena).
+        'views' => 'array',
     ];
 
     /** Imagem que ancora a identidade deste personagem numa geração i2i: a BASE, e o model sheet
@@ -48,6 +52,12 @@ class Character extends Model
     public function refImageUrl(): string
     {
         return (string) ($this->base_url ?: $this->sheet_url);
+    }
+
+    /** Vista guardada do ângulo que o texto da cena pede (costas, perfil, 3/4), ou null. */
+    public function vistaPara(string $textoDaCena): ?string
+    {
+        return VistaDaCena::url(is_array($this->views) ? $this->views : null, $textoDaCena);
     }
 
     /** Mensagem única de "personagem sem imagem" — estava duplicada verbatim nos dois controllers,

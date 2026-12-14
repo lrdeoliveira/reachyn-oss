@@ -29,7 +29,7 @@ class Audit
             'ts' => now()->toIso8601String(),
             'action' => $action,
             'user_id' => $user?->id,
-            'tenant_id' => $user?->tenant_id,
+            'tenant_id' => $user ? MarcaAtiva::id($user) : null,
             'ip' => $request?->ip(),
         ];
 

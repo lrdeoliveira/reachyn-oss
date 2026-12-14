@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Models\Profile;
+use App\Support\Piloto\Aprendizados;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 📺 ARQUIVO DO CANAL — as regras fixas de um perfil de publicação.
@@ -57,6 +59,26 @@ class CanalDoPerfil
     }
 
     /** Perfil-alvo: o pedido (se for da marca) ou o padrão da marca. */
+    /**
+     * Muda o canal do perfil com a linha TRAVADA: relê o canal agora, aplica $fn e grava
+     * normalizado. Toda gravação do canal passa por aqui, porque ele guarda também as notas do
+     * que o piloto aprendeu, e salvar uma cópia lida antes apagaria uma nota anotada no meio.
+     *
+     * @param  callable(array<string,mixed>): array<string,mixed>  $fn
+     * @return array<string,mixed> o canal como ficou
+     */
+    public static function mudar(Profile $p, callable $fn): array
+    {
+        return DB::transaction(function () use ($p, $fn) {
+            $l = Profile::withoutGlobalScopes()->lockForUpdate()->findOrFail($p->id);
+            $canal = self::normalizar($fn(self::de($l)));
+            $l->forceFill(['canal' => $canal])->save();
+            $p->setRawAttributes($l->getAttributes(), true);
+
+            return $canal;
+        });
+    }
+
     public static function perfil(int $tenantId, mixed $profileId = null): ?Profile
     {
         $q = Profile::withoutGlobalScopes()->where('tenant_id', $tenantId);
@@ -108,6 +130,8 @@ class CanalDoPerfil
         }
         $out['backlog'] = $backlog;
         $out['style_spec'] = self::normalizarStyleSpec($in['style_spec'] ?? null);
+        // Notas e regras do canal (App\Support\Piloto\Aprendizados): passam limpas, nunca somem ao salvar o canal.
+        $out['aprendizados'] = Aprendizados::lista($in['aprendizados'] ?? []);
 
         return $out;
     }
@@ -168,7 +192,11 @@ class CanalDoPerfil
     }
 
     /** Bloco pronto de diretrizes visuais/câmera/paleta para injetar em prompts de imagem/vídeo. */
-    public static function promptDoEstilo(?Profile $p): string
+    /**
+     * `$movimento` = false para imagem parada (carrossel, cena de história): sai a parte de
+     * câmera e movimento, que só confunde o gerador de imagem.
+     */
+    public static function promptDoEstilo(?Profile $p, bool $movimento = true): string
     {
         $spec = self::de($p)['style_spec'] ?? null;
         if (! is_array($spec)) {
@@ -180,7 +208,9 @@ class CanalDoPerfil
         } elseif (($spec['iluminacao_textura'] ?? '') !== '') {
             $partes[] = 'Lighting & texture: '.$spec['iluminacao_textura'];
         }
-        if (($spec['diretriz_video'] ?? '') !== '') {
+        if (! $movimento) {
+            // imagem parada: sem câmera nem movimento
+        } elseif (($spec['diretriz_video'] ?? '') !== '') {
             $partes[] = 'Motion & camera: '.$spec['diretriz_video'];
         } elseif (($spec['camera'] ?? '') !== '') {
             $partes[] = 'Camera: '.$spec['camera'];
@@ -207,6 +237,82 @@ class CanalDoPerfil
         }
 
         return implode(' ', $partes);
+    }
+
+    /**
+     * Junta o bloco de estilo do canal à descrição de cada quadro (inicial, B e final). Bloco vazio
+     * devolve as cenas como estão; descrição que já termina com o bloco não o recebe de novo.
+     *
+     * @param  array<int,mixed>  $beats
+     * @return array<int,mixed>
+     */
+    public static function beatsComEstilo(array $beats, string $bloco): array
+    {
+        if (trim($bloco) === '') {
+            return $beats;
+        }
+
+        return array_map(function ($b) use ($bloco) {
+            if (is_array($b)) {
+                foreach (['image_prompt', 'image_prompt_b', 'image_prompt_fim'] as $campo) {
+                    // O estúdio corta a descrição em 1200 caracteres.
+                    $b[$campo] = self::comEstilo((string) ($b[$campo] ?? ''), $bloco, 1200);
+                }
+            }
+
+            return $b;
+        }, $beats);
+    }
+
+    /**
+     * Descrição de imagem com o bloco de estilo no fim, uma vez só. Passando de `$max`, quem
+     * encolhe é a descrição, não o estilo. Descrição vazia continua vazia.
+     */
+    public static function comEstilo(string $prompt, string $bloco, int $max = 4000): string
+    {
+        $v = trim($prompt);
+        $bloco = trim($bloco);
+        if ($v === '' || $bloco === '' || str_ends_with($v, $bloco)) {
+            return $v;
+        }
+
+        return mb_substr($v, 0, max(0, $max - 1 - mb_strlen($bloco))).' '.$bloco;
+    }
+
+    /**
+     * Cores do título da capa (quadro do vídeo + título) a partir da paleta do canal: texto,
+     * contorno e caixa. Sem paleta = vazio, e a capa fica no padrão branco e preto.
+     *
+     * @return array<string, string>
+     */
+    public static function coresDaCapa(?Profile $p): array
+    {
+        $spec = self::de($p)['style_spec'] ?? null;
+        $pal = is_array($spec) && is_array($spec['paleta'] ?? null) ? $spec['paleta'] : [];
+        $hex = fn ($v) => is_string($v) && preg_match('/^#[0-9A-Fa-f]{6}$/', $v) ? $v : null;
+
+        return array_filter(['texto' => $hex($pal['text'] ?? null), 'borda' => $hex($pal['bg'] ?? null), 'caixa' => $hex($pal['bg'] ?? null)]);
+    }
+
+    /**
+     * Paleta do canal para o card animado ({bg, primary, accent, text}); null = sem paleta medida
+     * (o motor usa a padrão). Só hex válido passa.
+     *
+     * @return array<string, string>|null
+     */
+    public static function temaDoCard(?Profile $p): ?array
+    {
+        $spec = self::de($p)['style_spec'] ?? null;
+        $pal = is_array($spec) && is_array($spec['paleta'] ?? null) ? $spec['paleta'] : [];
+        $out = [];
+        foreach (['bg', 'primary', 'accent', 'text'] as $k) {
+            if (! is_string($pal[$k] ?? null) || ! preg_match('/^#[0-9A-Fa-f]{6}$/', $pal[$k])) {
+                return null;
+            }
+            $out[$k] = $pal[$k];
+        }
+
+        return $out;
     }
 
     /**

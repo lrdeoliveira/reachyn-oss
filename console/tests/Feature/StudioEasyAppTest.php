@@ -46,6 +46,7 @@ class StudioEasyAppTest extends TestCase
         $this->mock(UsageService::class, function ($m) use ($consume) {
             $m->shouldReceive('weightFor')->andReturn(1);
             $m->shouldReceive('tryConsume')->andReturn($consume);
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('refund');
         });
     }
@@ -173,7 +174,8 @@ class StudioEasyAppTest extends TestCase
         $usage = \Mockery::mock(UsageService::class);
         $usage->shouldReceive('weightFor')->andReturn(1);
         $usage->shouldReceive('tryConsume')->andReturn(true);
-        $usage->shouldReceive('refund')->once(); // ESTORNO obrigatório na falha
+        $usage->shouldReceive('ultimoDebito')->andReturn(777);
+        $usage->shouldReceive('refund')->once()->withArgs(fn ($t, $k, $w, $c, $debito) => $debito === 777); // ESTORNO obrigatório na falha, citando o débito
         $this->app->instance(UsageService::class, $usage);
 
         $this->actingAs($this->cliente)->postJson('/api/studio/easyapp', [

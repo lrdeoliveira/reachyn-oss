@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Draft;
 use App\Models\SpriteJob;
 use App\Services\UsageService;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\JsonResponse;
@@ -109,11 +110,11 @@ class SpriteController extends Controller implements HasMiddleware
         // Sprite é geração de IMAGEM (spritesheet) — mesmo balde dos outros geradores visuais.
         // Cobra ANTES de enfileirar: o job vira gasto no provedor no instante em que entra na
         // fila, então autorizar depois seria autorizar o que já saiu do bolso.
-        $t = $r->user()?->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
         if (! $this->usage->tryConsume($t, 'image', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
 
         // referenceJobId aponta para outro job (variação/animação de um personagem): só de job desta marca.
         if (($ref = (string) ($payload['referenceJobId'] ?? '')) !== '') {
@@ -123,7 +124,7 @@ class SpriteController extends Controller implements HasMiddleware
         $res = $this->engine()->post('/v1/sprite/jobs', $payload);
         if (! $res->successful()) {
             // Não entrou na fila = não gastou lá. Estorna, senão o cliente paga pelo nosso erro.
-            $this->usage->refund($t, 'image', 1);
+            $this->usage->refund($t, 'image', 1, null, $debito);
         } elseif (preg_match(self::JOB_ID, $novo = (string) ($res->json('jobId') ?? $res->json('id') ?? $res->json('job.id') ?? ''))) {
             // Registra o dono: é o que deixa só esta marca ver, acompanhar e baixar o job.
             SpriteJob::firstOrCreate(['job_id' => $novo], ['tenant_id' => $t->id]);
@@ -247,7 +248,7 @@ class SpriteController extends Controller implements HasMiddleware
     /** Spritesheets/previews/âncoras persistidos → um Draft na galeria (manifest JSON fica fora). */
     private function attachToGallery(Request $r, string $jobId, string $name, array $files): void
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t) {
             return;
         }
@@ -305,7 +306,7 @@ class SpriteController extends Controller implements HasMiddleware
 
     private function tenantId(Request $r): int
     {
-        return (int) ($r->user()?->tenant?->id ?? 0);
+        return (int) MarcaAtiva::id($r);
     }
 
     /**

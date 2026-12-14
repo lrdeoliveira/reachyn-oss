@@ -11,6 +11,7 @@ import { AvisosVoz } from "@/components/AvisosVoz";
 import { Campo, Etapa, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { confirmar, pedirTexto } from "@/components/ui/Dialogo";
 import { useToast } from "@/components/ui/Toast";
+import { emSeguida } from "@/lib/navegador";
 
 const erro = (e: unknown, padrao: string) => (e instanceof Error ? e.message : padrao);
 
@@ -35,13 +36,16 @@ export function PronunciaVoz() {
       toast.err(erro(e, "Não foi possível carregar o dicionário."));
     }
   }, [toast]);
-  useEffect(() => { void carregar(); }, [carregar]);
+  useEffect(() => { void emSeguida(carregar); }, [carregar]);
 
   const perfil = useMemo(() => dados?.perfis.find((p) => p.id === escopo) ?? null, [dados, escopo]);
-  useEffect(() => {
+  // Trocou o perfil: os campos voltam aos valores dele (comparado na renderização, sem efeito).
+  const [perfilVisto, setPerfilVisto] = useState(perfil);
+  if (perfilVisto !== perfil) {
+    setPerfilVisto(perfil);
     setCurto(perfil ? String(perfil.curto) : "");
     setLongo(perfil ? String(perfil.longo) : "");
-  }, [perfil]);
+  }
 
   const lista = useMemo(() => (dados?.pronuncias ?? []).filter((p) => p.profile_id === escopo), [dados, escopo]);
 

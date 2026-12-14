@@ -4,7 +4,7 @@
 // sem try/finally: com 502, rede caída ou sessão expirada o `await` estourava, a trava nunca era
 // solta e TODOS os botões ficavam desligados até o F5. Aqui a falha não tratada de uma ação
 // chega à tela: solta a trava e mostra o motivo em português, em vez de "Unexpected token <".
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 /** Traduz o erro técnico no que a pessoa precisa saber. */
 export function mensagemDeFalha(e: unknown): string {
@@ -19,12 +19,11 @@ export function mensagemDeFalha(e: unknown): string {
 }
 
 export function useRedeDeProtecao(aoFalhar: (mensagem: string) => void): void {
-  const ref = useRef(aoFalhar);
-  ref.current = aoFalhar;
+  const falhou = useEffectEvent(aoFalhar);
   useEffect(() => {
     const ouvir = (ev: PromiseRejectionEvent) => {
       ev.preventDefault();
-      ref.current(mensagemDeFalha(ev.reason));
+      falhou(mensagemDeFalha(ev.reason));
     };
     window.addEventListener("unhandledrejection", ouvir);
     return () => window.removeEventListener("unhandledrejection", ouvir);

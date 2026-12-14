@@ -1,0 +1,2399 @@
+{
+ "_fonte": "docs.higgsfield.ai, schema completo de cada workflow, lido em 2026-12-11; MAGI-2 (sand/magi-2/*) lido em dash.higgsfield.ai/models/.../llms.txt em 2026-12-12",
+ "endpoints": {
+  "alibaba/happy-horse/image-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "image_url",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-horse/reference-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-horse/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1",
+     "4:3",
+     "3:4"
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-horse/v1.1/image-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "image_url",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-horse/v1.1/reference-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-horse/v1.1/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1",
+     "4:3",
+     "3:4"
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/happy-wan/image-to-video": {
+   "_fonte": "validação da API em 2026-12-11 (sem doc oficial)",
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "end_image_url",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "alibaba/happy-wan/text-to-video": {
+   "_fonte": "validação da API em 2026-12-11 (sem doc oficial)",
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "alibaba/qwen-image-3/edit": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:3",
+     "3:2",
+     "3:4",
+     "4:3",
+     "7:9",
+     "9:7",
+     "9:16",
+     "16:9",
+     "21:9"
+    ],
+    "prompt_extend_mode": [
+     "direct"
+    ],
+    "resolution": [
+     "1k",
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "enable_thinking",
+    "image_urls",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "prompt_extend_mode",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/qwen-image-3/text-to-image": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:3",
+     "3:2",
+     "3:4",
+     "4:3",
+     "7:9",
+     "9:7",
+     "9:16",
+     "16:9",
+     "21:9"
+    ],
+    "prompt_extend_mode": [
+     "direct",
+     "agent"
+    ],
+    "resolution": [
+     "1k",
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "enable_thinking",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "prompt_extend_mode",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/wan-3.0-prime/image-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "enable_thinking",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/wan-3.0-prime/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "duration",
+    "enable_thinking",
+    "file_url",
+    "generate_audio",
+    "image_urls",
+    "link_url",
+    "prompt",
+    "resolution",
+    "seed",
+    "video_urls"
+   ]
+  },
+  "alibaba/wan-3.0-prime/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "enable_thinking",
+    "generate_audio",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/wan-3.0/image-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "enable_thinking",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "alibaba/wan-3.0/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "duration",
+    "enable_thinking",
+    "file_url",
+    "generate_audio",
+    "image_urls",
+    "link_url",
+    "prompt",
+    "resolution",
+    "seed",
+    "video_urls"
+   ]
+  },
+  "alibaba/wan-3.0/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "adaptive"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "enable_thinking",
+    "generate_audio",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "bytedance/seedance-2.0/image-to-video": {
+   "enums": {
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p",
+     "4k"
+    ]
+   },
+   "props": [
+    "duration",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "bytedance/seedance-2.0/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "21:9"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "duration",
+    "generate_audio",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_urls"
+   ]
+  },
+  "bytedance/seedance-2.0/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "21:9"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "generate_audio",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "bytedance/seedance-2.5/image-to-video": {
+   "enums": {
+    "bitrate_mode": [
+     "standard",
+     "high"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "bitrate_mode",
+    "duration",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "bytedance/seedance-2.5/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "21:9"
+    ],
+    "bitrate_mode": [
+     "standard",
+     "high"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "bitrate_mode",
+    "duration",
+    "generate_audio",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_urls"
+   ]
+  },
+  "bytedance/seedance-2.5/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "21:9"
+    ],
+    "bitrate_mode": [
+     "standard",
+     "high"
+    ],
+    "output_format": [
+     "mp4",
+     "mov"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "bitrate_mode",
+    "duration",
+    "generate_audio",
+    "output_format",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "bytedance/seedance-2.5/video-edit": {
+   "enums": {
+    "bitrate_mode": [
+     "standard",
+     "high"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "audio_urls",
+    "bitrate_mode",
+    "generate_audio",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_url",
+    "video_urls"
+   ]
+  },
+  "bytedance/seedance-2.5/video-extend": {
+   "enums": {
+    "bitrate_mode": [
+     "standard",
+     "high"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "audio_urls",
+    "bitrate_mode",
+    "duration",
+    "generate_audio",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_url",
+    "video_urls"
+   ]
+  },
+  "higgsfield-ai/soul/cinema": {
+   "enums": {
+    "aspect_ratio": [
+     "9:16",
+     "16:9",
+     "4:3",
+     "3:4",
+     "1:1",
+     "2:3",
+     "3:2"
+    ],
+    "batch_size": [
+     1,
+     4
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "batch_size",
+    "custom_reference_id",
+    "custom_reference_strength",
+    "enhance_prompt",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "higgsfield-ai/soul/standard": {
+   "enums": {
+    "aspect_ratio": [
+     "9:16",
+     "16:9",
+     "4:3",
+     "3:4",
+     "1:1",
+     "2:3",
+     "3:2"
+    ],
+    "batch_size": [
+     1,
+     4
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "batch_size",
+    "custom_reference_id",
+    "custom_reference_strength",
+    "enhance_prompt",
+    "image_reference_url",
+    "prompt",
+    "resolution",
+    "seed",
+    "style_id",
+    "style_strength"
+   ]
+  },
+  "higgsfield-ai/soul/v2/standard": {
+   "enums": {
+    "aspect_ratio": [
+     "9:16",
+     "16:9",
+     "4:3",
+     "3:4",
+     "1:1",
+     "2:3",
+     "3:2"
+    ],
+    "batch_size": [
+     1,
+     4
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "batch_size",
+    "custom_reference_id",
+    "custom_reference_strength",
+    "enhance_prompt",
+    "prompt",
+    "resolution",
+    "seed",
+    "style_id",
+    "style_strength"
+   ]
+  },
+  "higgsfield/ads-studio/v1.0": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "4:5",
+     "5:4",
+     "16:9",
+     "9:16",
+     "4:3",
+     "3:4",
+     "21:9",
+     "3:2",
+     "2:3",
+     "2:1",
+     "1:2",
+     "3:1",
+     "1:3"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "batch_size",
+    "image_urls",
+    "language",
+    "niche",
+    "prompt",
+    "target_audience"
+   ]
+  },
+  "higgsfield/cinema-studio/4.0": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16",
+     "21:9"
+    ],
+    "camera_aperture": [
+     "f14-wide-open",
+     "f4-moderate",
+     "f11-deep-focus"
+    ],
+    "camera_lens": [
+     "clean-sharp",
+     "anamorphic",
+     "vintage-anamorphic",
+     "warm-vintage",
+     "halation-vintage"
+    ],
+    "camera_model": [
+     "modern",
+     "35mm-film",
+     "8mm-film",
+     "dv-camcorder"
+    ],
+    "camera_movement": [
+     "snorricam",
+     "robot-arm",
+     "tilt-up",
+     "rack-focus",
+     "tilt-down",
+     "pov",
+     "pan-left",
+     "crane-up",
+     "pan-right",
+     "crane-down",
+     "side-tracking",
+     "pedestal-up",
+     "pedestal-down",
+     "handheld",
+     "tracking",
+     "drone-orbit",
+     "dolly-zoom",
+     "aerial-pullback",
+     "static-shot",
+     "bullet-time",
+     "whip-pan",
+     "slow-zoom-in",
+     "arc-left",
+     "slow-zoom-out",
+     "arc-right",
+     "truck-right",
+     "dolly-in",
+     "truck-left",
+     "dolly-out",
+     "slider-right",
+     "crush-zoom",
+     "slider-left",
+     "helicopter-shot"
+    ],
+    "color_palette": [
+     "static-noon",
+     "twilight-fable",
+     "back-row-kissing-seats",
+     "on-the-other-side-of-the-porthole",
+     "the-emerald-ambush",
+     "highway-standoff",
+     "the-faded-fresco",
+     "oil-ochre",
+     "the-mountain-convent",
+     "ghost-in-the-code",
+     "pink-velvet",
+     "two-days-to-the-horizon",
+     "industrial-fog",
+     "stairs-go-up",
+     "field-post",
+     "home-is-the-next-gas-station",
+     "glossy-flesh",
+     "the-crimson-ballet",
+     "neon-rain-at-midnight",
+     "the-morning-after-rain",
+     "the-iron-borough",
+     "the-ground",
+     "the-investigation",
+     "turquoise-mirage",
+     "a-dream-in-color",
+     "breakfast-on-schedule",
+     "favela-gold",
+     "a-hotel-for-one",
+     "after-dark",
+     "crimson-vigi",
+     "the-neighbors-saw-everything",
+     "the-grey-channel",
+     "mirage-at-noon",
+     "bubblegum-boulevard",
+     "yellow-room",
+     "the-earth-keeps-things-reluctantly",
+     "tropic-fever-dream",
+     "bioluminescent-night",
+     "dont-turn-it-off-im-watching",
+     "the-silk-curtain-falls",
+     "the-butterfly",
+     "playtime",
+     "wallpaper-romance",
+     "overtime",
+     "the-way-home-is-longer",
+     "everyone-speaks-in-whispers",
+     "runaway-summer",
+     "amber-wasteland",
+     "the-circus",
+     "gasoline-sunset"
+    ],
+    "era": [
+     "1960s",
+     "1980s",
+     "1990s",
+     "2000s",
+     "2020s"
+    ],
+    "genre": [
+     "epic",
+     "drama",
+     "noir",
+     "comedy",
+     "horror",
+     "action"
+    ],
+    "light": [
+     "silhouette",
+     "practicals",
+     "window",
+     "overhead-fall",
+     "contre-jour",
+     "soft-cross"
+    ],
+    "pacing": [
+     "chaotic",
+     "dynamic",
+     "calm",
+     "single-shot"
+    ],
+    "resolution": [
+     "480p",
+     "720p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "camera_aperture",
+    "camera_lens",
+    "camera_model",
+    "camera_movement",
+    "color_palette",
+    "duration",
+    "era",
+    "generate_audio",
+    "genre",
+    "image_urls",
+    "light",
+    "pacing",
+    "prompt",
+    "resolution",
+    "video_urls"
+   ]
+  },
+  "higgsfield/genjutsu/motion-transfer/v1.0": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "480p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_url"
+   ]
+  },
+  "higgsfield/genjutsu/object-swap/v1.0": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "480p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_url"
+   ]
+  },
+  "higgsfield/genjutsu/restyle/v1.0": {
+   "enums": {
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "image_urls",
+    "preset_id",
+    "prompt",
+    "resolution",
+    "video_url"
+   ]
+  },
+  "ideogram/v4.0": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "1:2",
+     "2:1",
+     "2:3",
+     "3:2",
+     "4:5",
+     "5:4",
+     "9:16",
+     "16:9",
+     "5:8",
+     "8:5",
+     "3:4",
+     "4:3",
+     "9:22",
+     "22:9",
+     "9:23",
+     "23:9",
+     "3:8",
+     "8:3",
+     "5:12",
+     "12:5",
+     "1:3",
+     "3:1"
+    ],
+    "rendering_speed": [
+     "TURBO",
+     "DEFAULT",
+     "QUALITY"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "image_url",
+    "image_weight",
+    "prompt",
+    "rendering_speed"
+   ]
+  },
+  "kling-video/motion-control/pro": {
+   "enums": {
+    "character_orientation": [
+     "image",
+     "video"
+    ],
+    "keep_original_sound": [
+     "yes",
+     "no"
+    ]
+   },
+   "props": [
+    "character_orientation",
+    "image_url",
+    "keep_original_sound",
+    "prompt",
+    "video_url"
+   ]
+  },
+  "kling-video/motion-control/std": {
+   "enums": {
+    "character_orientation": [
+     "image",
+     "video"
+    ],
+    "keep_original_sound": [
+     "yes",
+     "no"
+    ]
+   },
+   "props": [
+    "character_orientation",
+    "image_url",
+    "keep_original_sound",
+    "prompt",
+    "video_url"
+   ]
+  },
+  "kling-video/o3/first-last-frame": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "mode": [
+     "std",
+     "pro",
+     "4k"
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "first_frame_url",
+    "last_frame_url",
+    "mode",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/o3/image-reference": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "mode": [
+     "std",
+     "pro",
+     "4k"
+    ],
+    "shot_type": [
+     "customize",
+     "intelligent"
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "elements",
+    "first_frame_url",
+    "image_urls",
+    "last_frame_url",
+    "mode",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "shot_type",
+    "sound"
+   ]
+  },
+  "kling-video/o3/video-edit": {
+   "enums": {
+    "mode": [
+     "std",
+     "pro",
+     "4k"
+    ]
+   },
+   "props": [
+    "elements",
+    "image_urls",
+    "mode",
+    "prompt",
+    "video_urls"
+   ]
+  },
+  "kling-video/o3/video-reference": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "mode": [
+     "std",
+     "pro"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "elements",
+    "image_urls",
+    "mode",
+    "prompt",
+    "video_urls"
+   ]
+  },
+  "kling-video/omni/first-last-frame": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "duration": [
+     5,
+     10
+    ],
+    "mode": [
+     "std",
+     "pro"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "first_frame_url",
+    "last_frame_url",
+    "mode",
+    "prompt"
+   ]
+  },
+  "kling-video/omni/image-reference": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "mode": [
+     "std",
+     "pro"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "elements",
+    "image_urls",
+    "mode",
+    "prompt"
+   ]
+  },
+  "kling-video/omni/video-edit": {
+   "enums": {
+    "mode": [
+     "std",
+     "pro"
+    ]
+   },
+   "props": [
+    "elements",
+    "image_urls",
+    "mode",
+    "prompt",
+    "video_urls"
+   ]
+  },
+  "kling-video/omni/video-reference": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "mode": [
+     "std",
+     "pro"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "elements",
+    "image_urls",
+    "mode",
+    "prompt",
+    "video_urls"
+   ]
+  },
+  "kling-video/v2.5-turbo/pro/image-to-video": {
+   "enums": {
+    "duration": [
+     5,
+     10
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "image_url",
+    "negative_prompt",
+    "prompt"
+   ]
+  },
+  "kling-video/v2.5-turbo/pro/text-to-video": {
+   "enums": {
+    "duration": [
+     5,
+     10
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "negative_prompt",
+    "prompt"
+   ]
+  },
+  "kling-video/v2.5-turbo/standard/image-to-video": {
+   "enums": {
+    "duration": [
+     5,
+     10
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "image_url",
+    "negative_prompt",
+    "prompt"
+   ]
+  },
+  "kling-video/v2.6/pro/image-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "duration": [
+     5,
+     10
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "cfg_scale",
+    "duration",
+    "image_url",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v2.6/pro/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "duration": [
+     5,
+     10
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "cfg_scale",
+    "duration",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0-turbo/image-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "kling-video/v3.0-turbo/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "kling-video/v3.0/4k/image-to-video": {
+   "enums": {
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "elements",
+    "image_url",
+    "last_image_url",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0/4k/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "cfg_scale",
+    "duration",
+    "elements",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0/pro/image-to-video": {
+   "enums": {
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "elements",
+    "image_url",
+    "last_image_url",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0/pro/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "cfg_scale",
+    "duration",
+    "elements",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0/std/image-to-video": {
+   "enums": {
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "cfg_scale",
+    "duration",
+    "elements",
+    "image_url",
+    "last_image_url",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3.0/std/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1"
+    ],
+    "sound": [
+     "on",
+     "off"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "cfg_scale",
+    "duration",
+    "elements",
+    "multi_prompt",
+    "multi_shots",
+    "prompt",
+    "sound"
+   ]
+  },
+  "kling-video/v3/motion-control/pro": {
+   "enums": {
+    "character_orientation": [
+     "image",
+     "video"
+    ],
+    "keep_original_sound": [
+     "yes",
+     "no"
+    ]
+   },
+   "props": [
+    "character_orientation",
+    "image_url",
+    "keep_original_sound",
+    "prompt",
+    "video_url"
+   ]
+  },
+  "kling-video/v3/motion-control/std": {
+   "enums": {
+    "character_orientation": [
+     "image",
+     "video"
+    ],
+    "keep_original_sound": [
+     "yes",
+     "no"
+    ]
+   },
+   "props": [
+    "character_orientation",
+    "image_url",
+    "keep_original_sound",
+    "prompt",
+    "video_url"
+   ]
+  },
+  "lightricks/ltx-2.5/image-to-video/fast": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16"
+    ],
+    "camera_movement": [
+     "dolly_in",
+     "dolly_out",
+     "dolly_left",
+     "dolly_right",
+     "jib_up",
+     "jib_down",
+     "static",
+     "focus_shift"
+    ],
+    "duration": [
+     6,
+     8,
+     10
+    ],
+    "fps": [
+     24,
+     25,
+     48,
+     50
+    ],
+    "resolution": [
+     "720p",
+     "1080p",
+     "2k",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "camera_movement",
+    "duration",
+    "end_image_url",
+    "fps",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "lightricks/ltx-2.5/image-to-video/pro": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16"
+    ],
+    "camera_movement": [
+     "dolly_in",
+     "dolly_out",
+     "dolly_left",
+     "dolly_right",
+     "jib_up",
+     "jib_down",
+     "static",
+     "focus_shift"
+    ],
+    "duration": [
+     6,
+     8,
+     10
+    ],
+    "fps": [
+     24,
+     25,
+     50
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "camera_movement",
+    "duration",
+    "end_image_url",
+    "fps",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "lightricks/ltx-2.5/text-to-video/fast": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16"
+    ],
+    "camera_movement": [
+     "dolly_in",
+     "dolly_out",
+     "dolly_left",
+     "dolly_right",
+     "jib_up",
+     "jib_down",
+     "static",
+     "focus_shift"
+    ],
+    "duration": [
+     6,
+     8,
+     10
+    ],
+    "fps": [
+     24,
+     25,
+     48,
+     50
+    ],
+    "resolution": [
+     "720p",
+     "1080p",
+     "2k",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "camera_movement",
+    "duration",
+    "fps",
+    "generate_audio",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "lightricks/ltx-2.5/text-to-video/pro": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16"
+    ],
+    "camera_movement": [
+     "dolly_in",
+     "dolly_out",
+     "dolly_left",
+     "dolly_right",
+     "jib_up",
+     "jib_down",
+     "static",
+     "focus_shift"
+    ],
+    "duration": [
+     6,
+     8,
+     10
+    ],
+    "fps": [
+     24,
+     25,
+     50
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "camera_movement",
+    "duration",
+    "fps",
+    "generate_audio",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "marketing-studio/image": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "16:9",
+     "9:16",
+     "21:9"
+    ],
+    "moderation": [
+     "auto",
+     "low"
+    ],
+    "quality": [
+     "low",
+     "medium",
+     "high"
+    ],
+    "resolution": [
+     "1k",
+     "2k",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "enhance_prompt",
+    "image_urls",
+    "moderation",
+    "preset_id",
+    "prompt",
+    "quality",
+    "resolution"
+   ]
+  },
+  "marketing-studio/image/flare": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "16:9",
+     "9:16",
+     "21:9"
+    ],
+    "moderation": [
+     "auto",
+     "low"
+    ],
+    "quality": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "resolution": [
+     "1k",
+     "2k",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "enhance_prompt",
+    "image_urls",
+    "moderation",
+    "preset_id",
+    "prompt",
+    "quality",
+    "resolution"
+   ]
+  },
+  "marketing-studio/image/sunburst": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "16:9",
+     "9:16",
+     "21:9"
+    ],
+    "moderation": [
+     "auto",
+     "low"
+    ],
+    "quality": [
+     "low",
+     "medium",
+     "high",
+     "xhigh",
+     "max"
+    ],
+    "resolution": [
+     "1k",
+     "2k",
+     "4k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "enhance_prompt",
+    "image_urls",
+    "moderation",
+    "preset_id",
+    "prompt",
+    "quality",
+    "resolution"
+   ]
+  },
+  "minimax/h3/image-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "adaptive",
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "2K"
+    ]
+   },
+   "props": [
+    "aigc_watermark",
+    "aspect_ratio",
+    "duration",
+    "end_image_url",
+    "image_url",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "minimax/h3/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "adaptive",
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "2K"
+    ]
+   },
+   "props": [
+    "aigc_watermark",
+    "aspect_ratio",
+    "audio_urls",
+    "duration",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "video_urls"
+   ]
+  },
+  "minimax/h3/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "adaptive",
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "2K"
+    ]
+   },
+   "props": [
+    "aigc_watermark",
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "minimax/hailuo-2.3/standard/image-to-video": {
+   "enums": {
+    "duration": [
+     6,
+     10
+    ]
+   },
+   "props": [
+    "duration",
+    "image_url",
+    "prompt",
+    "prompt_optimizer"
+   ]
+  },
+  "minimax/hailuo-2.3/standard/text-to-video": {
+   "enums": {
+    "duration": [
+     6,
+     10
+    ]
+   },
+   "props": [
+    "duration",
+    "prompt",
+    "prompt_optimizer"
+   ]
+  },
+  "pixverse/v6/image-to-video": {
+   "enums": {
+    "resolution": [
+     "360p",
+     "540p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "duration",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "negative_prompt",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "pixverse/v6/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "360p",
+     "540p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "generate_audio",
+    "negative_prompt",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "recraft/v4.1/pro/text-to-image": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:1",
+     "1:2",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "5:4",
+     "4:5",
+     "6:10",
+     "14:10",
+     "10:14",
+     "16:9",
+     "9:16"
+    ],
+    "output_format": [
+     "jpg",
+     "png",
+     "webp"
+    ],
+    "resolution": [
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "background_color",
+    "colors",
+    "output_format",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "recraft/v4.1/text-to-image": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:1",
+     "1:2",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "5:4",
+     "4:5",
+     "6:10",
+     "14:10",
+     "10:14",
+     "16:9",
+     "9:16"
+    ],
+    "output_format": [
+     "jpg",
+     "png",
+     "webp"
+    ],
+    "resolution": [
+     "1k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "background_color",
+    "colors",
+    "output_format",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "recraft/v4.1/utility/pro/text-to-image": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:1",
+     "1:2",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "5:4",
+     "4:5",
+     "6:10",
+     "14:10",
+     "10:14",
+     "16:9",
+     "9:16"
+    ],
+    "output_format": [
+     "jpg",
+     "png",
+     "webp"
+    ],
+    "resolution": [
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "background_color",
+    "colors",
+    "output_format",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "recraft/v4.1/utility/text-to-image": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:1",
+     "1:2",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "5:4",
+     "4:5",
+     "6:10",
+     "14:10",
+     "10:14",
+     "16:9",
+     "9:16"
+    ],
+    "output_format": [
+     "jpg",
+     "png",
+     "webp"
+    ],
+    "resolution": [
+     "1k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "background_color",
+    "colors",
+    "output_format",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "sand/magi-2/image-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "end_image_url",
+    "generate_audio",
+    "image_url",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "sand/magi-2/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_urls",
+    "duration",
+    "generate_audio",
+    "image_urls",
+    "prompt",
+    "resolution",
+    "seed",
+    "video_urls"
+   ]
+  },
+  "sand/magi-2/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "21:9",
+     "16:9",
+     "4:3",
+     "1:1",
+     "3:4",
+     "9:16"
+    ],
+    "resolution": [
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "generate_audio",
+    "prompt",
+    "resolution",
+    "seed"
+   ]
+  },
+  "v1/custom-references": {
+   "enums": {},
+   "props": [
+    "input_images",
+    "model_version",
+    "name"
+   ]
+  },
+  "wan/v2.6/image-to-video": {
+   "enums": {
+    "duration": [
+     5,
+     10,
+     15
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "audio_url",
+    "duration",
+    "image_url",
+    "multi_shots",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed"
+   ]
+  },
+  "wan/v2.6/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1",
+     "4:3",
+     "3:4"
+    ],
+    "duration": [
+     5,
+     10
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "prompt",
+    "resolution",
+    "video_urls"
+   ]
+  },
+  "wan/v2.6/text-to-video": {
+   "enums": {
+    "duration": [
+     5,
+     10,
+     15
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "audio_url",
+    "duration",
+    "multi_shots",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed"
+   ]
+  },
+  "wan/v2.7/image-to-video": {
+   "enums": {
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "audio_url",
+    "duration",
+    "end_image_url",
+    "image_url",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed"
+   ]
+  },
+  "wan/v2.7/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16"
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "duration",
+    "image_urls",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed",
+    "video_urls"
+   ]
+  },
+  "wan/v2.7/text-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "16:9",
+     "9:16",
+     "1:1",
+     "4:3",
+     "3:4"
+    ],
+    "resolution": [
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_url",
+    "duration",
+    "negative_prompt",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed"
+   ]
+  },
+  "xai/grok-imagine-image-2.0": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "1:2",
+     "2:1",
+     "3:2",
+     "2:3",
+     "4:3",
+     "3:4",
+     "16:9",
+     "9:16"
+    ],
+    "quality": [
+     "low",
+     "medium"
+    ],
+    "resolution": [
+     "1k",
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "image_urls",
+    "prompt",
+    "quality",
+    "resolution"
+   ]
+  },
+  "xai/grok-imagine-video/v1.5/reference-to-video": {
+   "enums": {
+    "aspect_ratio": [
+     "auto",
+     "1:1",
+     "16:9",
+     "9:16",
+     "4:3",
+     "3:4",
+     "3:2",
+     "2:3"
+    ],
+    "resolution": [
+     "480p",
+     "720p",
+     "1080p"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "audio_url",
+    "duration",
+    "image_url",
+    "image_urls",
+    "prompt",
+    "resolution"
+   ]
+  },
+  "z-image/turbo": {
+   "enums": {
+    "aspect_ratio": [
+     "1:1",
+     "2:3",
+     "3:2",
+     "3:4",
+     "4:3",
+     "7:9",
+     "9:7",
+     "9:16",
+     "16:9",
+     "21:9"
+    ],
+    "resolution": [
+     "1k",
+     "2k"
+    ]
+   },
+   "props": [
+    "aspect_ratio",
+    "prompt",
+    "prompt_extend",
+    "resolution",
+    "seed"
+   ]
+  }
+ }
+}

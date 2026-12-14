@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AppSetting;
+use App\Services\GenerationKeys;
+use App\Support\EngineClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -51,6 +55,9 @@ class ProviderCreditController extends Controller
         ['id' => 'google', 'label' => 'Google'],
     ];
 
+    /** Recargas da carteira da API da Higgsfield: [{usd, em}] (ver SaldoHiggsfieldApi). */
+    public const HIGGSFIELD_API_RECARGAS = 'higgsfield_api_recargas';
+
     /** Chave da última leitura gravada pelo timer da VPS (ver SaldoHiggsfield). */
     public const HIGGSFIELD_CACHE = 'provider:higgsfield:leitura';
 
@@ -65,10 +72,12 @@ class ProviderCreditController extends Controller
             Cache::forget('provider:balances:v3');
             Cache::forget('provider:heygen:credit:v1');
             Cache::forget('provider:elevenlabs:credit:v2');
+            Cache::forget('provider:higgsfield-api:gasto:v1');
+            Cache::forget('provider:higgsfield-api:sem-saldo:v1');
         }
 
         $provedores = Cache::remember('provider:balances:v3', 60, fn () => array_merge(
-            [$this->heygen(), $this->higgsfield(), $this->elevenlabs()],
+            [$this->heygen(), $this->higgsfieldApi(), $this->higgsfield(), $this->elevenlabs()],
             array_map(fn ($p) => $p + [
                 'tipo' => null,
                 'saldo' => null,
@@ -203,10 +212,133 @@ class ProviderCreditController extends Controller
         ];
     }
 
+    /**
+     * Carteira pré-paga da API da Higgsfield, em US$ (2026-12-11). A API NÃO tem endpoint de
+     * saldo (docs/concepts/billing-and-retention e enterprise/usage-and-billing, lidas em
+     * 2026-12-11); tem GET /models/usage, o custo das gerações concluídas por modelo. Então
+     * saldo = soma das recargas registradas (provedor:higgsfield-recarga) − gasto desde a 1ª.
+     * A doc avisa que o usage pode atrasar: o número é uma estimativa, conferir no painel.
+     */
+    private function higgsfieldApi(): array
+    {
+        $base = ['id' => 'higgsfield-api', 'label' => 'Higgsfield API', 'tipo' => 'moeda', 'unidade' => 'US$'];
+
+        $recargas = AppSetting::getValue(self::HIGGSFIELD_API_RECARGAS, []);
+        if (! is_array($recargas) || $recargas === []) {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Nenhuma recarga registrada: rode php artisan provedor:higgsfield-recarga <US$>.'];
+        }
+        $key = trim((string) (app(GenerationKeys::class)->all()['higgsfield'] ?? config('services.higgsfield.key', '')));
+        if ($key === '') {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => 'Chave não configurada.'];
+        }
+
+        $total = array_sum(array_map(fn ($r) => (float) ($r['usd'] ?? 0), $recargas));
+        $desde = min(array_map(fn ($r) => (string) ($r['em'] ?? now()->toIso8601String()), $recargas));
+
+        $gasto = Cache::remember('provider:higgsfield-api:gasto:v1', 300, fn () => self::gastoHiggsfield($key, $desde));
+        if (! is_numeric($gasto)) {
+            return $base + ['saldo' => null, 'ok' => false, 'erro' => is_string($gasto) ? $gasto : 'Consumo indisponível.'];
+        }
+
+        // A conta acima não vê recarga que não foi registrada nem atraso do consumo. O que é certo
+        // é a recusa: se a API negou o último envio por falta de saldo, a carteira está zerada,
+        // diga a conta o que disser (o engine guarda isso; some no primeiro envio aceito).
+        $semSaldo = Cache::remember('provider:higgsfield-api:sem-saldo:v1', 60, function () {
+            try {
+                return EngineClient::make(5)->get('/v1/provedores/higgsfield')->json('semSaldoDesde');
+            } catch (\Throwable) {
+                return null;
+            }
+        });
+        // Recarga registrada DEPOIS da recusa já resolve a falta de saldo: aí vale a conta.
+        $ultimaRecarga = max(array_map(fn ($r) => (string) ($r['em'] ?? ''), $recargas));
+        if (is_string($semSaldo) && $semSaldo !== '' && ! self::recargaPosterior($ultimaRecarga, $semSaldo)) {
+            return $base + [
+                'saldo' => 0.0, 'limite' => $total, 'gasto' => round((float) $gasto, 4), 'ok' => true,
+                'sem_saldo_desde' => $semSaldo,
+                'erro' => 'Sem saldo: a Higgsfield recusou a última geração. Recarregue e registre a recarga.',
+            ];
+        }
+
+        return $base + [
+            'saldo' => max(0, round($total - (float) $gasto, 2)),
+            'limite' => $total,
+            'gasto' => round((float) $gasto, 4),
+            'ok' => true,
+            'erro' => null,
+        ];
+    }
+
+    /** true se a recarga ($recarga) é mais recente que a recusa por falta de saldo ($recusa). */
+    private static function recargaPosterior(string $recarga, string $recusa): bool
+    {
+        try {
+            return $recarga !== '' && Carbon::parse($recarga)->gt(Carbon::parse($recusa));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Avisa o engine que houve recarga (DELETE /v1/provedores/higgsfield limpa a marca de "sem
+     * saldo"). Falha não quebra o registro: o filtro por data em higgsfieldApi() já cobre.
+     */
+    public static function avisarRecargaAoEngine(): void
+    {
+        try {
+            EngineClient::make(5)->delete('/v1/provedores/higgsfield');
+        } catch (\Throwable $e) {
+            Log::debug('engine não limpou a marca de sem saldo da Higgsfield', ['erro' => $e->getMessage()]);
+        }
+        Cache::forget('provider:higgsfield-api:sem-saldo:v1');
+    }
+
+    /**
+     * Soma o custo (US$) das gerações concluídas desde $desde, em janelas de até 31 dias (teto
+     * do GET /models/usage), paginando de 100 em 100. Devolve float ou a mensagem de erro.
+     */
+    public static function gastoHiggsfield(string $key, string $desde): float|string
+    {
+        try {
+            $ini = Carbon::parse($desde)->utc();
+            $fim = now()->utc()->addHour();
+            $soma = 0.0;
+            while ($ini < $fim) {
+                $ate = $ini->copy()->addDays(31)->min($fim);
+                for ($pag = 1; $pag <= 20; $pag++) {
+                    $resp = Http::withHeaders(['Authorization' => 'Key '.$key])->acceptJson()->timeout(8)
+                        ->get('https://api.higgsfield.ai/models/usage', [
+                            'start' => $ini->format('Y-m-d\TH:i:s\Z'), 'end' => $ate->format('Y-m-d\TH:i:s\Z'),
+                            'timeframe' => 'month', 'bound_to_timeframe' => 'false', 'page' => $pag, 'limit' => 100,
+                        ]);
+                    if (! $resp->successful()) {
+                        return 'Provedor indisponível (HTTP '.$resp->status().').';
+                    }
+                    $series = (array) $resp->json('time_series', []);
+                    foreach ($series as $b) {
+                        foreach ((array) ($b['results'] ?? []) as $r) {
+                            $soma += (float) ($r['cost'] ?? 0);
+                        }
+                    }
+                    if ($pag * 100 >= (int) $resp->json('total', 0)) {
+                        break;
+                    }
+                }
+                $ini = $ate;
+            }
+
+            return $soma;
+        } catch (\Throwable $e) {
+            Log::debug('consumo Higgsfield indisponível', ['erro' => $e->getMessage()]);
+
+            return 'Provedor indisponível.';
+        }
+    }
+
     /** Saldo da assinatura Higgsfield, da última leitura do timer da VPS. */
     private function higgsfield(): array
     {
-        $base = ['id' => 'higgsfield', 'label' => 'Higgsfield', 'tipo' => 'creditos', 'unidade' => 'créditos'];
+        $base = ['id' => 'higgsfield', 'label' => 'Higgsfield (assinatura)', 'tipo' => 'creditos', 'unidade' => 'créditos'];
         $r = Cache::get(self::HIGGSFIELD_CACHE);
 
         if (! is_array($r)) {

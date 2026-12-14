@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Project;
+use Illuminate\Support\Collection;
 
 /**
  * DOUTOR DE ROTEIRO — a 4ª persona-método do §4 do PLANO-PERSONAGENS-CENARIOS-METODO.
@@ -33,8 +34,8 @@ final class ScriptDoctor
      * de cada cena. Numeração 1..N (não id): o modelo erra menos referenciando posição, e é a
      * mesma numeração que o autor vê na tela.
      *
-     * @param  \Illuminate\Support\Collection|array  $chars  personagens indexados por id
-     * @param  \Illuminate\Support\Collection|array  $scens  cenários indexados por id
+     * @param  Collection|array  $chars  personagens indexados por id
+     * @param  Collection|array  $scens  cenários indexados por id
      */
     public static function escaleta(Project $p, $chars, $scens): string
     {

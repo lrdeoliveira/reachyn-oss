@@ -244,6 +244,7 @@ class PacoteDePublicacaoTest extends TestCase
 
         $d = Draft::factory()->create([
             'tenant_id' => $this->marca->id, 'keyword' => 'mar salgado', 'texts' => ['youtube' => 'descrição'],
+            'media' => [['kind' => 'video', 'url' => 'https://s3.exemplo/filme.mp4']],
             'pacote' => ['titulo_escolhido' => 'Título do pacote'],
             'publish' => ['platforms' => ['youtube'], 'youtube_title' => ''],
         ]);

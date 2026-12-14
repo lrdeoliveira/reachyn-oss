@@ -4,13 +4,14 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * Uma conta Zernio. Do operador (organization_id nulo, pool global) ou PRÓPRIA de um cliente
  * (organization_id preenchido, autorizada por OAuth). Chave/tokens cifrados em repouso.
  * Ver a migration 2026_12_01_120000_cria_zernio_keys para o porquê de existirem várias.
  *
- * @property \Illuminate\Support\Carbon|null $token_expires_at cast datetime (o Larastan lia a coluna como string)
+ * @property Carbon|null $token_expires_at cast datetime (o Larastan lia a coluna como string)
  */
 class ZernioKey extends Model
 {

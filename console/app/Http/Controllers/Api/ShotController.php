@@ -14,6 +14,7 @@ use App\Rules\MidiaDaCasa;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use App\Support\Plano;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,8 +32,7 @@ class ShotController extends Controller
 
     private function tenantId(Request $r): int
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t->id;
     }
@@ -128,10 +128,10 @@ class ShotController extends Controller
             ."\nmovimento: ".implode(', ', array_keys(Plano::MOVIMENTO));
 
         // Cobra a marca do usuário, que é a dona da cena (o escopo de `cena()` garante).
-        $t = $r->user()->tenant;
+        $t = MarcaAtiva::obrigatoria($r);
         $tm = $this->textModelFor($r, $t->plan ?? null);
         $custo = $this->custoDeTexto('padrao', $tm);
-        if ($negado = $this->reservaTexto($t, $custo)) {
+        if ($negado = $this->reservaTexto($t, $custo, $debito)) {
             return $negado;
         }
         try {
@@ -143,17 +143,17 @@ class ShotController extends Controller
                 'gen_lines' => $this->textGenLines($tm),
             ]);
         } catch (\Throwable $e) {
-            $this->estornaTexto($t, $custo);
+            $this->estornaTexto($t, $custo, $debito);
             throw $e;
         }
 
         $lista = $this->planosDoJson((string) $res->json('text'));
         if ($lista === []) {
-            $this->estornaTexto($t, $custo);
+            $this->estornaTexto($t, $custo, $debito);
 
             return response()->json(['ok' => false, 'error' => 'A IA não devolveu uma decupagem utilizável. Tente de novo.'], 502);
         }
-        $this->ajustaSeReserva($t, $tm, $res);
+        $this->ajustaSeReserva($t, $tm, $res, 1, $debito);
 
         $ordem = (int) $cena->shots()->max('ordem');
         foreach (array_slice($lista, 0, $n) as $p) {
@@ -289,7 +289,7 @@ class ShotController extends Controller
             return response()->json(['ok' => false, 'error' => 'Já existe um quadro sendo gerado para este plano.'], 409);
         }
 
-        $t = $r->user()->tenant;
+        $t = MarcaAtiva::obrigatoria($r);
         $gm = GenModel::resolveSelectable('img-local-pose', 'image', $t->plan);
         if (! $gm) {
             return response()->json(['ok' => false, 'error' => 'O motor local de pose não está ativo neste ambiente.'], 422);
@@ -299,6 +299,7 @@ class ShotController extends Controller
         if (! $usage->tryConsume($t, 'image', $weight, $gm->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoJob = $usage->ultimoDebito();
 
         // O prompt é a cena vista DESTE plano: o que acontece (ação do plano, ou o resumo da
         // cena) + a frase de câmera SEM o movimento — quadro é still; "slow dolly in" num
@@ -330,7 +331,7 @@ class ShotController extends Controller
         ], GenPayload::imagePayloadBase($gm, GenPayload::quality($gm, null)));
 
         $shot->update(['quadro_status' => 'gerando']);
-        GenerateShotFrameJob::dispatch($shot->id, $t->id, $payload, $weight, $gm->cost_credits);
+        GenerateShotFrameJob::dispatch($shot->id, $t->id, $payload, $weight, $gm->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'shot' => $shot->fresh()]);
     }

@@ -7,24 +7,24 @@ const eslintConfig = defineConfig([
   ...nextTs,
   {
     rules: {
-      // `set-state-in-effect` entrou junto com o react-hooks v6 (React Compiler) e passou a
-      // reprovar, de uma vez, as 28 cargas iniciais do app — `useEffect(() => { load(); }, [])`.
-      //
-      // Aqui isso NÃO é descuido: toda request leva `X-Tenant-Id` lido do localStorage
-      // (`getActiveTenant` em lib/api.ts), e localStorage não existe no servidor. Enquanto a
-      // marca ativa morar ali, os dados TÊM que ser buscados no cliente, e buscar no cliente é
-      // um efeito. As saídas de verdade são trocar o tenant para cookie (aí a busca sobe para
-      // Server Component) ou adotar React Query/SWR — decisões de arquitetura, não ajuste local.
-      //
-      // Fica em `warn`, não `off`: continua visível para não virar dívida invisível, mas para
-      // de reprovar código que só tem essa forma por causa de onde o tenant mora. Revisitar se
-      // o tenant migrar para cookie.
-      "react-hooks/set-state-in-effect": "warn",
-      // `ref.current = valor` no corpo do componente é o idioma "última versão da função" usado
-      // de propósito em Modal, usePolling, useRedeDeProtecao e jobs: o efeito lê a ref e por isso
-      // não precisa refazer a cada render do pai (era o que roubava o foco de quem digitava).
-      // A regra é do React Compiler, que este projeto não liga. Fica em `warn` para aparecer.
-      "react-hooks/refs": "warn",
+      // `set-state-in-effect` e `refs` (React Compiler, react-hooks v6): zerados na revisão 6
+      // (2026-12-13) e agora reprovam. Caminhos usados no app — siga o mesmo ao escrever código novo:
+      // - valor do navegador (localStorage, ?parâmetro da URL): `useArmazenado`, `useParametroDaUrl`,
+      //   `useParametroDeEntrada` (lib/navegador, sobre useSyncExternalStore, seguros no SSR);
+      // - carga de dados ao montar: `emSeguida(carregar)` — as cargas são async e só mexem no estado
+      //   depois da busca (o tenant mora no localStorage, então buscar no cliente é obrigatório);
+      // - estado que acompanha uma prop: ajuste na renderização (`if (prop !== antes) {…}`), ou derive;
+      // - "última versão" em ref: atualize a ref num efeito, nunca durante a renderização.
+      "react-hooks/set-state-in-effect": "error",
+      "react-hooks/refs": "error",
+      // `<img>` é a escolha certa aqui: tudo o que o app mostra é mídia gerada pelo usuário, de
+      // URL dinâmica no S3 (e de outras origens), e o app não usa o otimizador de imagem do Next
+      // (sem `images.remotePatterns`; o `next/image` exigiria liberar origens e largura/altura
+      // conhecidas de antemão). Desligada para não esconder avisos reais entre 27 falsos
+      // (revisão de 2026-12-13).
+      "@next/next/no-img-element": "off",
+      // Convenção: parâmetro com `_` na frente existe só para manter a assinatura (ex.: ComfyStatus).
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
     },
   },
   {

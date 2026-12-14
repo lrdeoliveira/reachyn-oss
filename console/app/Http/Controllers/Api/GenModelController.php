@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\GenModelResource;
 use App\Models\GenModel;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
@@ -26,7 +27,7 @@ class GenModelController extends Controller
      */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $plan = $request->user()->tenant->plan ?? null;
+        $plan = MarcaAtiva::de($request)?->plan ?? null;
 
         $models = GenModel::active()
             ->when($request->filled('kind'), fn ($q) => $q->kind($request->string('kind')))

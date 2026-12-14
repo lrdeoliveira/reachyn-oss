@@ -34,7 +34,6 @@ function LogoMark({ kit, s }: { kit: BrandKit; s: number }) {
   const size = Math.round(92 * s)
   if (kit.logoUrl) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
       <img
         src={kit.logoUrl}
         width={size}
@@ -75,7 +74,6 @@ export function PostDeMarca({
   return (
     <div style={{ width: w, height: h, display: 'flex', position: 'relative', fontFamily: 'Inter' }}>
       {/* 1) imagem crua da IA cobrindo o canvas (satori busca a URL server-side) */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={content.imageUrl}
         width={w}
@@ -346,7 +344,6 @@ export function SlideEditorial({
   return (
     <div style={{ width: w, height: h, display: 'flex', position: 'relative', backgroundColor: c.bg, fontFamily: 'Inter' }}>
       {slide.imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
         <img src={slide.imageUrl} width={w} height={h} style={{ objectFit: 'cover', position: 'absolute', top: 0, left: 0 }} alt="" />
       ) : null}
 
@@ -384,7 +381,6 @@ export function SlideEditorial({
             ) : null}
             {capa && kit.logoUrl ? (
               // Capa: logo pequena e discreta — não compete com a headline.
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={kit.logoUrl} width={px(64)} height={px(64)} style={{ width: px(64), height: px(64), objectFit: 'contain', marginLeft: 'auto' }} alt="" />
             ) : null}
           </div>
@@ -397,7 +393,6 @@ export function SlideEditorial({
           // em cinza de 38px: o último slide não pedia nada a ninguém.
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, paddingLeft: pad, paddingRight: pad }}>
             {kit.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={kit.logoUrl} width={px(200)} height={px(200)} style={{ width: px(200), height: px(200), objectFit: 'contain', marginBottom: px(48) }} alt="" />
             ) : null}
             {blocos[0] ? (
@@ -505,7 +500,6 @@ export function StoryboardCard({ w, h, content }: { w: number; h: number; conten
       <div style={{ display: 'flex', flex: 1, marginTop: px(22) }}>
         <div style={{ display: 'flex', flexDirection: 'column', width: px(940) }}>
           <div style={{ display: 'flex', width: px(940), height: px(365), backgroundColor: '#000', border: px(2) + 'px solid ' + ink }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={content.imageUrl} width={px(940)} height={px(365)} style={{ objectFit: 'cover' }} alt="" />
           </div>
         </div>

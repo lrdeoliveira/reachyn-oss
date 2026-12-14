@@ -70,3 +70,59 @@ describe("Carrossel", () => {
     expect(screen.getAllByText("✨ Melhorado").length).toBe(2);
   });
 });
+
+describe("Carrossel com slide em erro (A5)", () => {
+  beforeEach(() => sfetch.mockReset());
+
+  const COM_ERRO = {
+    status: "ready", mode: "editorial", format: "retrato", tone: "light", headline: "H",
+    slides: [1, 2, 3, 4, 5].map((n) => (n === 3
+      ? { index: n, role: "hook", blocks: [`Bloco ${n}`], status: "error", error: "a imagem do slide não foi gerada" }
+      : { index: n, role: n === 1 ? "capa" : "hook", blocks: [`Bloco ${n}`], status: "ready", image_url: `https://s3.example.com/f${n}.jpg`, slide_url: `https://s3.example.com/s${n}.png` })),
+  };
+
+  it("4 de 5 prontos: avisa, não diz Pronto e refaz SÓ o slide 3", async () => {
+    const chamadas: unknown[] = [];
+    sfetch.mockImplementation(async (alvo?: string, init?: RequestInit) => {
+      const url = String(alvo ?? "");
+      if (url.startsWith("/api/gen-models")) return json([]);
+      if (url.startsWith("/api/studio/draft")) return json({ ok: true, draft: { id: 7, carousel: COM_ERRO, media: [] } });
+      if (url === "/api/studio/carousel-render") { chamadas.push(JSON.parse(String(init?.body))); return json({ ok: true, message: "Slide em geração." }); }
+      return json({ ok: false });
+    });
+    render(<Carrossel draftId="7" card={{}} />);
+
+    expect(await screen.findByText(/4 de 5 prontos · tentar novamente o slide 3/)).toBeTruthy();
+    expect(screen.queryByText("✅ Pronto.")).toBeNull();
+
+    fireEvent.click(screen.getByText(/Tentar novamente o slide 3 \(1 imagem\)/));
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    expect(chamadas[0]).toMatchObject({ draftId: "7", only: 2 });
+  });
+
+  it("capa falhou: mostra as canceladas e retoma com retomar:true", async () => {
+    const capaFalhou = {
+      ...COM_ERRO,
+      slides: [
+        { index: 1, role: "capa", blocks: ["Bloco 1"], status: "error", error: "x" },
+        { index: 2, role: "hook", blocks: ["Bloco 2"], status: "error", error: "cancelado: a capa", cancelado: true },
+        { index: 3, role: "hook", blocks: ["Bloco 3"], status: "error", error: "cancelado: a capa", cancelado: true },
+      ],
+    };
+    const chamadas: unknown[] = [];
+    sfetch.mockImplementation(async (alvo?: string, init?: RequestInit) => {
+      const url = String(alvo ?? "");
+      if (url.startsWith("/api/gen-models")) return json([]);
+      if (url.startsWith("/api/studio/draft")) return json({ ok: true, draft: { id: 7, carousel: capaFalhou, media: [] } });
+      if (url === "/api/studio/carousel-render") { chamadas.push(JSON.parse(String(init?.body))); return json({ ok: true, message: "3 slides em geração." }); }
+      return json({ ok: false });
+    });
+    render(<Carrossel draftId="7" card={{}} />);
+
+    expect(await screen.findByText(/slides 2 e 3/)).toBeTruthy();
+    fireEvent.click(screen.getByText(/Retomar a capa e os dependentes \(3 imagens\)/));
+    await waitFor(() => expect(chamadas.length).toBe(1));
+    expect(chamadas[0]).toMatchObject({ draftId: "7", retomar: true });
+    expect(chamadas[0]).not.toHaveProperty("only");
+  });
+});

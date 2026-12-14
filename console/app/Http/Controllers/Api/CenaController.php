@@ -12,10 +12,13 @@ use App\Models\GenModel;
 use App\Models\Tenant;
 use App\Services\CreditWallet;
 use App\Services\UsageService;
+use App\Support\CanalDoPerfil;
 use App\Support\EstiloCatalogo;
 use App\Support\GenPayload;
 use App\Support\IdentityLock;
+use App\Support\MarcaAtiva;
 use App\Support\Skills;
+use App\Support\VistaDaCena;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +48,11 @@ use Illuminate\Support\Facades\DB;
  * tela avisa. CONTINUIDADE (`vox.encadear`, padrão ligado): o inicial da cena N+1 é o final da N — sem
  * imagem extra, plano-sequência; por isso no lote essas cenas geram EM ORDEM (cadeia no job do quadro).
  * O Vox não muda (formato próprio, duas artes de metades da frase).
+ *
+ * 🧊 CENA DE CARD (estilo genérico, 2026-12-13): beat com `motion_dsl` ("grafico3d: ...", "globo: A > B",
+ * "vidro: ...") não tem quadro nem aprovação — o clipe é o card animado nas cores do canal, renderizado
+ * pelo /v1/motioncard (sem IA de vídeo, sem cobrança e sem cota). `animar` e `gerarTudo` mandam o card
+ * direto; `quadro` recusa. Uma cena encadeada depois de um card gera o próprio início.
  *
  * Estado por cena em `drafts.story.vox.beats[i]` (chave própria dentro do json `story`, a mesma do
  * storyboard): frame_url, frame_fim_url, frame_encadeado, frame_ok, clip_url e `pendente` {tipo, em}. Texto da cena vem SEMPRE do
@@ -81,9 +89,13 @@ class CenaController extends Controller
         if (($erro = $this->cenaTravada($beat)) !== null) {
             return $erro;
         }
+        if (self::ehCard($vox, $beat)) {
+            return response()->json(['ok' => false, 'etapa' => 'card', 'error' => 'Esta cena é um card animado: não tem quadro. Use "Gerar card".'], 422);
+        }
         // 🔗 Continuidade: o início desta cena é o final da anterior (nada de imagem extra).
+        // Depois de um card não há final para herdar: a cena gera o próprio início.
         $inicial = null;
-        if ($this->temPar($vox, $beat) && $this->encadear($vox) && $i > 0) {
+        if ($this->temPar($vox, $beat) && $this->encadear($vox) && $i > 0 && ! self::ehCard($vox, (array) ($vox['beats'][$i - 1] ?? []))) {
             $inicial = StudioController::ownMediaUrl((string) ($vox['beats'][$i - 1]['frame_fim_url'] ?? ''));
             if ($inicial === null) {
                 return response()->json(['ok' => false, 'etapa' => 'anterior', 'error' => 'Gere o quadro da cena anterior primeiro — esta cena continua do quadro final dela. (Ou desligue "Continuidade entre cenas".)'], 422);
@@ -96,8 +108,9 @@ class CenaController extends Controller
         if (! $this->usage->tryConsume($t, 'image', $plano['imagens'], $plano['cost'])) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         $this->marcar($d->id, $i, 'quadro');
-        GenerateCenaQuadroJob::dispatch($d->id, $t->id, $i, $plano['endpoint'], $plano['payload'], $plano['model'], $plano['cost'], null, $plano['fim'], $plano['inicial'], $plano['imagens'], [], $plano['inicial'] !== null);
+        GenerateCenaQuadroJob::dispatch($d->id, $t->id, $i, $plano['endpoint'], $plano['payload'], $plano['model'], $plano['cost'], null, $plano['fim'], $plano['inicial'], $plano['imagens'], [], $plano['inicial'] !== null, $debito);
 
         // 🧠 Skill "ficha antes do filme": personagem escolhido sem imagem-base só vai por texto
         // (trava de identidade) — a referência anexada é o que segura o rosto. Avisa, não bloqueia.
@@ -156,13 +169,21 @@ class CenaController extends Controller
         if (($erro = $this->cenaTravada($beat)) !== null) {
             return $erro;
         }
-        if (trim((string) ($beat['frame_url'] ?? '')) === '') {
+        if (self::ehCard($vox, $beat)) {
+            $this->marcar($d->id, $i, 'clip');
+            $this->despacharCard($d, $t, $vox, $i, $beat);
+
+            return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'avisos' => [], 'message' => 'Card em renderização — aparece no storyboard em menos de um minuto.']);
+        }
+        // 🎭 Clipe direto do personagem: sem quadro não há o que aprovar — o vídeo sai das referências.
+        $direto = trim((string) ($beat['frame_url'] ?? '')) === '' && $this->clipeDireto($t, $vox);
+        if (! $direto && trim((string) ($beat['frame_url'] ?? '')) === '') {
             return response()->json(['ok' => false, 'error' => 'Gere o quadro desta cena antes de animar — a animação parte dele.', 'etapa' => 'quadro'], 422);
         }
-        if ($this->temPar($vox, $beat) && trim((string) ($beat['frame_fim_url'] ?? '')) === '') {
+        if (! $direto && $this->temPar($vox, $beat) && trim((string) ($beat['frame_fim_url'] ?? '')) === '') {
             return response()->json(['ok' => false, 'error' => 'Esta cena precisa do quadro final — refaça o quadro (início e fim) antes de animar.', 'etapa' => 'quadro'], 422);
         }
-        if (empty($beat['frame_ok'])) {
+        if (! $direto && empty($beat['frame_ok'])) {
             return response()->json(['ok' => false, 'error' => 'Aprove o quadro desta cena antes de animar (é o checkpoint barato que evita pagar um clipe de quadro errado).', 'etapa' => 'aprovar'], 422);
         }
         $plano = $this->planoClipe($t, $vox, $beat);
@@ -172,8 +193,9 @@ class CenaController extends Controller
         if (! $this->usage->tryConsume($t, 'video', 1, $plano['cost'])) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         $this->marcar($d->id, $i, 'clip');
-        GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $plano['payload'], 'video', 1, $plano['cost'], $plano['endpoint'], $plano['style']);
+        GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $plano['payload'], 'video', 1, $plano['cost'], $plano['endpoint'], $plano['style'], $debito);
 
         // Motor sem quadro final: anima só do inicial — e diz isso, em vez de calar.
         $avisos = ! empty($plano['sem_fim_no_motor']) ? [self::AVISO_MOTOR_SEM_FIM] : [];
@@ -219,6 +241,11 @@ class CenaController extends Controller
 
                 continue;
             }
+            if (self::ehCard($vox, $b)) {
+                $itens[] = ['i' => $i, 'card' => true]; // sem quadro e sem custo
+
+                continue;
+            }
             $temFrame = trim((string) ($b['frame_url'] ?? '')) !== '';
             if ($temFrame && empty($b['frame_ok'])) {
                 $avisos[] = 'Cena '.($i + 1).': '.($this->temPar($vox, $b) && trim((string) ($b['frame_fim_url'] ?? '')) === ''
@@ -238,7 +265,7 @@ class CenaController extends Controller
             }
             $item = ['i' => $i, 'clipe' => $clipe, 'quadro' => null, 'espera' => false];
             $custoTotal += (int) ($clipe['cost'] ?? 0);
-            if (! $temFrame) {
+            if (! $temFrame && empty($clipe['direto'])) {
                 // 🔗 Continuidade: o início vem do final da cena anterior — já pronto, ou gerado antes neste lote.
                 $inicial = null;
                 if ($i > 0 && $this->temPar($vox, $b) && $this->encadear($vox)) {
@@ -284,6 +311,13 @@ class CenaController extends Controller
         $cabeca = null;     // cadeia aberta (índice da cabeça)
         foreach ($itens as $it) {
             $i = $it['i'];
+            if (! empty($it['card'])) {
+                $this->marcar($d->id, $i, 'clip');
+                $this->despacharCard($d, $t, $vox, $i, $beats[$i]);
+                $fila++;
+
+                continue;
+            }
             try {
                 if ($it['quadro'] === null) {
                     $c = $it['clipe'];
@@ -293,8 +327,9 @@ class CenaController extends Controller
                         continue;
                     }
                     // quadro já aprovado: o plano do clipe foi montado com o frame_url (e o fim) da cena.
+                    $debitoClipe = $this->usage->ultimoDebito();
                     $this->marcar($d->id, $i, 'clip');
-                    GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $c['payload'], 'video', 1, $c['cost'], $c['endpoint'], $c['style']);
+                    GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $c['payload'], 'video', 1, $c['cost'], $c['endpoint'], $c['style'], $debitoClipe);
                     $fila++;
 
                     continue;
@@ -311,18 +346,21 @@ class CenaController extends Controller
 
                     continue;
                 }
+                $debitoQuadro = $this->usage->ultimoDebito();
                 if (! $this->usage->tryConsume($t, 'video', 1, $c['cost'])) {
-                    $this->usage->refund($t, 'image', $q['imagens'], $q['cost']);
+                    $this->usage->refund($t, 'image', $q['imagens'], $q['cost'], $debitoQuadro);
                     $avisos[] = 'Cena '.($i + 1).': limite de vídeos do plano atingido.';
 
                     continue;
                 }
+                $c['debito'] = $this->usage->ultimoDebito(); // débito individual do clipe desta cena (C6)
                 $this->marcar($d->id, $i, 'quadro');
                 $enfileirada[$i] = true;
                 $args = [
                     'draftId' => $d->id, 'tenantId' => $t->id, 'index' => $i, 'endpoint' => $q['endpoint'], 'payload' => $q['payload'],
                     'modelSlug' => $q['model'], 'costCredits' => $q['cost'], 'animar' => $c, 'fim' => $q['fim'],
                     'inicialUrl' => $q['inicial'], 'imagens' => $q['imagens'], 'depois' => [], 'encadeado' => $it['espera'] || $q['inicial'] !== null,
+                    'debitoQuadro' => $debitoQuadro,
                 ];
                 if ($it['espera'] && $cabeca !== null) {
                     $cadeias[$cabeca][] = $args; // roda DEPOIS da anterior, com o final dela como início
@@ -388,7 +426,10 @@ class CenaController extends Controller
         }
 
         $par = $this->temPar($vox, $beat);
-        $refs = $this->refs($t, $vox);
+        // A vista é escolhida pelo texto CRU da cena (antes do lock: o lock descreve o personagem
+        // e pode ter "hair tied back", que não é pedido de ângulo).
+        $textoDaCena = trim((string) (($beat['image_prompt'] ?? '') ?: ($beat['script'] ?? '')));
+        [$refs, $papeis] = $this->refsComVistas($t, $vox, $textoDaCena);
         $gm = null;
         if (($slug = (string) ($vox['image_model'] ?? '')) !== '') {
             $gm = GenModel::resolveSelectable($slug, 'image', $t->plan);
@@ -410,7 +451,9 @@ class CenaController extends Controller
         if ($persona !== '') {
             $base['persona'] = $persona;
         }
-        $payload = array_merge($base, ['prompt' => $prompt.Skills::regraDoQuadro()]);
+        // Papel de cada vista extra que coube no limite de refs do motor (sem isso ele cola as duas).
+        $papel = implode('', array_map(fn ($u) => $papeis[$u] ?? '', $refs));
+        $payload = array_merge($base, ['prompt' => $prompt.$papel.Skills::regraDoQuadro()]);
         if ($refs !== []) {
             $payload['imageUrl'] = $refs[0];
             $payload['imageUrls'] = $refs;
@@ -421,7 +464,7 @@ class CenaController extends Controller
         if ($par) {
             $promptFim = IdentityLock::aplicar(mb_substr(trim((string) $beat['image_prompt_fim']), 0, 1200), $t->id, $charIds);
             $fim = [
-                'payload' => array_merge($base, ['prompt' => $promptFim.Skills::regraDoQuadro().self::REGRA_QUADRO_FIM]),
+                'payload' => array_merge($base, ['prompt' => $promptFim.$papel.Skills::regraDoQuadro().self::REGRA_QUADRO_FIM]),
                 'refs_extra' => $refs,
                 'refs_max' => $gm->refsMax(),
             ];
@@ -466,6 +509,12 @@ class CenaController extends Controller
         $cost = $cost !== null ? (int) $cost : null;
         $aspect = $this->aspect($vox);
         $frame = trim((string) ($beat['frame_url'] ?? ''));
+        // 🎭 Sem quadro: o clipe sai direto das referências (quadro já gerado continua valendo).
+        if (! $ehVox && $frame === '' && $this->semQuadro($vox, $vm)) {
+            $duracao = in_array($vox['duration'] ?? '', ['5', '10'], true) ? (string) $vox['duration'] : '5';
+
+            return $this->planoClipeReferencia($t, $vm, $q, $vox, $beat, $estilo, $aspect, $duracao);
+        }
         $img = $frame !== '' ? (StudioController::ownMediaUrl($frame) ?? '') : '';
         if (! $aposQuadro && $img === '') {
             return ['erro' => 'O quadro desta cena não está no seu acervo — gere de novo.'];
@@ -557,7 +606,79 @@ class CenaController extends Controller
         return ['endpoint' => '/v1/video', 'payload' => $payload, 'cost' => $cost, 'style' => $estilo];
     }
 
+    /**
+     * 🎭 Clipe DIRETO do personagem (2026-12-12): sem gerar a imagem da cena. As imagens do
+     * personagem (base + vista do ângulo) e a imagem-base da peça vão como REFERÊNCIA ao motor, que
+     * compõe a cena sozinho. Economiza a imagem do quadro e a etapa de aprovação. Só motor com
+     * `ref_video` no catálogo (o GenerateVideo do Grok aceita até 14 referências).
+     */
+    private function planoClipeReferencia(Tenant $t, GenModel $vm, ?array $q, array $vox, array $beat, string $estilo, string $aspect, string $duracao): array
+    {
+        $texto = trim((string) (($beat['image_prompt'] ?? '') ?: ($beat['script'] ?? '')));
+        [$refs, $papeis] = $this->refsComVistas($t, $vox, $texto);
+        $refs = array_slice($refs, 0, max(0, $vm->refsMax()));
+        if ($refs === []) {
+            return ['erro' => 'Para gerar sem quadro, escolha ao menos um personagem com imagem-base (ou uma imagem-base da peça).'];
+        }
+        $plano = $this->planoClipeGenerico($vm, $q, $vox, $beat, $estilo, $aspect, $duracao, '');
+        $charIds = array_slice(array_values(array_filter(array_map('intval', (array) ($vox['char_ids'] ?? [])))), 0, 3);
+        $papel = implode('', array_map(fn ($u) => $papeis[$u] ?? '', $refs));
+        $plano['payload']['prompt'] = mb_substr(IdentityLock::aplicar(mb_substr($texto, 0, 1200), $t->id, $charIds).$papel, 0, 3500).Skills::regraDeCamera($estilo);
+        $plano['payload']['imageUrls'] = $refs;
+        $plano['payload']['refMode'] = 'reference';
+        $plano['direto'] = true;
+
+        return $plano;
+    }
+
+    /** O storyboard pediu clipe sem quadro E o motor sabe fazer (capability `ref_video`). */
+    private function semQuadro(array $vox, GenModel $vm): bool
+    {
+        return ! empty($vox['sem_quadro']) && ($vm->capabilities['ref_video'] ?? false) === true;
+    }
+
+    /** semQuadro() resolvendo o motor do storyboard (para as travas de quadro do animar). */
+    private function clipeDireto(Tenant $t, array $vox): bool
+    {
+        if ((($vox['style'] ?? 'vox') ?: 'vox') === 'vox' || empty($vox['sem_quadro'])) {
+            return false;
+        }
+        $vm = GenModel::resolveSelectable((string) ($vox['model'] ?? ''), 'video', $t->plan);
+
+        return $vm !== null && $this->semQuadro($vox, $vm);
+    }
+
     // ───────────────────────── utilitários ─────────────────────────
+
+    /**
+     * Refs do quadro + a VISTA do ângulo que a cena pede (costas, perfil, 3/4) de cada personagem
+     * que tem as vistas do turnaround guardadas. As vistas entram DEPOIS de todas as bases: quando
+     * o motor aceita poucas refs, o corte leva a vista e preserva a identidade de frente.
+     * Devolve [refs, papeis] — papeis = [url da vista => frase que explica a imagem ao gerador].
+     *
+     * @return array{0: list<string>, 1: array<string,string>}
+     */
+    private function refsComVistas(Tenant $t, array $vox, string $textoDaCena): array
+    {
+        $refs = $this->refs($t, $vox);
+        $papeis = [];
+        $ids = array_slice(array_values(array_filter(array_map('intval', (array) ($vox['char_ids'] ?? [])))), 0, 3);
+        if ($ids === [] || VistaDaCena::pedido($textoDaCena) === null) {
+            return [$refs, $papeis];
+        }
+        foreach (Character::where('tenant_id', $t->id)->whereIn('id', $ids)->get() as $c) {
+            // Sem base a vista não entra: ela só completa a identidade que a base ancora.
+            if (! StudioController::ownMediaUrl((string) $c->base_url)) {
+                continue;
+            }
+            if (($u = StudioController::ownMediaUrl((string) $c->vistaPara($textoDaCena))) && ! in_array($u, $refs, true)) {
+                $refs[] = $u;
+                $papeis[$u] = VistaDaCena::papel((string) $c->name);
+            }
+        }
+
+        return [$refs, $papeis];
+    }
 
     /** Refs do estilo genérico: imagem base da peça + base de cada personagem escolhido (só mídia nossa). */
     private function refs(Tenant $t, array $vox): array
@@ -581,6 +702,63 @@ class CenaController extends Controller
     /** A cena tem PAR de quadros? Só no genérico, só quando o roteiro trouxe como ela termina
      *  (`image_prompt_fim`) e só quando o MOTOR DE VÍDEO escolhido usa o quadro final — gerar um fim
      *  que o motor ignora seria cobrar imagem à toa (2026-12-08). */
+    /**
+     * Situação dos quadros de cada cena, para o piloto saber se já pode mostrar ao dono.
+     * pronto = tem o quadro (e o final, quando o roteiro pediu um); pendente = gerando agora;
+     * card = cena de card animado (sem quadro: sai como pronta e aprovada).
+     *
+     * @param  array<string,mixed>  $vox
+     * @return array<int,array{pronto:bool,pendente:bool,frame_url:string,frame_fim_url:string,aprovado:bool,card?:bool}>
+     */
+    public static function quadrosDasCenas(array $vox): array
+    {
+        $eu = app(self::class);
+        $out = [];
+        foreach (array_values((array) ($vox['beats'] ?? [])) as $i => $b) {
+            $b = is_array($b) ? $b : [];
+            $ini = trim((string) ($b['frame_url'] ?? ''));
+            $fim = trim((string) ($b['frame_fim_url'] ?? ''));
+            if (self::ehCard($vox, $b)) {
+                // Card não tem quadro: conta como pronto e aprovado (nada a conferir no portão).
+                $out[$i] = ['pronto' => true, 'pendente' => $eu->pendente($b), 'frame_url' => '', 'frame_fim_url' => '', 'aprovado' => true, 'card' => true];
+
+                continue;
+            }
+            $out[$i] = [
+                'pronto' => $ini !== '' && (! $eu->temPar($vox, $b) || $fim !== ''),
+                'pendente' => $eu->pendente($b),
+                'frame_url' => $ini,
+                'frame_fim_url' => $fim,
+                'aprovado' => ! empty($b['frame_ok']),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Cena de card animado: estilo genérico com diretiva do motion-renderer. */
+    public static function ehCard(array $vox, array $beat): bool
+    {
+        return (($vox['style'] ?? 'vox') ?: 'vox') !== 'vox' && trim((string) ($beat['motion_dsl'] ?? '')) !== '';
+    }
+
+    /**
+     * Enfileira o render do card da cena (/v1/motioncard). Sem cota e sem crédito: é CPU nossa, sem
+     * IA de vídeo; o freio é a trava `pendente` da cena e o limite da rota. Peso 0 = o job não estorna.
+     */
+    private function despacharCard(Draft $d, Tenant $t, array $vox, int $i, array $beat): void
+    {
+        $duracao = (float) ((string) ($vox['duration'] ?? '6') ?: '6');
+        $payload = array_filter([
+            'motion_dsl' => (string) $beat['motion_dsl'],
+            'caption' => mb_substr((string) ($beat['caption'] ?? ''), 0, 120),
+            'aspect' => $this->aspect($vox),
+            'duration' => $duracao,
+            'theme' => CanalDoPerfil::temaDoCard(CanalDoPerfil::perfil($t->id)),
+        ], fn ($v) => $v !== null && $v !== '');
+        GenerateVoxSceneJob::dispatch($d->id, $t->id, $i, $payload, 'video', 0, 0, '/v1/motioncard', (string) ($vox['style'] ?? 'card'));
+    }
+
     private function temPar(array $vox, array $beat): bool
     {
         return (($vox['style'] ?? 'vox') ?: 'vox') !== 'vox'
@@ -670,8 +848,7 @@ class CenaController extends Controller
 
     private function tenant(Request $r): Tenant
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }

@@ -51,6 +51,8 @@ class GenerateVoxSceneJob implements ShouldQueue
         public string $endpoint = '/v1/voxscene',
         // `style` da mídia na GALERIA — é ele que classifica a peça (catOf em galeria/page.tsx).
         public string $style = 'vox',
+        // Débito individual desta cena (UsageService::ultimoDebito): o estorno cita exatamente ele (C6).
+        public ?int $debitoId = null,
     ) {}
 
     public function handle(UsageService $usage): void
@@ -160,9 +162,12 @@ class GenerateVoxSceneJob implements ShouldQueue
 
     private function refund(UsageService $usage): void
     {
+        if ($this->weight <= 0) {
+            return; // card animado: nada foi reservado (ver CenaController::despacharCard)
+        }
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, $this->usageKind, $this->weight, $this->costCredits);
+            $usage->refund($t, $this->usageKind, $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

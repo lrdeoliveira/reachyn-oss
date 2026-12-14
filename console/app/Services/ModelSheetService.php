@@ -47,6 +47,10 @@ class ModelSheetService
 
     /** Folhas do BUNDLE PADRÃO (geração completa), na ordem canônica de exibição.
      *  'accessories' (não 'outfit') pra não colidir com os figurinos manuais do addOutfit (kind='outfit'). */
+    /** Chave de cada vista do turnaround, na ordem dos shots de groups()['angles'] e de
+     *  orderShotUploads(). É o que fica em characters.views (ver App\Support\VistaDaCena). */
+    public const ANGLE_VIEWS = ['front', 'front_left', 'left', 'back_left', 'back', 'back_right', 'right', 'front_right', 'top', 'bottom'];
+
     public const KINDS = ['angles', 'head', 'poses', 'accessories', 'palette', 'shots', 'lighting'];
 
     /** Kinds válidos p/ regeneração de UMA folha (hoje iguais ao pacote padrão). */
@@ -392,9 +396,10 @@ class ModelSheetService
 
     /**
      * Gera os shots de UM grupo (i2i concorrente ancorado na base) e COMPÕE a folha no ffmpeg-service.
-     * Retorna ['url'=>?string, 'failed'=>int] — url null se a composição falhar; failed = shots sem imagem.
+     * Retorna ['url'=>?string, 'failed'=>int, 'views'=>array] — url null se a composição falhar;
+     * failed = shots sem imagem; views = as vistas soltas do turnaround (só no kind angles).
      *
-     * @return array{url: ?string, failed: int}
+     * @return array{url: ?string, failed: int, views: array<string,string>}
      */
     public function buildSheet(Character $c, array $group): array
     {
@@ -431,7 +436,7 @@ class ModelSheetService
                 'shots' => count($shots),
             ]);
 
-            return ['url' => '', 'failed' => $failed];
+            return ['url' => '', 'failed' => $failed, 'views' => []];
         }
 
         $url = $this->compose([
@@ -447,7 +452,30 @@ class ModelSheetService
             'trim' => (bool) ($group['trim'] ?? false),
         ]);
 
-        return ['url' => $url, 'failed' => $failed];
+        return ['url' => $url, 'failed' => $failed, 'views' => $this->viewsFromUrls((string) ($group['kind'] ?? ''), $urls)];
+    }
+
+    /**
+     * Vistas soltas do turnaround → [chave => url], na ordem canônica (ANGLE_VIEWS). Outro kind ou
+     * nenhuma URL = []. A prancha montada é só para o olho humano; a cena precisa da vista sozinha.
+     *
+     * @param  array<int,string>  $urls
+     * @return array<string,string>
+     */
+    public function viewsFromUrls(string $kind, array $urls): array
+    {
+        if ($kind !== 'angles' && $kind !== 'turnaround') {
+            return [];
+        }
+        $views = [];
+        foreach (self::ANGLE_VIEWS as $i => $chave) {
+            $u = trim((string) ($urls[$i] ?? ''));
+            if ($u !== '') {
+                $views[$chave] = $u;
+            }
+        }
+
+        return $views;
     }
 
     /** Spec do MOTOR (schema-driven, `capabilities.<provider>` do catálogo) pros shots do

@@ -12,7 +12,7 @@ import type { SceneData } from "@/lib/roteiro";
 import { ASPECTS, DURATIONS, avisoFala } from "@/lib/roteiro";
 import { styleOptions } from "@/lib/imageStyles";
 import { CAM_MOVE_KEYS, MOVE_OPTIONS } from "@/lib/shots";
-import { cartaoBadge, cartaoBox, cartaoField, cartaoIconBtn, CARTAO_MIDIA_H } from "@/components/roteiro/cartaoCena";
+import { cartaoBadge, cartaoBox, cartaoField, CARTAO_MIDIA_H } from "@/components/roteiro/cartaoCena";
 
 /** Movimentos oferecidos pela CÂMERA PROGRAMADA: o cruzamento de MOVE_OPTIONS (rótulos em PT) com
  *  CAM_MOVE_KEYS (o que o /camclip reproduz de verdade via zoompan). Cruzar em vez de digitar uma
@@ -110,7 +110,6 @@ const box: React.CSSProperties = {
   width: 380,
 };
 const field = cartaoField;
-const iconBtn = cartaoIconBtn;
 const badge = cartaoBadge;
 
 const STATUS_LABEL: Record<string, string> = {
@@ -154,7 +153,6 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
           escolher aqui, não só herdando da Escaleta. */}
       <div className="nodrag" style={{ display: "flex", alignItems: "center", gap: 5, padding: "5px 10px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
         {(d.refUrls ?? []).slice(0, 3).map((u, i) => (
-          // eslint-disable-next-line @next/next/no-img-element
           <img key={u} src={u} alt={d.refNomes?.[i] ?? "âncora"} title={d.refNomes?.[i] ?? "âncora"}
             style={{ width: 22, height: 22, objectFit: "cover", borderRadius: 5, border: "1px solid var(--line2)" }} />
         ))}
@@ -224,7 +222,6 @@ function SceneNodeBase({ id, data, selected }: NodeProps) {
           descarte: refazer só a imagem não pode obrigar a apagar a cena e reescrever tudo. */}
       <div style={{ position: "relative", height: CARTAO_MIDIA_H, background: "var(--bg)", display: "flex", alignItems: "center", justifyContent: "center" }}>
         {d.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={d.imageUrl} alt="" onClick={() => a?.ampliar?.(d.imageUrl!, "image")}
             title="Clique pra ampliar" style={{ width: "100%", height: "100%", objectFit: "cover", cursor: "zoom-in" }} />
         ) : (

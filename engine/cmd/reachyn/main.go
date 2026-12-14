@@ -38,7 +38,7 @@ func main() {
 	const semMinimax = ""
 	build := func(k genkeys.Set) *content.Service {
 		return content.New(
-			search.New(cfg.Tavily, cfg.Brave, cfg.Jina),
+			search.New(cfg.Tavily, cfg.Brave, cfg.Jina).ComYouTube(cfg.YouTube),
 			scraper.New(cfg.ScrapeCreators),
 			llm.New(genkeys.Or(k.Ollama, cfg.Ollama), semMinimax, llm.LLMConfig{
 				// base_url + model do LLM de texto vêm das chaves geridas no console (vazio → default no llm).
@@ -80,9 +80,10 @@ func main() {
 				WithGoogle(genkeys.Or(k.Google, cfg.Google)). // 🎙️ Google Gemini TTS (baixo custo / documentários)
 				WithHeygen(genkeys.Or(k.Heygen, cfg.Heygen)), // 🎙️ HeyGen Voice 1 (mesma chave do avatar)
 			music.New(semMinimax, k.MinimaxBaseURL).
-				WithComfy(cfg.ComfyURL).                             // 🎵 música local gratuita (YuE2 3B INT8) via ComfyUI
-				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken). // 🎵 música pela assinatura do mmx (sem música desde o mmx 1.0.31)
-				WithGoogle(genkeys.Or(k.Google, cfg.Google)),       // 🎵 música na nuvem pelo Lyria (2026-12-11; o KIE saiu da música)
+				WithComfy(cfg.ComfyURL).                                  // 🎵 música local gratuita (YuE2 3B INT8) via ComfyUI
+				WithCliBridge(cfg.CliBridgeURL, cfg.CliBridgeToken).      // 🎵 música pela assinatura do mmx (sem música desde o mmx 1.0.31)
+				WithGoogle(genkeys.Or(k.Google, cfg.Google)).             // 🎵 música na nuvem pelo Lyria (2026-12-11; o KIE saiu da música)
+				WithElevenLabs(genkeys.Or(k.Elevenlabs, cfg.Elevenlabs)), // 🎵 Eleven Music v2.5: canta a letra do cliente (mesma chave da narração)
 			media.New(cfg.FFmpegURL, cfg.FFmpegToken),
 			motion.New(cfg.RunningHub),                                                   // motion transfer via RunningHub (workflow curado; chave via env)
 			mesh.New(cfg.ComfyURL).WithMLX(cfg.MLX3DURL).WithNuvem(cfg.Tripo, cfg.Meshy), // 🧊 malha 3D: ComfyUI (Hunyuan3D) ou sidecar MLX opcional (MLX_3D_URL)

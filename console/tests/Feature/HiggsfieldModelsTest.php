@@ -35,18 +35,33 @@ class HiggsfieldModelsTest extends TestCase
         ]);
     }
 
-    public function test_migracao_cadastra_as_linhas_do_higgsfield_desligadas(): void
+    public function test_catalogo_completo_ligado_com_preco_oficial(): void
     {
-        $linhas = GenModel::whereIn('slug', self::SLUGS)->get();
-        $this->assertCount(count(self::SLUGS), $linhas);
+        $linhas = GenModel::where('provider', 'higgsfield')->get()->keyBy('slug');
+        $this->assertGreaterThanOrEqual(24, $linhas->count());
+        $this->assertFalse((bool) $linhas['vid-higgsfield-hailuo-23']->is_active, 'Hailuo sai: mais caro que o Wan 3.0');
 
-        foreach ($linhas as $m) {
-            $this->assertSame('higgsfield', $m->provider, $m->slug);
-            $this->assertFalse((bool) $m->is_active, "{$m->slug} deve nascer desligado (sem chave)");
+        foreach ($linhas->where('is_active', true) as $m) {
             $this->assertGreaterThan(0, $m->cost_credits, $m->slug);
-            $this->assertNotSame('', (string) $m->provider_model_id);
+            if ($m->kind === 'video') {
+                $qs = $m->capabilities['higgsfield']['qualities'];
+                $this->assertSame($qs[0]['key'], $m->capabilities['higgsfield']['default_quality'], $m->slug);
+                $this->assertSame($qs[0]['p5'], $m->cost_credits, "{$m->slug}: padrão = faixa mais barata");
+                $p5 = array_column($qs, 'p5');
+                $ordenado = $p5;
+                sort($ordenado);
+                $this->assertSame($ordenado, $p5, "{$m->slug}: faixas da mais barata para a mais cara");
+            }
         }
-        $this->assertSame(0, GenModel::active()->where('provider', 'higgsfield')->count());
+        // 200 créditos por US$ (docs/custos-e-planos.md): Seedance 2.5 720p = US$0,2647/s.
+        $sd = collect($linhas['vid-higgsfield-seedance-25']->capabilities['higgsfield']['qualities'])->keyBy('key');
+        $this->assertSame(265, $sd['720p']['p5']);
+        $this->assertSame(118, $sd['480p']['p5']);
+
+        // HappyWan: US$0,05/s em 480p = 50 créditos por 5 s.
+        $hw = collect($linhas['vid-higgsfield-happywan']->capabilities['higgsfield']['qualities'])->keyBy('key');
+        $this->assertSame(50, $hw['480p']['p5']);
+        $this->assertSame(400, $hw['1080p']['p10']);
     }
 
     public function test_caminhos_do_catalogo_existem_na_tabela_do_engine(): void
@@ -55,7 +70,8 @@ class HiggsfieldModelsTest extends TestCase
         // vira "modelo não suportado" só em produção — então o PHP confere o arquivo do Go.
         $go = file_get_contents(base_path('../engine/internal/provider/higgsfield/models.go'));
         foreach (GenModel::where('provider', 'higgsfield')->get() as $m) {
-            $this->assertStringContainsString('"'.$m->provider_model_id.'"', $go, $m->slug);
+            $familia = explode('@', (string) $m->provider_model_id)[0];
+            $this->assertStringContainsString('"'.$familia.'"', $go, $m->slug);
         }
     }
 
@@ -106,6 +122,14 @@ class HiggsfieldModelsTest extends TestCase
         $line = GenPayload::videoGenLine($model);
 
         $this->assertSame('higgsfield', $line['video']['provider']);
-        $this->assertSame('kling-video/v3.0/pro', $line['video']['primary']);
+        $this->assertSame('kling-video/v3.0/pro@1080p', $line['video']['primary']);
+    }
+
+    public function test_faixa_escolhida_viaja_no_id_do_modelo(): void
+    {
+        $model = GenModel::where('slug', 'vid-higgsfield-seedance-25')->firstOrFail();
+        $this->assertSame('bytedance/seedance-2.5@480p', GenPayload::videoGenLine($model)['video']['primary']);
+        $q = GenPayload::quality($model, '1080p');
+        $this->assertSame('bytedance/seedance-2.5@1080p', GenPayload::videoGenLine($model, $q)['video']['primary']);
     }
 }

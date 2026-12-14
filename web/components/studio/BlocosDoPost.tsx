@@ -137,7 +137,6 @@ export function DestinoDaMidia({ pubPlatforms, mediaNets, setMediaNets, toggleMe
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {pubPlatforms.map((p) => {
             const on = mediaNets.includes(p);
-            const c = NET[p]?.color || "var(--red)";
             return (
               <button key={p} type="button" onClick={() => toggleMediaNet(p)} className={on ? "chip sm on" : "chip sm"}>
                 {NET[p]?.name || p}{on ? " ✓" : ""}

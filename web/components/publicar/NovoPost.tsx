@@ -22,6 +22,7 @@ import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { useEffect, useRef, useState } from "react";
 import { UploadCloud } from "lucide-react";
 import { GalleryPicker } from "@/components/GalleryPicker";
+import { useRedditLembrado } from "@/components/studio/usePublicacao";
 
 type Account = { id: string; platform: string; name: string };
 // PERFIL = 1 profile do conector social (um conjunto de contas conectadas). Um tenant tem N perfis e o
@@ -60,12 +61,10 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
   // selecionada ganha o seu texto — gerado pela IA, editável e regenerável individualmente.
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string[]>([]);
-  const [redditSubreddit, setRedditSubreddit] = useState("");
   // r/ = comunidade · u/ = perfil do próprio usuário (mesmo contrato do Estúdio).
-  const [redditAlvo, setRedditAlvo] = useState<"r" | "u">("r");
   // No Reddit um post é de um tipo só: imagem no feed (texto vira só o título) ou texto completo
   // (imagem vira link). Default = imagem, o comportamento histórico.
-  const [redditFormato, setRedditFormato] = useState<"texto" | "imagem">("imagem");
+  const { redditSubreddit, setRedditSubreddit, redditAlvo, setRedditAlvo, redditFormato, setRedditFormato } = useRedditLembrado();
   const [redditTitulo, setRedditTitulo] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -87,13 +86,6 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
       // perfil padrão: uma rede conectada apenas no perfil B ficava invisível aqui.
       setAccounts(profs.length ? profs.flatMap((p) => p.accounts ?? []) : (d.accounts ?? []));
     }).catch(() => {});
-    const s = typeof window !== "undefined" ? localStorage.getItem("reachyn_reddit_subreddit") : null;
-    if (s) {
-      const m = /^([ru])\/(.+)$/i.exec(s.trim());
-      if (m) { setRedditAlvo(m[1].toLowerCase() as "r" | "u"); setRedditSubreddit(m[2]); } else { setRedditSubreddit(s); }
-    }
-    const f = typeof window !== "undefined" ? localStorage.getItem("reachyn_reddit_formato") : null;
-    if (f === "imagem" || f === "texto") setRedditFormato(f);
     // ✂️ Vindo do Acabamento ("Publicar este vídeo"): a mídia já está no acervo e chega por URL
     // (?midia=). Entra pelo mesmo caminho da galeria — o servidor confere que é mídia nossa.
     const midia = new URLSearchParams(window.location.search).get("midia");
@@ -247,7 +239,7 @@ export function NovoPost({ onClose }: { onClose?: () => void }) {
       const redditTarget = redditSubreddit.trim() ? `${redditAlvo}/${redditSubreddit.trim()}` : "";
       if (redditTarget) localStorage.setItem("reachyn_reddit_subreddit", redditTarget);
       localStorage.setItem("reachyn_reddit_formato", redditFormato);
-      const sb = await sfetch("/api/studio/submit", { method: "POST", body: JSON.stringify({ draftId, platforms: selected, profiles: selectedProfiles, reddit_subreddit: redditTarget, reddit_formato: redditFormato, reddit_title: redditTitulo.trim() }) });
+      const sb = await sfetch("/api/studio/submit", { method: "POST", body: JSON.stringify({ draftId, platforms: selected, ...(profiles.length > 0 ? { profiles: selectedProfiles } : {}), reddit_subreddit: redditTarget, reddit_formato: redditFormato, reddit_title: redditTitulo.trim() }) });
       const sj = await sb.json();
       if (sb.status === 402 && sj.error === "publishing_required") { setNeedsPub(true); setMsg(sj.message || "Ative a publicação para postar."); return; }
       if (!sj.ok) throw new Error(sj.error || "falha ao publicar");

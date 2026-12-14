@@ -11,7 +11,8 @@
 // A prévia mostra SÓ a legenda (desde 2026-12-10, sem o quadro que imitava o vídeo), com a fonte na
 // MESMA régua da legenda queimada no ffmpeg-service (FontSize sobre PlayRes 288).
 
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
+import { lerArmazenado, useArmazenado } from "@/lib/navegador";
 import { SEL_SM } from "@/components/ui/Etapas";
 
 export type EstiloLegendaState = {
@@ -34,23 +35,21 @@ export const LEGENDA_DEFAULT: EstiloLegendaState = {
 
 const STORAGE_KEY = "foxassets.legenda.estilo";
 
+function lerEstilo(): EstiloLegendaState {
+  const raw = lerArmazenado(STORAGE_KEY);
+  try { return raw ? { ...LEGENDA_DEFAULT, ...JSON.parse(raw) } : LEGENDA_DEFAULT; } catch { return LEGENDA_DEFAULT; }
+}
+
 /** Estado do estilo com persistência: carrega do localStorage na montagem e salva a cada ajuste. */
 export function useEstiloLegenda(): [EstiloLegendaState, (patch: Partial<EstiloLegendaState>) => void] {
-  const [estilo, setEstilo] = useState<EstiloLegendaState>(LEGENDA_DEFAULT);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      // Merge sobre o default: um campo novo no futuro não quebra o salvo antigo.
-      if (raw) setEstilo({ ...LEGENDA_DEFAULT, ...JSON.parse(raw) });
-    } catch { /* estilo corrompido → default */ }
-  }, []);
-  const patch = (p: Partial<EstiloLegendaState>) => {
-    setEstilo((prev) => {
-      const next = { ...prev, ...p };
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* quota/privado */ }
-      return next;
-    });
-  };
+  const [raw, gravar] = useArmazenado(STORAGE_KEY);
+  const estilo = useMemo<EstiloLegendaState>(() => {
+    if (!raw) return LEGENDA_DEFAULT;
+    // Merge sobre o default: um campo novo no futuro não quebra o salvo antigo.
+    try { return { ...LEGENDA_DEFAULT, ...JSON.parse(raw) }; } catch { return LEGENDA_DEFAULT; } // corrompido → default
+  }, [raw]);
+  // Relê o salvo na hora (não o `estilo` da renderização): dois ajustes no mesmo clique somam.
+  const patch = (p: Partial<EstiloLegendaState>) => gravar(JSON.stringify({ ...lerEstilo(), ...p }));
   return [estilo, patch];
 }
 

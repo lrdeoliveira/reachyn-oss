@@ -20,6 +20,7 @@ use Laravel\Sanctum\HasApiTokens;
 #[Hidden(['password', 'remember_token'])]
 /**
  * Tipos pós-cast que o Larastan não infere do casts() (colunas json/jsonb/timestamp).
+ *
  * @property array<string>|null $app_authentication_recovery_codes
  */
 class User extends Authenticatable implements FilamentUser, HasAppAuthentication, HasAppAuthenticationRecovery, MustVerifyEmail

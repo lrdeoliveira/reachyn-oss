@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { marcaMotor, nomeModelo, type MotorLugar, rotuloModelo } from "@/lib/motor";
+import { nomeModelo, type MotorLugar, rotuloModelo } from "@/lib/motor";
 import { daMaquina, useMaquina, type Maquina } from "@/lib/maquina";
 import { gruposDeModelo } from "@/lib/gruposModelo";
 

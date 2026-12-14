@@ -117,7 +117,6 @@ export function StoryboardPlayer({ cenas, onClose }: { cenas: Cena[]; onClose: (
             <div style={{ fontSize: ".82rem" }}>sem quadro gerado — o tempo dela continua contando</div>
           </div>
         ) : (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={cena.data.imageUrl} alt={cena.data.titulo || `Cena ${i + 1}`}
             style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
         )}
@@ -164,8 +163,3 @@ export function StoryboardPlayer({ cenas, onClose }: { cenas: Cena[]; onClose: (
     </div>
   );
 }
-
-const ctrl: React.CSSProperties = {
-  display: "grid", placeItems: "center", width: 38, height: 38, borderRadius: "50%",
-  background: "rgba(255,255,255,.1)", border: "1px solid rgba(255,255,255,.2)", color: "#fff", cursor: "pointer",
-};

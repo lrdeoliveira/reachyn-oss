@@ -49,9 +49,10 @@ class GenerateMeshJob implements ShouldQueue
         public array $payload,      // body do /v1/mesh/generate (imageUrl + lock/style)
         public int $weight = 1,
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {
         // Malha COM TEXTURA (TRELLIS.2 no máquina local) leva ~21 min e o engine espera até 30: o job tem
-        // de esperar mais que ele. Este $timeout vale sobre o --timeout do worker (1300 s), e o
+        // de esperar mais que ele. Este $timeout vale sobre o --timeout do worker (2400 s), e o
         // retry_after da fila (config/queue.php) precisa ficar acima dele.
         if (($payload['model'] ?? '') === 'trellis2') {
             $this->timeout = self::TIMEOUT_TEXTURA;
@@ -160,7 +161,7 @@ class GenerateMeshJob implements ShouldQueue
     private function refund(UsageService $usage): void
     {
         if ($t = Tenant::find($this->tenantId)) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

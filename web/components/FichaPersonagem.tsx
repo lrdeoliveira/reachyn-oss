@@ -9,7 +9,7 @@
 // desativado" com o web em container. Salva via PATCH /api/characters/{id}. Auto-contido: o
 // Personagens.tsx só monta <FichaPersonagem char=… />.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { sfetch, Engine } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
@@ -77,12 +77,15 @@ export function FichaPersonagem({ char, onSaved }: { char: Char; onSaved?: (c: u
   // "Salvar ficha" regravasse o bible VELHO — apagando a extração recém-paga. Pior no fluxo F8:
   // personagem nascido do roteiro abre com bible {} e o save mandava {} (= apagar).
   // Só preenche quando a tela está vazia: nunca atropela edição em andamento.
-  useEffect(() => {
+  // Ajuste de estado pela prop, na renderização (sem efeito).
+  const [charAntes, setCharAntes] = useState(char);
+  if (char !== charAntes) {
+    setCharAntes(char);
     const vindo = (char.bible ?? {}) as Dict;
-    setBible((atual) => (Object.keys(atual).length === 0 && Object.keys(vindo).length > 0 ? vindo : atual));
-    setArchetype((a) => a || (char.archetype ?? ""));
-    setLogline((l) => l || (char.logline ?? ""));
-  }, [char.id, char.bible, char.archetype, char.logline]);
+    if (Object.keys(bible).length === 0 && Object.keys(vindo).length > 0) setBible(vindo);
+    if (!archetype && char.archetype) setArchetype(char.archetype);
+    if (!logline && char.logline) setLogline(char.logline);
+  }
   const [gerando, setGerando] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [gerandoBase, setGerandoBase] = useState(false);

@@ -10,6 +10,7 @@ use App\Rules\MidiaDaCasa;
 use App\Services\UsageService;
 use App\Support\AssetPrompt;
 use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -34,8 +35,7 @@ class ElementController extends Controller
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -124,6 +124,7 @@ class ElementController extends Controller
         if (! $this->usage->tryConsume($this->tenant($r), 'image', $weight, $gm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         // TÉCNICA: request explícito > a salva no elemento > o padrão do engine. Como no cenário,
         // o objeto era gerado sem estilo — e quebrava a unidade visual da história.
@@ -138,7 +139,7 @@ class ElementController extends Controller
         }
 
         $e->update(['description' => $desc, 'style' => $style, 'status' => 'base', 'image_model' => $gm?->slug]);
-        GenerateElementJob::dispatch($e->id, $this->tenant($r)->id, $payload, $weight, $gm?->cost_credits);
+        GenerateElementJob::dispatch($e->id, $this->tenant($r)->id, $payload, $weight, $gm?->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'element' => $e->fresh()]);
     }

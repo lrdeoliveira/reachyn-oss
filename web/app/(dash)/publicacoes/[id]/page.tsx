@@ -8,11 +8,12 @@ import { NetworkPreviewTabs, VideoWithMeta } from "@/components/NetworkPreview";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
+import { enviarComConfirmacaoDeConta } from "@/lib/contaTrocada";
 
 // Detalhe de uma publicação (snapshot permanente). Multi-tenant: o backend valida que
 // a publicação pertence ao tenant logado (403 caso contrário) — o cliente nunca abre a de outro.
 // `text`/`media` por rede = o que foi publicado NAQUELA rede (o detalhe alterna por aba).
-type Network = { platform: string; ok: boolean; post_id: string | null; url: string | null; published_at: string | null; detail?: string | null; text?: string | null; media?: Media[] | null };
+type Network = { platform: string; ok: boolean; post_id: string | null; url: string | null; published_at: string | null; profile_id?: number | null; profile?: string | null; detail?: string | null; text?: string | null; media?: Media[] | null };
 type Media = { kind: string; url: string };
 type Item = {
   id: number;
@@ -22,6 +23,8 @@ type Item = {
   media: Media[];
   networks: Network[];
   published_at: string | null;
+  perfis?: { id: number; name: string }[];
+  precisa_escolher_perfil?: boolean;
 };
 
 const STATUS: Record<string, { label: string; color: string }> = {
@@ -47,6 +50,12 @@ function fmtDate(iso: string | null) {
   }
 }
 
+// "Instagram (Canal A), YouTube (Canal B)": a conta de destino de cada entrada do histórico.
+function destinosTexto(redes: Network[]): string {
+  const itens = redes.map((n) => `${NET_LABEL[n.platform] ?? n.platform}${n.profile ? ` (${n.profile})` : ""}`);
+  return itens.length ? itens.join(", ") : "todas as redes";
+}
+
 export default function PublicacaoDetalhePage() {
   const toast = useToast();
   const params = useParams<{ id: string }>();
@@ -62,6 +71,8 @@ export default function PublicacaoDetalhePage() {
   const [pickOpen, setPickOpen] = useState(false); // painel "publicar em outras redes"
   const [pick, setPick] = useState<string[]>([]);   // redes escolhidas p/ repostar
   const [reposting, setReposting] = useState(false);
+  // Registro antigo (sem perfil gravado) numa marca com vários perfis: o cliente escolhe o destino.
+  const [perfilEscolhido, setPerfilEscolhido] = useState<string>("");
 
   useEffect(() => {
     if (!id) return;
@@ -79,7 +90,7 @@ export default function PublicacaoDetalhePage() {
     setDeleting(true);
     try {
       const r = await sfetch(`/api/publications/${id}`, { method: "DELETE" });
-      if (r.ok) { window.location.href = "/publicacoes"; return; }
+      if (r.ok) { window.location.href = new URL("/publicacoes", window.location.origin).href; return; }
       setDeleting(false);
       toast.err("Não consegui remover agora. Tente de novo.");
     } catch {
@@ -88,19 +99,25 @@ export default function PublicacaoDetalhePage() {
     }
   }
 
+  // Perfil escolhido pelo cliente (só quando o registro não diz em qual perfil foi ao ar).
+  function corpoDoPerfil(): { profile_id?: number } {
+    return perfilEscolhido ? { profile_id: Number(perfilEscolhido) } : {};
+  }
+
   // 🔁 Reposta SÓ as redes que falharam, com o snapshot salvo (texto+mídia daquela rede).
   async function repostar() {
     if (!id || retrying) return;
     setRetrying(true);
     setRetryMsg("");
     try {
-      const r = await sfetch(`/api/publications/${id}/retry`, { method: "POST" });
-      const d = await r.json().catch(() => ({}));
+      const { r, d, cancelado } = await enviarComConfirmacaoDeConta((extra) => sfetch(`/api/publications/${id}/retry`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpoDoPerfil(), ...extra }) }));
+      if (cancelado) { setRetryMsg("Nada foi enviado: a troca de conta não foi confirmada."); return; }
       if (!r.ok || !d.ok) {
+        if (d.precisa_perfil) setItem((it) => (it ? { ...it, precisa_escolher_perfil: true, perfis: d.perfis ?? it.perfis } : it));
         setRetryMsg(d.error || `Não consegui repostar agora (erro ${r.status}).`);
         return;
       }
-      setRetryMsg(`✓ ${d.reposted_ok} rede(s) publicada(s)` + (d.reposted_fail > 0 ? ` · ${d.reposted_fail} ainda com falha` : ""));
+      setRetryMsg(`✓ ${d.reposted_ok} rede(s) publicada(s)` + ((d.reposted_fail ?? 0) > 0 ? ` · ${d.reposted_fail} ainda com falha` : ""));
       // recarrega o snapshot atualizado (status + redes)
       const rr = await sfetch(`/api/publications/${id}`);
       if (rr.ok) { const dd = await rr.json(); setItem(dd.item ?? item); }
@@ -115,17 +132,18 @@ export default function PublicacaoDetalhePage() {
   // Cria posts NOVOS nas redes — não remove os antigos. Confirma antes (é uma ação que duplica).
   async function republicar() {
     if (!id || republishing) return;
-    if (!(await confirmar("Republicar em TODAS as redes desta publicação?\n\nIsso cria posts NOVOS nas redes conectadas (os posts antigos continuam no ar). Útil pra postar de novo ou depois de reconectar contas."))) return;
+    if (!(await confirmar(`Criar novas publicações em ${destinosTexto(item?.networks ?? [])}?\n\nIsso cria posts NOVOS em cada conta listada (os posts antigos continuam no ar). Para recuperar só o que falhou, use "Recuperar falhas".`, { confirmar: "Criar novas publicações" }))) return;
     setRepublishing(true);
     setRetryMsg("");
     try {
-      const r = await sfetch(`/api/publications/${id}/republish`, { method: "POST" });
-      const d = await r.json().catch(() => ({}));
+      const { r, d, cancelado } = await enviarComConfirmacaoDeConta((extra) => sfetch(`/api/publications/${id}/republish`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpoDoPerfil(), ...extra }) }));
+      if (cancelado) { setRetryMsg("Nada foi enviado: a troca de conta não foi confirmada."); return; }
       if (!r.ok || !d.ok) {
+        if (d.precisa_perfil) setItem((it) => (it ? { ...it, precisa_escolher_perfil: true, perfis: d.perfis ?? it.perfis } : it));
         setRetryMsg(d.error || `Não consegui republicar agora (erro ${r.status}).`);
         return;
       }
-      setRetryMsg(`✓ Republicado em ${d.reposted_ok} rede(s)` + (d.reposted_fail > 0 ? ` · ${d.reposted_fail} com falha` : ""));
+      setRetryMsg(`✓ Republicado em ${d.reposted_ok} rede(s)` + ((d.reposted_fail ?? 0) > 0 ? ` · ${d.reposted_fail} com falha` : ""));
       const rr = await sfetch(`/api/publications/${id}`);
       if (rr.ok) { const dd = await rr.json(); setItem(dd.item ?? item); }
     } catch {
@@ -140,10 +158,10 @@ export default function PublicacaoDetalhePage() {
     if (!id || reposting || pick.length === 0) return;
     setReposting(true); setRetryMsg("");
     try {
-      const r = await sfetch(`/api/publications/${id}/repost`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platforms: pick, textModel: modeloEscolhido("text") || undefined }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d?.ok) { setRetryMsg(d?.error || `Não consegui publicar agora (erro ${r.status}).`); return; }
-      setRetryMsg(`✓ Publicado em ${d.reposted_ok} rede(s)` + (d.reposted_fail > 0 ? ` · ${d.reposted_fail} com falha/sem conta` : ""));
+      const { r, d, cancelado } = await enviarComConfirmacaoDeConta((extra) => sfetch(`/api/publications/${id}/repost`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...corpoDoPerfil(), ...extra, platforms: pick, textModel: modeloEscolhido("text") || undefined }) }));
+      if (cancelado) { setRetryMsg("Nada foi enviado: a troca de conta não foi confirmada."); return; }
+      if (!r.ok || !d?.ok) { if (d?.precisa_perfil) setItem((it) => (it ? { ...it, precisa_escolher_perfil: true, perfis: d.perfis ?? it.perfis } : it)); setRetryMsg(d?.error || `Não consegui publicar agora (erro ${r.status}).`); return; }
+      setRetryMsg(`✓ Publicado em ${d.reposted_ok} rede(s)` + ((d.reposted_fail ?? 0) > 0 ? ` · ${d.reposted_fail} com falha/sem conta` : ""));
       setPickOpen(false); setPick([]);
       const rr = await sfetch(`/api/publications/${id}`).then((x) => x.json()).catch(() => null);
       if (rr?.item) setItem(rr.item);
@@ -171,13 +189,13 @@ export default function PublicacaoDetalhePage() {
           <span style={{ color: st.color, fontSize: ".9rem", fontWeight: 700 }}>{st.label}</span>
           {failedCount > 0 && (
             <button className="btn sm" disabled={retrying} onClick={repostar}
-              title="Reposta só as redes que falharam, com o texto e a mídia salvos desta publicação">
-              {retrying ? "Repostando…" : `🔁 Repostar ${failedCount} rede(s) com falha`}
+              title="Reenvia só o que falhou, para a mesma conta de cada falha, com o texto e a mídia salvos. O que já está no ar não repete.">
+              {retrying ? "Recuperando…" : `🔁 Recuperar ${failedCount} falha${failedCount > 1 ? "s" : ""}`}
             </button>
           )}
           <button className="btn sm" disabled={republishing} onClick={republicar}
-            title="Reposta TODAS as redes de novo (cria posts novos; os antigos continuam no ar)">
-            {republishing ? "Republicando…" : "♻️ Republicar tudo"}
+            title="Cria posts NOVOS em todas as contas deste histórico (os antigos continuam no ar)">
+            {republishing ? "Criando…" : "♻️ Criar novas publicações"}
           </button>
           <button className="btn sm" onClick={() => setPickOpen((o) => !o)}
             title="Publica esta publicação em redes escolhidas — inclusive redes novas que não estavam no post original">
@@ -189,6 +207,15 @@ export default function PublicacaoDetalhePage() {
           </button>
         </div>
       </div>
+      {item.precisa_escolher_perfil && (
+        <div role="status" style={{ background: "var(--panel2)", border: "1px solid var(--line2)", borderRadius: 10, padding: "10px 14px", marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: ".85rem" }}>
+          <span>Este registro é antigo e não guardou em qual perfil foi publicado. Escolha o perfil de destino para recuperar ou criar novas publicações:</span>
+          <select aria-label="Perfil de destino" value={perfilEscolhido} onChange={(e) => setPerfilEscolhido(e.target.value)}>
+            <option value="">Escolha o perfil…</option>
+            {(item.perfis ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+      )}
       <p className="sub">Publicada em {fmtDate(item.published_at) || "—"}{retryMsg ? ` · ${retryMsg}` : ""}</p>
 
       {pickOpen && (
@@ -274,7 +301,7 @@ export default function PublicacaoDetalhePage() {
             {item.networks.map((n, i) => (
               <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: 10, padding: "10px 14px" }}>
                 <span style={{ fontWeight: 600 }}>
-                  {n.ok ? "✓" : "✕"} {NET_LABEL[n.platform] ?? n.platform}
+                  {n.ok ? "✓" : "✕"} {NET_LABEL[n.platform] ?? n.platform}{n.profile && <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: ".8rem" }}> · conta {n.profile}</span>}
                   {!n.ok && n.detail && <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: ".8rem" }}> — {n.detail}</span>}
                 </span>
                 {n.ok && n.url ? (

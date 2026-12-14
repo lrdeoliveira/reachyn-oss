@@ -8,8 +8,11 @@
 // upload usa o mesmo /api/mesh-upload da aba 3D, que guarda o arquivo como veio (esqueleto e
 // clipes intactos) e publica na Galeria; a malha anterior continua na Galeria.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { sfetch } from "@/lib/api";
+import { lerListaOk } from "@/lib/leituraJson";
+import { useRetomadaComRecuo } from "@/lib/hooks/useRetomadaComRecuo";
+import { emSeguida, useArmazenado } from "@/lib/navegador";
 import { useToast } from "@/components/ui/Toast";
 
 type Item = { tipo: "character" | "element"; id: number; nome: string; thumb: string | null; mesh: string };
@@ -22,32 +25,46 @@ export default function AnimacaoPage() {
   const toast = useToast();
   const [itens, setItens] = useState<Item[] | null>(null);
   const [sel, setSel] = useState<Item | null>(null);
-  const [motiva, setMotiva] = useState(URL_PADRAO);
+  const [motivaSalva, gravarMotiva] = useArmazenado(CHAVE_URL);
+  const motiva = motivaSalva || URL_PADRAO;
   const [subindo, setSubindo] = useState(false);
   const [baixando, setBaixando] = useState(false);
 
-  useEffect(() => { const u = localStorage.getItem(CHAVE_URL); if (u) setMotiva(u); }, []);
+
+  // Cada fonte (personagens, elementos) é lida e validada SOZINHA (A6, revisão 7): 503 ou falta de
+  // rede numa delas não vira "lista vazia" — a parte que falhou mantém o que já estava na tela
+  // (a seleção também), a tela avisa e a leitura é retomada com recuo. "Vazio" só depois que as
+  // duas leituras foram válidas.
+  const ultimo = useRef<Record<Item["tipo"], Item[]>>({ character: [], element: [] });
+  const [lido, setLido] = useState<Record<Item["tipo"], boolean>>({ character: false, element: false });
+  const [indisponiveis, setIndisponiveis] = useState<Item["tipo"][]>([]);
+  const [falhas, setFalhas] = useState(0);
 
   const carregar = useCallback(async () => {
-    const [rc, re] = await Promise.all([sfetch("/api/characters"), sfetch("/api/elements")]);
-    const jc = await rc.json().catch(() => []);
-    const je = await re.json().catch(() => []);
-    const lista = (j: unknown) => (Array.isArray(j) ? j : (j as { data?: Row[] })?.data ?? []) as Row[];
-    const out: Item[] = [
-      ...lista(jc).filter((c) => c.mesh_url).map((c) => ({ tipo: "character" as const, id: c.id, nome: c.name, thumb: c.base_url ?? null, mesh: c.mesh_url as string })),
-      ...lista(je).filter((e) => e.mesh_url).map((e) => ({ tipo: "element" as const, id: e.id, nome: e.name, thumb: e.image_url ?? null, mesh: e.mesh_url as string })),
-    ];
+    const [rc, re] = await Promise.all([
+      lerListaOk<Row>(() => sfetch("/api/characters")),
+      lerListaOk<Row>(() => sfetch("/api/elements")),
+    ]);
+    const falhou: Item["tipo"][] = [];
+    if (rc.ok) ultimo.current.character = rc.dados.filter((c) => c.mesh_url).map((c) => ({ tipo: "character" as const, id: c.id, nome: c.name, thumb: c.base_url ?? null, mesh: c.mesh_url as string }));
+    else falhou.push("character");
+    if (re.ok) ultimo.current.element = re.dados.filter((e) => e.mesh_url).map((e) => ({ tipo: "element" as const, id: e.id, nome: e.name, thumb: e.image_url ?? null, mesh: e.mesh_url as string }));
+    else falhou.push("element");
+    const out: Item[] = [...ultimo.current.character, ...ultimo.current.element];
     setItens(out);
+    setLido((l) => ({ character: l.character || rc.ok, element: l.element || re.ok }));
+    setIndisponiveis(falhou);
+    setFalhas((n) => (falhou.length ? n + 1 : 0));
     // ?item=character:12 — vem do botão "Animar" da aba 3D: já abre com esse item escolhido.
     const pedido = new URLSearchParams(window.location.search).get("item");
     setSel((s) => (s ? out.find((x) => x.tipo === s.tipo && x.id === s.id) ?? null
       : out.find((x) => `${x.tipo}:${x.id}` === pedido) ?? out[0] ?? null));
   }, []);
-  useEffect(() => { carregar().catch(() => { setItens([]); toast.err("Não foi possível carregar seus personagens e modelos. Recarregue a página."); }); }, [carregar]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void emSeguida(carregar); }, [carregar]);
+  useRetomadaComRecuo(falhas, carregar);
 
   function salvarUrl(u: string) {
-    setMotiva(u);
-    localStorage.setItem(CHAVE_URL, u);
+    gravarMotiva(u);
   }
 
   async function subir(f: File) {
@@ -111,8 +128,14 @@ export default function AnimacaoPage() {
           style={{ marginLeft: "auto" }}>🕺 Abrir o Motiva ↗</a>
       </div>
 
-      {itens === null && <p className="sub">Carregando…</p>}
-      {itens && itens.length === 0 && (
+      {indisponiveis.length > 0 && (
+        <p className="txt" role="status" style={{ color: "var(--muted)", fontSize: ".82rem", margin: "0 0 12px" }}>
+          ⚠️ {indisponiveis.map((t) => (t === "character" ? "Seus personagens" : "Seus elementos")).join(" e ")} estão indisponíveis agora.
+          {itens && itens.length > 0 ? " Mostrando o que já estava na tela; " : " "}Tentando de novo automaticamente.
+        </p>
+      )}
+      {itens === null && indisponiveis.length === 0 && <p className="sub">Carregando…</p>}
+      {itens && itens.length === 0 && lido.character && lido.element && (
         <div className="empty">Nenhum personagem com modelo 3D ainda. Crie um na aba <a href="/3d">3D</a>.</div>
       )}
 

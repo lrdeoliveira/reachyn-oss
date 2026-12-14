@@ -25,10 +25,13 @@ export type DialogoPedido = {
   perigo?: boolean;
   /** Quando presente, o diálogo pede TEXTO e devolve o que foi digitado. */
   campos?: { label: string; placeholder?: string; multilinha?: boolean; obrigatorio?: boolean; valor?: string }[];
+  /** Caixas de marcar. O resultado leva, depois dos campos, "1" (marcada) ou "0" de cada uma. */
+  caixas?: { label: string; marcada?: boolean }[];
 };
 
 export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar: (r: string[] | null) => void }) {
   const [vals, setVals] = useState<string[]>(() => (pedido.campos ?? []).map((c) => c.valor ?? ""));
+  const [marcas, setMarcas] = useState<boolean[]>(() => (pedido.caixas ?? []).map((c) => !!c.marcada));
   const primeiro = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   // Foco no primeiro campo (ou no confirmar) e ESC fecha — o que o diálogo nativo dava de graça
@@ -41,7 +44,7 @@ export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar:
   }, [onFechar]);
 
   const faltaObrigatorio = (pedido.campos ?? []).some((c, i) => c.obrigatorio !== false && !vals[i]?.trim());
-  const confirmar = () => { if (!faltaObrigatorio) onFechar(pedido.campos ? vals.map((v) => v.trim()) : []); };
+  const confirmar = () => { if (!faltaObrigatorio) onFechar([...(pedido.campos ? vals.map((v) => v.trim()) : []), ...marcas.map((m) => (m ? "1" : "0"))]); };
 
   const inp: React.CSSProperties = INP;
 
@@ -69,6 +72,13 @@ export function Dialogo({ pedido, onFechar }: { pedido: DialogoPedido; onFechar:
                 style={inp} />
             )}
           </div>
+        ))}
+
+        {(pedido.caixas ?? []).map((c, i) => (
+          <label key={c.label} className="txt" style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: ".86rem", margin: "0 0 12px", cursor: "pointer" }}>
+            <input type="checkbox" checked={marcas[i] ?? false} onChange={(e) => setMarcas((m) => m.map((x, k) => (k === i ? e.target.checked : x)))} style={{ marginTop: 3 }} />
+            <span>{c.label}</span>
+          </label>
         ))}
 
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
@@ -141,9 +151,15 @@ export async function confirmar(texto: string, op: { confirmar?: string; cancela
   return (await perguntarGlobal({ ...partirPergunta(texto), ...op })) !== null;
 }
 
+/** Confirmação com uma caixa de marcar (ex.: "também cancelar as em andamento"). */
+export async function confirmarComCaixa(texto: string, caixa: string, op: { confirmar?: string; cancelar?: string; perigo?: boolean } = {}): Promise<{ ok: boolean; marcada: boolean }> {
+  const r = await perguntarGlobal({ ...partirPergunta(texto), ...op, caixas: [{ label: caixa }] });
+  return { ok: r !== null, marcada: r?.[0] === "1" };
+}
+
 /** Pede um texto curto. Devolve null se a pessoa cancelar. */
-export async function pedirTexto(rotulo: string, op: { valor?: string; placeholder?: string; titulo?: string; confirmar?: string } = {}): Promise<string | null> {
-  const r = await perguntarGlobal({ titulo: op.titulo ?? rotulo, confirmar: op.confirmar ?? "Salvar", campos: [{ label: rotulo, valor: op.valor, placeholder: op.placeholder }] });
+export async function pedirTexto(rotulo: string, op: { valor?: string; placeholder?: string; titulo?: string; confirmar?: string; obrigatorio?: boolean } = {}): Promise<string | null> {
+  const r = await perguntarGlobal({ titulo: op.titulo ?? rotulo, confirmar: op.confirmar ?? "Salvar", campos: [{ label: rotulo, valor: op.valor, placeholder: op.placeholder, obrigatorio: op.obrigatorio }] });
   return r ? r[0] : null;
 }
 

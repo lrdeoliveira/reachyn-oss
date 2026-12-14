@@ -31,9 +31,14 @@ export function EscolherImagem({ aberto, onFechar, onEscolher, titulo = "Escolhe
 
   // Carrega o acervo só quando o seletor abre — a lista muda a cada geração, então não vale
   // guardar de uma abertura pra outra.
+  // Cada abertura volta a "carregando" já na renderização (ajuste de estado pela prop, sem efeito).
+  const [abertoAntes, setAbertoAntes] = useState(aberto);
+  if (aberto !== abertoAntes) {
+    setAbertoAntes(aberto);
+    if (aberto) setCarregando(true);
+  }
   useEffect(() => {
     if (!aberto) return;
-    setCarregando(true);
     // Só o acervo do console. Havia um segundo fetch("/api/image/list") aqui, herdado do
     // FoxAssets, que listaria imagens do DISCO local — mas essa rota Next nunca existiu neste
     // repo (só app/api/compose existe). Dentro do allSettled ela falhava calada: o acervo
@@ -122,7 +127,6 @@ export function EscolherImagem({ aberto, onFechar, onEscolher, titulo = "Escolhe
                   title={it.titulo}
                   style={{ aspectRatio: "1 / 1" }}
 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={it.url} alt={it.titulo} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 </button>
               ))}

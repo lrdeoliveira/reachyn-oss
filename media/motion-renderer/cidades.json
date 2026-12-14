@@ -1,0 +1,584 @@
+{
+ "cidades": {
+  "abu dhabi": [
+   24.45,
+   54.38
+  ],
+  "acra": [
+   5.6,
+   -0.19
+  ],
+  "amsterda": [
+   52.37,
+   4.9
+  ],
+  "aracaju": [
+   -10.91,
+   -37.07
+  ],
+  "assuncao": [
+   -25.26,
+   -57.58
+  ],
+  "atenas": [
+   37.98,
+   23.73
+  ],
+  "auckland": [
+   -36.85,
+   174.76
+  ],
+  "bangalore": [
+   12.97,
+   77.59
+  ],
+  "bangkok": [
+   13.76,
+   100.5
+  ],
+  "barcelona": [
+   41.39,
+   2.17
+  ],
+  "belem": [
+   -1.46,
+   -48.49
+  ],
+  "belo horizonte": [
+   -19.92,
+   -43.94
+  ],
+  "berlim": [
+   52.52,
+   13.4
+  ],
+  "boa vista": [
+   2.82,
+   -60.67
+  ],
+  "bogota": [
+   4.71,
+   -74.07
+  ],
+  "boston": [
+   42.36,
+   -71.06
+  ],
+  "brasilia": [
+   -15.79,
+   -47.88
+  ],
+  "bruxelas": [
+   50.85,
+   4.35
+  ],
+  "buenos aires": [
+   -34.6,
+   -58.38
+  ],
+  "cairo": [
+   30.04,
+   31.24
+  ],
+  "campinas": [
+   -22.91,
+   -47.06
+  ],
+  "campo grande": [
+   -20.47,
+   -54.62
+  ],
+  "cancun": [
+   21.16,
+   -86.85
+  ],
+  "caracas": [
+   10.48,
+   -66.9
+  ],
+  "casablanca": [
+   33.57,
+   -7.59
+  ],
+  "chicago": [
+   41.88,
+   -87.63
+  ],
+  "cidade do cabo": [
+   -33.92,
+   18.42
+  ],
+  "cidade do mexico": [
+   19.43,
+   -99.13
+  ],
+  "copenhague": [
+   55.68,
+   12.57
+  ],
+  "cuiaba": [
+   -15.6,
+   -56.1
+  ],
+  "curitiba": [
+   -25.43,
+   -49.27
+  ],
+  "dakar": [
+   14.72,
+   -17.47
+  ],
+  "dallas": [
+   32.78,
+   -96.8
+  ],
+  "doha": [
+   25.29,
+   51.53
+  ],
+  "dubai": [
+   25.2,
+   55.27
+  ],
+  "dublin": [
+   53.35,
+   -6.26
+  ],
+  "edimburgo": [
+   55.95,
+   -3.19
+  ],
+  "estocolmo": [
+   59.33,
+   18.07
+  ],
+  "faro": [
+   37.02,
+   -7.93
+  ],
+  "florianopolis": [
+   -27.6,
+   -48.55
+  ],
+  "fortaleza": [
+   -3.73,
+   -38.52
+  ],
+  "foz do iguacu": [
+   -25.55,
+   -54.59
+  ],
+  "frankfurt": [
+   50.11,
+   8.68
+  ],
+  "genebra": [
+   46.2,
+   6.14
+  ],
+  "goiania": [
+   -16.69,
+   -49.26
+  ],
+  "hanoi": [
+   21.03,
+   105.85
+  ],
+  "havana": [
+   23.11,
+   -82.37
+  ],
+  "helsinque": [
+   60.17,
+   24.94
+  ],
+  "hong kong": [
+   22.32,
+   114.17
+  ],
+  "houston": [
+   29.76,
+   -95.37
+  ],
+  "istambul": [
+   41.01,
+   28.98
+  ],
+  "jacarta": [
+   -6.21,
+   106.85
+  ],
+  "joanesburgo": [
+   -26.2,
+   28.05
+  ],
+  "joao pessoa": [
+   -7.12,
+   -34.86
+  ],
+  "joinville": [
+   -26.3,
+   -48.85
+  ],
+  "kuala lumpur": [
+   3.14,
+   101.69
+  ],
+  "la paz": [
+   -16.5,
+   -68.15
+  ],
+  "lagos": [
+   6.52,
+   3.38
+  ],
+  "las vegas": [
+   36.17,
+   -115.14
+  ],
+  "lima": [
+   -12.05,
+   -77.04
+  ],
+  "lisboa": [
+   38.72,
+   -9.14
+  ],
+  "londres": [
+   51.51,
+   -0.13
+  ],
+  "londrina": [
+   -23.31,
+   -51.16
+  ],
+  "los angeles": [
+   34.05,
+   -118.24
+  ],
+  "luanda": [
+   -8.84,
+   13.23
+  ],
+  "macapa": [
+   0.03,
+   -51.07
+  ],
+  "maceio": [
+   -9.67,
+   -35.74
+  ],
+  "madri": [
+   40.42,
+   -3.7
+  ],
+  "manaus": [
+   -3.12,
+   -60.02
+  ],
+  "manchester": [
+   53.48,
+   -2.24
+  ],
+  "manila": [
+   14.6,
+   120.98
+  ],
+  "maputo": [
+   -25.97,
+   32.57
+  ],
+  "marrakech": [
+   31.63,
+   -7.99
+  ],
+  "melbourne": [
+   -37.81,
+   144.96
+  ],
+  "miami": [
+   25.76,
+   -80.19
+  ],
+  "milao": [
+   45.46,
+   9.19
+  ],
+  "montevideu": [
+   -34.9,
+   -56.16
+  ],
+  "montreal": [
+   45.5,
+   -73.57
+  ],
+  "moscou": [
+   55.76,
+   37.62
+  ],
+  "mumbai": [
+   19.08,
+   72.88
+  ],
+  "munique": [
+   48.14,
+   11.58
+  ],
+  "nairobi": [
+   -1.29,
+   36.82
+  ],
+  "natal": [
+   -5.79,
+   -35.21
+  ],
+  "nova delhi": [
+   28.61,
+   77.21
+  ],
+  "nova york": [
+   40.71,
+   -74.01
+  ],
+  "orlando": [
+   28.54,
+   -81.38
+  ],
+  "osaka": [
+   34.69,
+   135.5
+  ],
+  "oslo": [
+   59.91,
+   10.75
+  ],
+  "palmas": [
+   -10.18,
+   -48.33
+  ],
+  "panama": [
+   8.98,
+   -79.52
+  ],
+  "paris": [
+   48.86,
+   2.35
+  ],
+  "pequim": [
+   39.9,
+   116.4
+  ],
+  "porto": [
+   41.15,
+   -8.61
+  ],
+  "porto alegre": [
+   -30.03,
+   -51.23
+  ],
+  "porto velho": [
+   -8.76,
+   -63.9
+  ],
+  "praga": [
+   50.08,
+   14.44
+  ],
+  "praia": [
+   14.93,
+   -23.51
+  ],
+  "quito": [
+   -0.18,
+   -78.47
+  ],
+  "recife": [
+   -8.05,
+   -34.88
+  ],
+  "riade": [
+   24.71,
+   46.68
+  ],
+  "ribeirao preto": [
+   -21.18,
+   -47.81
+  ],
+  "rio branco": [
+   -9.97,
+   -67.81
+  ],
+  "rio de janeiro": [
+   -22.91,
+   -43.17
+  ],
+  "roma": [
+   41.9,
+   12.5
+  ],
+  "salvador": [
+   -12.97,
+   -38.5
+  ],
+  "santiago": [
+   -33.45,
+   -70.67
+  ],
+  "santos": [
+   -23.96,
+   -46.33
+  ],
+  "sao francisco": [
+   37.77,
+   -122.42
+  ],
+  "sao luis": [
+   -2.53,
+   -44.3
+  ],
+  "sao paulo": [
+   -23.55,
+   -46.63
+  ],
+  "seattle": [
+   47.61,
+   -122.33
+  ],
+  "seul": [
+   37.57,
+   126.98
+  ],
+  "sevilha": [
+   37.39,
+   -5.98
+  ],
+  "singapura": [
+   1.35,
+   103.82
+  ],
+  "sorocaba": [
+   -23.5,
+   -47.46
+  ],
+  "sydney": [
+   -33.87,
+   151.21
+  ],
+  "taipe": [
+   25.03,
+   121.57
+  ],
+  "tel aviv": [
+   32.09,
+   34.78
+  ],
+  "teresina": [
+   -5.09,
+   -42.8
+  ],
+  "toquio": [
+   35.68,
+   139.69
+  ],
+  "toronto": [
+   43.65,
+   -79.38
+  ],
+  "uberlandia": [
+   -18.92,
+   -48.28
+  ],
+  "valencia": [
+   39.47,
+   -0.38
+  ],
+  "vancouver": [
+   49.28,
+   -123.12
+  ],
+  "varsovia": [
+   52.23,
+   21.01
+  ],
+  "viena": [
+   48.21,
+   16.37
+  ],
+  "vitoria": [
+   -20.32,
+   -40.34
+  ],
+  "washington": [
+   38.91,
+   -77.04
+  ],
+  "xangai": [
+   31.23,
+   121.47
+  ],
+  "zurique": [
+   47.38,
+   8.54
+  ]
+ },
+ "apelidos": {
+  "accra": "acra",
+  "amsterdam": "amsterda",
+  "amsterdao": "amsterda",
+  "asuncion": "assuncao",
+  "athens": "atenas",
+  "beijing": "pequim",
+  "bengaluru": "bangalore",
+  "berlin": "berlim",
+  "bh": "belo horizonte",
+  "brussels": "bruxelas",
+  "bsb": "brasilia",
+  "cape town": "cidade do cabo",
+  "cidade do mexico": "cidade do mexico",
+  "cidade do panama": "panama",
+  "copenhagen": "copenhague",
+  "dc": "washington",
+  "delhi": "nova delhi",
+  "edinburgh": "edimburgo",
+  "floripa": "florianopolis",
+  "foz": "foz do iguacu",
+  "geneva": "genebra",
+  "helsinki": "helsinque",
+  "istanbul": "istambul",
+  "jakarta": "jacarta",
+  "johannesburg": "joanesburgo",
+  "lisbon": "lisboa",
+  "london": "londres",
+  "madrid": "madri",
+  "marraquexe": "marrakech",
+  "mexico city": "cidade do mexico",
+  "milan": "milao",
+  "montevideo": "montevideu",
+  "moscow": "moscou",
+  "munich": "munique",
+  "new delhi": "nova delhi",
+  "new york": "nova york",
+  "ny": "nova york",
+  "nyc": "nova york",
+  "panama city": "panama",
+  "poa": "porto alegre",
+  "prague": "praga",
+  "rio": "rio de janeiro",
+  "riyadh": "riade",
+  "rj": "rio de janeiro",
+  "rome": "roma",
+  "san francisco": "sao francisco",
+  "seoul": "seul",
+  "seville": "sevilha",
+  "shanghai": "xangai",
+  "singapore": "singapura",
+  "sp": "sao paulo",
+  "stockholm": "estocolmo",
+  "taipei": "taipe",
+  "tokyo": "toquio",
+  "vienna": "viena",
+  "warsaw": "varsovia",
+  "washington dc": "washington",
+  "zurich": "zurique"
+ }
+}

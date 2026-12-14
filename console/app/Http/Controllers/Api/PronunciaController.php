@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\GenModel;
 use App\Models\Profile;
 use App\Models\Pronuncia;
 use App\Models\Tenant;
+use App\Services\UsageService;
 use App\Support\EngineClient;
+use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use App\Support\TextoFalado;
 use App\Support\VelocidadeNarracao;
 use Illuminate\Http\JsonResponse;
@@ -18,14 +22,14 @@ use Illuminate\Http\Request;
  *   - prévia do texto que vai para a voz (números por extenso, siglas, avisos);
  *   - velocidade da narração por formato (curto/longo) por perfil.
  *
- * Nada aqui gasta crédito: é texto e configuração. A voz só é chamada na geração.
+ * Dicionário, prévia e velocidade são só texto/configuração (sem crédito). O teste A/B (testar-ab)
+ * CHAMA a voz de verdade: consome 1 unidade do bucket de áudio por rodada, como a narração avulsa.
  */
 class PronunciaController extends Controller
 {
     private function tenant(Request $r): Tenant
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -165,18 +169,35 @@ class PronunciaController extends Controller
             is_array($data['variantes'] ?? null) ? $data['variantes'] : [],
         );
 
-        $voiceId = trim((string) ($t->voice_id ?? ''));
         $lang = trim((string) ($data['lang'] ?? ($t->content_lang ?? 'pt-BR'))) ?: 'pt-BR';
+
+        // 💳 Cada variante é uma síntese paga: reserva ANTES (mesmo bucket 'audio' da narração avulsa)
+        // e estorna se nenhuma sair. Custo = a rodada inteira (todas as variantes).
+        $am = GenModel::active()->kind('audio')->forPlan($t->plan)->orderBy('sort_order')->first();
+        $aq = GenPayload::quality($am, null);
+        $aCost = GenPayload::custoNarracao($am, $aq, implode(' ', $variantes));
+        $usage = app(UsageService::class);
+        if (! $usage->tryConsume($t, 'audio', 1, $aCost)) {
+            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
+        }
+        $debito = $usage->ultimoDebito();
+
+        $voiceId = GenPayload::vozParaModelo($am, trim((string) ($t->voice_id ?? '')), $lang, (string) ($t->heygen_voice_id ?? ''));
+        $extra = $am ? ['ttsModel' => $am->provider_model_id] : [];
+        if (! empty($aq['extra']['output_format'])) {
+            $extra['ttsFormat'] = (string) $aq['extra']['output_format'];
+        }
         $engine = EngineClient::make(25);
 
         $opcoes = [];
         foreach ($variantes as $var) {
             try {
-                $res = $engine->post('/v1/tts', [
+                $res = $engine->post('/v1/tts', array_merge([
                     'text' => $var,
                     'voiceId' => $voiceId,
                     'lang' => $lang,
-                ]);
+                    'conferir' => false, // prévia de pronúncia: a grafia falada difere de propósito
+                ], $extra));
                 if ($res->successful() && is_string($res->json('url')) && $res->json('url') !== '') {
                     $opcoes[] = [
                         'fala' => $var,
@@ -196,6 +217,10 @@ class PronunciaController extends Controller
                     'erro' => 'Serviço de voz indisponível.',
                 ];
             }
+        }
+
+        if (! array_filter($opcoes, fn (array $o) => $o['audioUrl'] !== null)) {
+            $usage->refund($t, 'audio', 1, $aCost, $debito); // nada saiu → devolve a cota
         }
 
         return response()->json([

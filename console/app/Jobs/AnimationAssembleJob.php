@@ -42,6 +42,8 @@ class AnimationAssembleJob implements ShouldQueue
         public int $fxCount = 0,        // efeitos cobrados no dispatch (bucket 'effect') — estornados em falha
         public array $platforms = [],   // redes-alvo do item da galeria (publish seletivo)
         public string $styleTag = 'animacao', // tag do item na galeria: animacao|historia|quadrinhos
+        public ?int $debitoId = null,     // débito da montagem 'short' (UsageService::ultimoDebito no despacho)
+        public ?int $debitoEfeito = null, // débito dos efeitos 'effect' cobrados junto
     ) {
         $this->onQueue('animation'); // ver AnimationSceneJob: fan-out isolado do resto da fila
     }
@@ -140,9 +142,9 @@ class AnimationAssembleJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'short', 1, $this->shortCost);
+            $usage->refund($t, 'short', 1, $this->shortCost, $this->debitoId);
             if ($this->fxCount > 0) {
-                $usage->refund($t, 'effect', $this->fxCount); // efeitos cobrados junto da montagem
+                $usage->refund($t, 'effect', $this->fxCount, null, $this->debitoEfeito); // efeitos cobrados junto da montagem
             }
         }
     }

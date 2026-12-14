@@ -55,6 +55,10 @@ class PublishDraftJob implements ShouldQueue
                 'done' => is_array($escolhas['done'] ?? null) ? $escolhas['done'] : PublishService::feitos($d),
                 // As escolhas do envio ficam pra tela repetir numa nova tentativa.
                 'youtube_title' => (string) ($escolhas['youtube_title'] ?? ''),
+                // A tela que perdeu a resposta reconhece o desfecho DESTA tentativa por ele.
+                'attempt_id' => $escolhas['attempt_id'] ?? null,
+                // Pares (perfil + rede) originais da tentativa: a recuperação nunca recombina.
+                'pares' => $escolhas['pares'] ?? null,
             ],
         ]);
 
@@ -83,11 +87,21 @@ class PublishDraftJob implements ShouldQueue
         if ($d) {
             // A queda pode ter vindo no meio do lote: o que já foi ao ar (publish.done) fica.
             $feitos = PublishService::feitos($d);
+            $tentativa = is_array($d->publish) ? ($d->publish['attempt_id'] ?? null) : null;
+            // As escolhas do envio (redes e perfis) ficam: sem elas a tela não sabe o que recuperar.
+            $escolhas = is_array($d->publish) ? $d->publish : [];
             $d->update(['publish' => array_filter([
+                'attempt_id' => $tentativa,
                 'state' => 'failed',
                 'error' => $e->getMessage(),
                 'finished_at' => now()->toIso8601String(),
                 'done' => $feitos !== [] ? $feitos : null,
+                'platforms' => $escolhas['platforms'] ?? null,
+                'profile_ids' => $escolhas['profile_ids'] ?? null,
+                'profile_names' => $escolhas['profile_names'] ?? null,
+                // O par exato (perfil + rede) não se perde: sem ele a recuperação combinaria tudo.
+                'pares' => $escolhas['pares'] ?? null,
+                'destinos' => $escolhas['destinos'] ?? null,
             ], fn ($v) => $v !== null)]);
         }
     }

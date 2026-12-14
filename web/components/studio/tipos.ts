@@ -11,7 +11,7 @@ import { IMAGE_STYLES as STYLES } from "@/lib/imageStyles";
 // 📰 O card VOX morava aqui e virou ABA PRÓPRIA (hoje /video, estilo "vox" — components/video/VideoStudio.tsx) em
 // 2026-08-05: storyboard revisável, presets de roteiro/estilo/direção e montador de clipes.
 export type Research = { answer: string; brief: string; summary: string; results: { title: string; url: string; source?: string }[] };
-export type Media = { id: string; kind: string; url: string; style?: string; platforms?: string[]; scene?: number; composed?: boolean };
+export type Media = { id: string; kind: string; url: string; style?: string; platforms?: string[]; scene?: number; composed?: boolean; pendente?: string[] | null; aviso?: string | null };
 // v2: qualidade (resolução) com preço por duração (p5=5s, p10=10s), já com margem.
 export type VQuality = { key: string; label: string; p5: number | null; p10: number | null; p?: number | null };
 // `runs_on`/`origem` vêm do MESMO GenModelResource que as abas Imagem/Vídeo já liam (a Mídia
@@ -62,7 +62,7 @@ export const LANGS: [string, string][] = [["pt-BR", "Português (BR)"], ["en-US"
 export type SecaoMidia = "post" | "imagem" | "video" | "musica" | "carrossel" | "motion" | "cortes";
 
 // `gerar` restringe os botões da seção de imagem a uma peça só: Criar > Imagem tem as abas
-// Imagem, GIF, Logo e Carrossel (2026-12-07, pedido do Luciano) e cada aba mostra só o seu botão.
+// Imagem, GIF, Logo e Carrossel (2026-12-07, pedido do dono) e cada aba mostra só o seu botão.
 // Sem `gerar` (ex.: Mídia do post) aparecem os três, como antes.
 export type GerarPeca = "image" | "gif" | "logo";
 

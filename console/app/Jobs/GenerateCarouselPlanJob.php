@@ -7,6 +7,7 @@ use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
 use App\Support\EngineClient;
+use App\Support\Piloto\Aprendizados;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -45,11 +46,14 @@ class GenerateCarouselPlanJob implements ShouldQueue
         public array $payload,        // body do /v1/carousel (topic, slides, lang, brand, visual_brief…)
         public ?string $textModel = null, // modelo do seletor de texto (null = default do engine)
         public ?int $textCost = null,     // créditos cobrados no controller (estornados na falha)
+        public ?int $debitoId = null,     // débito individual do plano (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
     {
         $payload = $this->payload;
+        // 📝 Regras do canal (o que o dono ligou em "O que o piloto aprendeu").
+        $payload['rules'] = Aprendizados::paraOMotor($this->tenantId);
         if ($this->textModel) {
             $payload['gen_lines'] = ['text' => ['model' => $this->textModel]];
         }
@@ -99,7 +103,7 @@ class GenerateCarouselPlanJob implements ShouldQueue
     private function markFailed(UsageService $usage, string $msg): void
     {
         if ($t = Tenant::find($this->tenantId)) {
-            $usage->refund($t, 'text', 1, $this->textCost);
+            $usage->refund($t, 'text', 1, $this->textCost, $this->debitoId);
         }
         DB::transaction(function () use ($msg) {
             $d = Draft::lockForUpdate()->find($this->draftId);

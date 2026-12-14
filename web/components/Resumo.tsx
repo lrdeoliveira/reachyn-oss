@@ -29,13 +29,15 @@ export function Resumo() {
 
   useEffect(() => {
     const id = typeof window !== "undefined" ? localStorage.getItem(KEY) : null;
-    if (!id) { setLoaded(true); return; }
-    sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()).then((d) => {
-      if (d.ok) {
+    // Sem rascunho salvo, a cadeia resolve com null e marca "carregado" no mesmo lugar que a
+    // busca — nada de setState síncrono no efeito (revisão 6).
+    const busca = id ? sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()) : Promise.resolve(null);
+    busca.then((d) => {
+      if (d?.ok) {
         setDraftId(d.draft.id); setKeyword(d.draft.keyword || "");
         setReference(d.draft.research?.summary || d.draft.research?.answer || "");
         setHasSources(Array.isArray(d.draft.research?.results) && d.draft.research.results.length > 0);
-      } else localStorage.removeItem(KEY);
+      } else if (id) localStorage.removeItem(KEY);
       setLoaded(true);
     }).catch(() => setLoaded(true));
   }, []);

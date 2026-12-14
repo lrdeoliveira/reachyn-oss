@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/Toast";
 import { NET } from "@/components/NetworkPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
+import { emSeguida } from "@/lib/navegador";
 
 // Arquivo de publicações: o backend (GET /api/publications) devolve o snapshot permanente
 // do que foi ao ar, paginado (24/página) e filtrável por rede/status/busca. Multi-tenant:
@@ -82,7 +83,7 @@ export default function PublicacoesPage() {
     }
   }, []);
 
-  useEffect(() => { load(1, false, "", "", ""); }, [load]);
+  useEffect(() => { void emSeguida(() => load(1, false, "", "", "")); }, [load]);
 
   // filtros: rede/status recarregam na hora; busca com debounce de 400ms
   function applyNetwork(n: string) { const v = n === network ? "" : n; setNetwork(v); setSelected(new Set()); load(1, false, q, v, status); }

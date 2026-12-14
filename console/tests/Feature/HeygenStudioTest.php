@@ -152,6 +152,7 @@ class HeygenStudioTest extends TestCase
         Queue::fake();
         $cobrancas = [];
         $this->mock(UsageService::class, function ($m) use (&$cobrancas): void {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturnUsing(function ($tenant, $kind, $weight, $cost = null) use (&$cobrancas): bool {
                 $cobrancas[] = ['tenant_id' => $tenant->id, 'kind' => $kind, 'weight' => $weight, 'cost' => $cost];
 

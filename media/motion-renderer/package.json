@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test templates.test.mjs"
+    "test": "node --test templates.test.mjs cenas3d.test.mjs"
   },
   "dependencies": {
-    "puppeteer": "^24.0.0"
+    "puppeteer": "^24.0.0",
+    "three": "0.187.0"
   }
 }

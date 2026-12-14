@@ -8,6 +8,8 @@ import { defineConfig, devices } from "@playwright/test";
 // NEXT_PUBLIC_CONSOLE_URL="" — o web chama o console por caminho relativo, igual em produção
 // (mesma origem). E2E_DEV=1 troca por `next dev` (mais rápido para iterar, mais lento por rota).
 // Navegador: o Microsoft Edge instalado na máquina (channel "msedge"), sem baixar browser.
+// E2E_CANAL troca o canal (o CI na VPS usa "chrome": a montagem no navegador codifica H.264 por
+// WebCodecs, e o Chromium de código aberto não traz o codificador, só o Chrome e o Edge).
 // E2E_CHROMIUM=1 usa o Chromium do Playwright (exige `npx playwright install chromium`).
 const PORTA = Number(process.env.E2E_PORT ?? 3997);
 const BASE = `http://localhost:${PORTA}`;
@@ -29,7 +31,7 @@ export default defineConfig({
     baseURL: BASE,
     ...devices["Desktop Chrome"],
     viewport: { width: 1366, height: 768 },
-    channel: process.env.E2E_CHROMIUM === "1" ? undefined : "msedge",
+    channel: process.env.E2E_CANAL || (process.env.E2E_CHROMIUM === "1" ? undefined : "msedge"),
     locale: "pt-BR",
     timezoneId: "America/Sao_Paulo",
     // Sem service worker: o page.route precisa enxergar todo pedido.

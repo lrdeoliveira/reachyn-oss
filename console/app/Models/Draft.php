@@ -7,6 +7,7 @@ use Database\Factories\DraftFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -259,5 +260,62 @@ class Draft extends Model
             'video', 'audio' => self::probeMeta($url),
             default => [],
         };
+    }
+
+    /**
+     * Muda o rascunho a partir da versão ATUAL, relida com trava (varredura de 2026-12-13).
+     *
+     * Os campos JSON (`media`, `texts`, `story`, `film`, `carousel`, `research`) são regravados
+     * inteiros. Ler, esperar uma chamada lenta e gravar a cópia lida apagava o que um job ou outra
+     * aba gravou nesse meio-tempo. Aqui `$fn` recebe o rascunho relido sob trava e devolve só o
+     * que muda (array para `update`), ou null para não gravar nada.
+     *
+     * Sem tenant scope: quem chama já conferiu que o rascunho é da marca. Devolve o rascunho
+     * atualizado (ou null se ele sumiu).
+     *
+     * @param  callable(Draft): (array<string, mixed>|null)  $fn
+     */
+    public static function mudar(int $id, callable $fn): ?self
+    {
+        return DB::transaction(function () use ($id, $fn) {
+            $d = self::withoutGlobalScopes()->lockForUpdate()->find($id);
+            if (! $d) {
+                return null;
+            }
+            $upd = $fn($d);
+            if (is_array($upd) && $upd !== []) {
+                $d->update($upd);
+            }
+
+            return $d;
+        });
+    }
+
+    /**
+     * Grava textos de rede (e o metadado de cada um) sobre os textos ATUAIS. Só as redes
+     * passadas mudam; as outras ficam como estão no banco. Devolve o rascunho gravado.
+     *
+     * @param  array<string, string>  $textos
+     * @param  array<string, mixed>  $meta
+     * @param  array<string, mixed>  $extra  outros campos do mesmo update
+     */
+    public static function gravarTextos(int $id, array $textos, array $meta = [], array $extra = []): ?self
+    {
+        return self::mudar($id, function (self $x) use ($textos, $meta, $extra) {
+            $upd = ['texts' => array_merge($x->texts ?? [], $textos)];
+            if ($meta !== []) {
+                $upd['texts_meta'] = array_merge($x->texts_meta ?? [], $meta);
+            }
+
+            return $upd + $extra;
+        });
+    }
+
+    /** Acrescenta itens à galeria do rascunho sobre a versão atual. Devolve a galeria gravada. */
+    public static function anexarMidia(int $id, array ...$itens): array
+    {
+        $d = self::mudar($id, fn (self $x) => ['media' => array_merge($x->media ?? [], $itens)]);
+
+        return $d?->media ?? $itens;
     }
 }

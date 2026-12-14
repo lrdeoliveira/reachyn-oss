@@ -108,14 +108,17 @@ export function EscaletaPanel() {
   // Troca de história → recarrega o texto do roteiro daquela (sem isso o campo mostrava o texto
   // da anterior e um salvar acidental sobrescreveria a história errada).
   // O diagnóstico sai junto: crítica da história A pendurada na história B é pior que nenhuma.
-  useEffect(() => {
+  // (Comparado na renderização, sem efeito: o `undefined` inicial garante a 1ª aplicação.)
+  const [selVisto, setSelVisto] = useState<{ id: number | undefined } | null>(null);
+  if (selVisto === null || selVisto.id !== sel?.id) {
+    setSelVisto({ id: sel?.id });
     setArgumento(sel?.argumento ?? "");
     setDiag(null);
     // Padrão visual segue a história: sem isto, trocar de projeto mantinha na tela a escolha do
     // anterior e o próximo "Criar elenco" gerava tudo no estilo do filme errado.
     setEstilo(sel?.image_style || "realista");
     setModelo((cur) => sel?.image_model || cur);
-  }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   // Grava a escolha no projeto (PATCH leve — não recarrega as cenas).
   async function salvarPadraoVisual(patch: { image_model?: string; image_style?: string }) {
@@ -305,7 +308,7 @@ export function EscaletaPanel() {
     const atual = carregar();
     if (atual.nodes.length && !(await confirmar(`O canvas já tem ${atual.nodes.length} cena(s). Substituir pelo roteiro "${sel.name}"?`, { perigo: true, confirmar: "Substituir" }))) return;
     salvarAgora(daEscaleta(sel.name, sel.scenes, scenarios, characters, elements));
-    window.location.href = "/video?modo=filme&etapa=montar&painel=canvas";
+    window.location.href = new URL("/video?modo=filme&etapa=montar&painel=canvas", window.location.origin).href;
   }
 
   // Baixa um arquivo gerado pela API (a resposta já vem com o nome no Content-Disposition, mas o

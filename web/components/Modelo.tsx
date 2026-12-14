@@ -10,8 +10,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { sfetch } from "@/lib/api";
+import { gravarArmazenado, useArmazenado } from "@/lib/navegador";
 import { daMaquina, useMaquina } from "@/lib/maquina";
-import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
+import { nomeModelo, rotuloModelo } from "@/lib/motor";
 import { gruposDeModelo } from "@/lib/gruposModelo";
 import { emOrdem } from "@/lib/ordem";
 import { padraoVideoCatalogo } from "@/lib/premium";
@@ -63,7 +64,7 @@ export function modeloEscolhido(kind: KindModelo, comRef?: boolean): string {
 export const EVENTO_MODELO = "reachyn:modelo";
 
 function guardar(kind: KindModelo, comRef: boolean | undefined, slug: string) {
-  try { window.localStorage.setItem(chave(kind, comRef), slug); } catch { /* sem storage: vale só agora */ }
+  gravarArmazenado(chave(kind, comRef), slug); // avisa também quem lê a chave por useArmazenado
   try { window.dispatchEvent(new CustomEvent(EVENTO_MODELO, { detail: { kind, comRef: !!comRef, slug } })); } catch { /* sem window */ }
 }
 
@@ -95,21 +96,25 @@ export function Modelo({ kind, value, onChange, comRef, label, title, style, fil
   disabled?: boolean;
 }) {
   const { ligadas, ligadasChave } = useMaquina();
-  const [todos, setTodos] = useState<ModeloInfo[]>([]);
-  const [status, setStatus] = useState<"carregando" | "pronto" | "erro">("carregando");
   const [tentativa, setTentativa] = useState(0);
-  const [proprio, setProprio] = useState("");
+  // Resposta do catálogo marcada com o pedido que a gerou: pedido novo (outro tipo, máquinas ou
+  // nova tentativa) = "carregando" até chegar a resposta dele, sem setState dentro do efeito.
+  const pedido = `${kind}|${ligadasChave}|${tentativa}`;
+  const [resposta, setResposta] = useState<{ pedido: string; todos: ModeloInfo[]; erro: boolean } | null>(null);
+  const todos = useMemo(() => resposta?.todos ?? [], [resposta]);
+  const status: "carregando" | "pronto" | "erro" = resposta?.pedido !== pedido ? "carregando" : resposta.erro ? "erro" : "pronto";
+  // Sem dono (não controlado), a escolha mora no navegador: a mesma chave que modeloEscolhido lê.
+  const [salvo] = useArmazenado(chave(kind, comRef));
   const controlado = onChange !== undefined;
-  const atual = controlado ? value ?? "" : proprio;
+  const atual = controlado ? value ?? "" : salvo ?? "";
 
   useEffect(() => {
     let vivo = true;
-    setStatus("carregando");
     catalogo(kind, ligadasChave)
-      .then((l) => { if (vivo) { setTodos(l); setStatus("pronto"); } })
-      .catch(() => { if (vivo) { setTodos([]); setStatus("erro"); } });
+      .then((l) => { if (vivo) setResposta({ pedido, todos: l, erro: false }); })
+      .catch(() => { if (vivo) setResposta({ pedido, todos: [], erro: true }); });
     return () => { vivo = false; };
-  }, [kind, ligadasChave, tentativa]);
+  }, [kind, ligadasChave, pedido]);
 
   function tentarDeNovo() {
     limparCacheCatalogo(kind);
@@ -131,12 +136,12 @@ export function Modelo({ kind, value, onChange, comRef, label, title, style, fil
     const escolha = lista.some((m) => m.slug === lembrado) ? lembrado : padrao(kind, lista)?.slug ?? "";
     if (escolha === atual) return;
     if (controlado) onChange!(escolha);
-    else { setProprio(escolha); guardar(kind, comRef, escolha); }
+    else guardar(kind, comRef, escolha);
   }, [lista, atual, controlado, onChange, kind, comRef]);
 
   function trocar(slug: string) {
     guardar(kind, comRef, slug);
-    if (controlado) onChange!(slug); else setProprio(slug);
+    if (controlado) onChange!(slug);
   }
 
   const escolhido = lista.find((m) => m.slug === atual);

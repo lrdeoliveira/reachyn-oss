@@ -12,7 +12,7 @@
 // duplicado. A estrutura (cabeçalho → mídia → texto → rodapé) é replicada de propósito, porque os
 // campos são outros: aqui manda a FRASE FALADA, com o contador de caracteres da régua de locução.
 
-import { Check, Clapperboard, Download, Image as ImageIcon, Loader2, Undo2 } from "lucide-react";
+import { BarChart3, Check, Clapperboard, Download, Image as ImageIcon, Loader2, Undo2 } from "lucide-react";
 import { cartaoBadge, cartaoBox, cartaoField, CARTAO_MIDIA_H } from "@/components/roteiro/cartaoCena";
 
 /** Mesmo shape do beat da VideoStudio (a fonte é ela — aqui só se lê e edita). */
@@ -26,6 +26,9 @@ export type VoxBeat = {
   // como ela TERMINA; o clipe é o movimento entre os dois. `frame_encadeado` = o início é o final da
   // cena anterior (continuidade), não uma imagem gerada à parte.
   image_prompt_fim?: string; frame_fim_url?: string; frame_encadeado?: boolean;
+  // 🧊 CARD ANIMADO (fora do Vox): o roteiro marcou esta cena como dado desenhado ("grafico3d: ...",
+  // "globo: A > B", "vidro: ..."). Sem quadro e sem aprovação: o clipe é o card, nas cores do canal.
+  motion_dsl?: string;
 };
 
 const lblMini: React.CSSProperties = { fontSize: 10, color: "var(--muted)" };
@@ -36,7 +39,7 @@ const rotuloQuadro: React.CSSProperties = {
 };
 
 export function SceneCard({
-  beat, index, intervalo, maxChars, tamanho, travado, vox, encadeia = false, motorUsaFim = true, onEditar, onQuadro, onAprovar, onAnimar,
+  beat, index, intervalo, maxChars, tamanho, travado, vox, encadeia = false, motorUsaFim = true, direto = false, onEditar, onQuadro, onAprovar, onAnimar,
 }: {
   beat: VoxBeat;
   index: number;
@@ -53,6 +56,8 @@ export function SceneCard({
   encadeia?: boolean;
   /** O motor de vídeo escolhido termina o clipe no quadro final? Falso = anima só do início (avisa no cartão). */
   motorUsaFim?: boolean;
+  /** 🎭 "Direto do personagem": sem quadro, o clipe sai das imagens do personagem — anima sem aprovar. */
+  direto?: boolean;
   onEditar: (campo: keyof VoxBeat, valor: string) => void;
   /** 1) gera (ou regera) o quadro  2) aprova/desfaz a aprovação  3) anima o quadro aprovado. */
   onQuadro: () => void;
@@ -69,13 +74,15 @@ export function SceneCard({
   const temQuadro = !!beat.frame_url;
   const temPar = temQuadro && !!beat.frame_fim_url;
   const aprovado = temQuadro && !!beat.frame_ok;
+  const semQuadro = direto && !temQuadro;
+  const card = !vox && !!(beat.motion_dsl ?? "").trim();
   // O botão do PRÓXIMO passo da cena fica em destaque: gerar o quadro → aprovar → animar. Com o
   // clipe pronto nada se destaca (a cena está feita; refazer é escolha, não o caminho).
-  const proximo: "quadro" | "aprovar" | "animar" | "" = !temQuadro ? "quadro" : !aprovado ? "aprovar" : !beat.clip_url ? "animar" : "";
+  const proximo: "quadro" | "aprovar" | "animar" | "" = card ? (beat.clip_url ? "" : "animar") : semQuadro ? (beat.clip_url ? "" : "animar") : !temQuadro ? "quadro" : !aprovado ? "aprovar" : !beat.clip_url ? "animar" : "";
   const status = gerando ? "clip" : beat.clip_url ? "done" : "idle";
   const statusLabel = gerando
-    ? (geraQuadro ? "gerando quadro…" : "animando…")
-    : beat.clip_url ? "pronta" : aprovado ? (par ? "quadros aprovados" : "quadro aprovado") : temQuadro ? (par && !temPar ? "falta o quadro final" : par ? "quadros a aprovar" : "quadro a aprovar") : "rascunho";
+    ? (geraQuadro ? "gerando quadro…" : card ? "renderizando card…" : "animando…")
+    : beat.clip_url ? "pronta" : card ? "card a gerar" : aprovado ? (par ? "quadros aprovados" : "quadro aprovado") : temQuadro ? (par && !temPar ? "falta o quadro final" : par ? "quadros a aprovar" : "quadro a aprovar") : semQuadro ? "direto do personagem" : "rascunho";
 
   return (
     <div style={{ ...cartaoBox, display: "flex", flexDirection: "column" }}>
@@ -94,7 +101,6 @@ export function SceneCard({
         ) : temQuadro ? (
           <div style={{ display: "flex", gap: 2, width: "100%", height: "100%" }}>
             <div style={{ position: "relative", flex: 1, minWidth: 0, height: "100%" }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={beat.frame_url} alt={par ? `Quadro inicial da cena ${index + 1}` : `Quadro da cena ${index + 1}`}
                 style={{ width: "100%", height: "100%", objectFit: "contain", background: "var(--bg)", outline: aprovado ? "2px solid var(--green)" : "none", outlineOffset: -2 }} />
               {par && <span style={rotuloQuadro} title={beat.frame_encadeado ? "O início é o quadro final da cena anterior." : undefined}>{beat.frame_encadeado ? "Início · continua da cena anterior" : "Início"}</span>}
@@ -102,7 +108,6 @@ export function SceneCard({
             {/* Quadro FINAL do par: como a cena termina; o clipe vai do início até aqui. */}
             {beat.frame_fim_url && (
               <div style={{ position: "relative", flex: 1, minWidth: 0, height: "100%" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={beat.frame_fim_url} alt={`Quadro final da cena ${index + 1}`}
                   style={{ width: "100%", height: "100%", objectFit: "contain", background: "var(--bg)", outline: aprovado ? "2px solid var(--green)" : "none", outlineOffset: -2 }} />
                 <span style={rotuloQuadro}>Fim</span>
@@ -110,11 +115,14 @@ export function SceneCard({
             )}
             {/* 2ª arte (Vox): narra a 2ª metade da frase; é aprovada junto com o quadro. */}
             {beat.frame_b_url && (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={beat.frame_b_url} alt={`2ª arte da cena ${index + 1}`} title="2ª arte: entra na 2ª metade da frase"
                 style={{ flex: 1, minWidth: 0, height: "100%", objectFit: "contain", background: "var(--bg)", outline: aprovado ? "2px solid var(--green)" : "none", outlineOffset: -2 }} />
             )}
           </div>
+        ) : card ? (
+          <span style={{ color: "var(--muted)", fontSize: 11, padding: 12, textAlign: "center" }}>
+            {gerando ? "" : <><BarChart3 size={18} style={{ display: "block", margin: "0 auto 4px" }} />Card animado: {beat.motion_dsl}</>}
+          </span>
         ) : (
           <span style={{ color: "var(--muted)", fontSize: 11 }}>{gerando ? "" : "sem quadro — gere o quadro primeiro"}</span>
         )}
@@ -143,6 +151,14 @@ export function SceneCard({
           title={`A frase é FALADA na cena. Acima de ${maxChars} caracteres não cabe e o áudio é cortado no meio.`}>
           {tamanho}/{maxChars}{estourou ? " · não cabe na cena" : ""}
         </span>
+        {card && (
+          <label style={{ display: "grid", gap: 2 }}>
+            <span style={lblMini}>Card animado (apague para virar cena filmada)</span>
+            <input value={beat.motion_dsl ?? ""} onChange={(e) => onEditar("motion_dsl", e.target.value)}
+              placeholder="grafico3d: 2023 12, 2024 30 · globo: São Paulo > Lisboa · vidro: Tese | complemento"
+              style={{ ...cartaoField, color: "var(--muted)" }} />
+          </label>
+        )}
         <details>
           <summary style={{ ...lblMini, cursor: "pointer" }}>{vox ? "ilustrações deste capítulo (2)" : par ? "quadros desta cena (início → fim)" : "imagem desta cena"}</summary>
           {continua ? (
@@ -170,6 +186,13 @@ export function SceneCard({
           "animar" só liga com o quadro aprovado (checkpoint obrigatório: o quadro custa pouco, o
           clipe custa caro). */}
       <div style={{ display: "flex", gap: 6, padding: 10, paddingTop: 0, marginTop: "auto", flexWrap: "wrap" }}>
+        {card ? (
+          <button type="button" className={proximo === "animar" ? "btn ok xs" : "btn edit xs"} style={{ flex: 2 }}
+            disabled={travado || gerando} onClick={onAnimar}
+            title="Renderiza o card desta cena nas cores do canal. Não usa IA de vídeo e não gasta crédito.">
+            <BarChart3 size={13} /> {gerando ? "Renderizando…" : beat.clip_url ? "Refazer card" : "Gerar card"}
+          </button>
+        ) : (<>
         <button type="button" className={proximo === "quadro" ? "btn ok xs" : "btn edit xs"} style={{ flex: 1 }}
           disabled={travado || gerando} onClick={onQuadro}
           title={par
@@ -185,12 +208,15 @@ export function SceneCard({
           </button>
         )}
         <button type="button" className={proximo === "animar" ? "btn ok xs" : "btn edit xs"} style={{ flex: 1 }}
-          disabled={travado || gerando || !aprovado} onClick={onAnimar}
-          title={!aprovado
+          disabled={travado || gerando || (!aprovado && !semQuadro)} onClick={onAnimar}
+          title={semQuadro
+            ? "Gera o clipe direto das imagens do personagem, sem o quadro (1 clipe)."
+            : !aprovado
             ? (par ? "Aprove os quadros antes de animar." : "Aprove o quadro antes de animar.")
             : beat.clip_url ? "Refaz SÓ o clipe desta cena, a partir do quadro aprovado." : "Anima o quadro aprovado (1 clipe)."}>
           <Clapperboard size={13} /> {gerando && !geraQuadro ? "Animando…" : beat.clip_url ? "Reanimar" : "Animar"}
         </button>
+        </>)}
         {/* EXPORTAR = baixar o clipe desta cena (pra edição externa). */}
         {beat.clip_url ? (
           <a href={beat.clip_url} target="_blank" rel="noreferrer" download

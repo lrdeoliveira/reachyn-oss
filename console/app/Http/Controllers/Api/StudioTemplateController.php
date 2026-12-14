@@ -9,6 +9,7 @@ use App\Models\CreationTemplate;
 use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\AnimationFlow;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -242,8 +243,7 @@ class StudioTemplateController extends Controller
 
     private function tenant(Request $r): Tenant
     {
-        $t = $r->user()?->tenant;
-        abort_unless($t !== null, 404);
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }

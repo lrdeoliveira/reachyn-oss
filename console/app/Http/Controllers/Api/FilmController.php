@@ -19,7 +19,10 @@ use App\Services\UsageService;
 use App\Support\BoardImage;
 use App\Support\EngineClient;
 use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use App\Support\Networks;
+use App\Support\Piloto\Aprendizados;
+use App\Support\VolumeDaTrilha;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -58,8 +61,7 @@ class FilmController extends Controller implements HasMiddleware
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -181,6 +183,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         GenerateFilmPlanJob::dispatch($d->id, $t->id, [
             'brief' => $brief,
             'style' => $style,
@@ -190,7 +193,7 @@ class FilmController extends Controller implements HasMiddleware
             'clipDuration' => $clipDur,
             'beats' => $beats,
             'gen_lines' => $this->textGenLines($tm), // modelo do seletor de texto
-        ], $tm?->cost_credits);
+        ], $tm?->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Plano de filmagem em geração — os trechos aparecem em instantes.']);
     }
@@ -251,6 +254,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $payload = ['prompt' => $prompt, 'aspect' => $film['aspect'] ?? '16:9', 'style' => (string) ($film['style'] ?? 'realista')];
         if ($refs !== []) {
             $payload['imageUrls'] = $refs;
@@ -270,7 +274,7 @@ class FilmController extends Controller implements HasMiddleware
             $payload['palette'] = $pal;
         }
         $payload = array_merge($payload, GenPayload::imagePayloadBase($imgGm, $q));
-        GenerateFilmKeyframeJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost);
+        GenerateFilmKeyframeJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'message' => 'Keyframe em geração.']);
     }
@@ -652,6 +656,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         // Canvas do board = a FOLHA calculada, não o aspecto do filme. O que precisa sair no
         // aspecto do filme é a CÉLULA (é ela que vira keyframe e alimenta o i2v), e a célula só
         // bate quando folha = filme × (cols/rows) — ver boardLayout. Forçar a folha no aspecto do
@@ -668,13 +673,11 @@ class FilmController extends Controller implements HasMiddleware
         }
         $payload = array_merge($payload, GenPayload::imagePayloadBase($imgGm, $q));
         // Persiste os ajustes do board (o Filme rápido lê board_mode/board_url pra ler o board).
-        $film['board_mode'] = true;
-        $film['board_type'] = $type;
-        $film['board_cols'] = $cols;
-        $film['board_rows'] = $rows;
-        $d->update(['film' => $film]);
+        // Só as chaves do board, sobre o filme atual (jobs de quadro e clipe gravam nele).
+        $board = ['board_mode' => true, 'board_type' => $type, 'board_cols' => $cols, 'board_rows' => $rows];
+        Draft::mudar($d->id, fn (Draft $x) => ['film' => $board + (is_array($x->film) ? $x->film : [])]);
 
-        GenerateFilmBoardJob::dispatch($d->id, $t->id, $payload, $weight, $cost);
+        GenerateFilmBoardJob::dispatch($d->id, $t->id, $payload, $weight, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Storyboard em geração — um único board com todos os painéis.']);
     }
@@ -821,6 +824,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         // Dois níveis de conserto: o PONTUAL congela a composição (perfeito pra "faltou o
         // capacete"); o RECOMPOR libera posições/ângulo/enquadramento — sem ele, pedir mudança
         // de encenação ("os carros de frente um pro outro") não fazia NADA, porque o próprio
@@ -842,7 +846,7 @@ class FilmController extends Controller implements HasMiddleware
             'anchorIdentity' => true,
             'style' => (string) ($film['style'] ?? 'realista'),
         ], GenPayload::imagePayloadBase($imgGm, $q));
-        GenerateFilmBoardPanelJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost);
+        GenerateFilmBoardPanelJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'message' => 'Conserto do painel em andamento — o board atualiza sozinho.']);
     }
@@ -874,6 +878,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoTexto = $this->usage->ultimoDebito();
         $res = $this->engine()->timeout(180)->post('/v1/scriptparse', [
             'script' => mb_substr($script, 0, 4000),
             'style' => (string) ($film['style'] ?? 'realista'),
@@ -882,7 +887,7 @@ class FilmController extends Controller implements HasMiddleware
             'gen_lines' => $this->textGenLines($tm),
         ]);
         if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debitoTexto);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível extrair os elementos agora.'], 502);
         }
@@ -905,12 +910,18 @@ class FilmController extends Controller implements HasMiddleware
             }
         }
         if ($out === []) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debitoTexto);
 
             return response()->json(['ok' => false, 'error' => 'Não identifiquei elementos claros — descreva melhor o filme.'], 422);
         }
-        $film['elements'] = $out;
-        $d->update(['film' => $film]);
+        // Sobre o filme atual: a leitura do roteiro leva até 3 min e os jobs de quadro e clipe
+        // gravam no mesmo `film` nesse tempo. Só os elementos são trocados.
+        Draft::mudar($d->id, function (Draft $x) use ($out) {
+            $film = is_array($x->film) ? $x->film : [];
+            $film['elements'] = $out;
+
+            return ['film' => $film];
+        });
 
         return response()->json(['ok' => true, 'elements' => $out]);
     }
@@ -933,11 +944,19 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $payload = $this->elementImagePayload($film, (array) $els[$i], $imgGm, $q);
-        $els[$i]['status'] = 'generating';
-        $film['elements'] = $els;
-        $d->update(['film' => $film]);
-        GenerateFilmElementJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost);
+        // Marca só este elemento, sobre o filme atual (outros elementos podem estar terminando).
+        Draft::mudar($d->id, function (Draft $x) use ($i) {
+            $film = is_array($x->film) ? $x->film : [];
+            if (! isset($film['elements'][$i])) {
+                return null;
+            }
+            $film['elements'][$i]['status'] = 'generating';
+
+            return ['film' => $film];
+        });
+        GenerateFilmElementJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'index' => $i]);
     }
@@ -947,30 +966,43 @@ class FilmController extends Controller implements HasMiddleware
     {
         $t = $this->tenant($r);
         $d = $this->draft($r, $r->input('draftId'));
-        $film = is_array($d->film) ? $d->film : [];
-        $els = array_values((array) ($film['elements'] ?? []));
         $imgGm = GenModel::referenceImageModel($t->plan);
         $q = $this->quality($imgGm, (string) $r->input('quality'));
         $cost = ($q['p'] ?? null) ?? $imgGm?->cost_credits;
         $weight = $this->usage->weightFor('image');
-        $n = 0;
-        foreach ($els as $i => $el) {
-            if (trim((string) ($el['ref_url'] ?? '')) !== '' || ($el['status'] ?? '') === 'generating') {
-                continue;
+        // Escolhe e marca os elementos sobre o filme ATUAL, com trava; os jobs só saem depois de
+        // gravado. Antes, o filme lido no início era regravado depois de disparar os jobs: um job
+        // rápido que já tivesse terminado voltava a "gerando" e a referência dele sumia.
+        $fila = [];
+        $debitoDoElemento = []; // índice do elemento => id do débito individual dele
+        Draft::mudar($d->id, function (Draft $x) use (&$fila, &$debitoDoElemento, $t, $imgGm, $q, $cost, $weight) {
+            $film = is_array($x->film) ? $x->film : [];
+            $els = array_values((array) ($film['elements'] ?? []));
+            foreach ($els as $i => $el) {
+                if (trim((string) ($el['ref_url'] ?? '')) !== '' || ($el['status'] ?? '') === 'generating') {
+                    continue;
+                }
+                if (trim((string) ($el['visual_prompt'] ?? '')) === '') {
+                    continue;
+                }
+                if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
+                    break;
+                }
+                $debitoDoElemento[$i] = $this->usage->ultimoDebito();
+                $fila[$i] = $this->elementImagePayload($film, (array) $el, $imgGm, $q);
+                $els[$i]['status'] = 'generating';
             }
-            if (trim((string) ($el['visual_prompt'] ?? '')) === '') {
-                continue;
+            if ($fila === []) {
+                return null;
             }
-            if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
-                break;
-            }
-            $payload = $this->elementImagePayload($film, (array) $el, $imgGm, $q);
-            $els[$i]['status'] = 'generating';
-            GenerateFilmElementJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost);
-            $n++;
+            $film['elements'] = $els;
+
+            return ['film' => $film];
+        });
+        foreach ($fila as $i => $payload) {
+            GenerateFilmElementJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost, debitoId: $debitoDoElemento[$i] ?? null);
         }
-        $film['elements'] = $els;
-        $d->update(['film' => $film]);
+        $n = count($fila);
 
         return response()->json(['ok' => true, 'dispatched' => $n]);
     }
@@ -1257,6 +1289,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'video', 1, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $payload = [
             'prompt' => (string) ($beats[$i]['move_prompt'] ?? ''),
             'imageUrl' => $start,
@@ -1290,7 +1323,7 @@ class FilmController extends Controller implements HasMiddleware
             );
             $payload['prompt'] = trim((string) $payload['prompt']).' The shot features @hero — keep @hero exact identity, colors and proportions.';
         }
-        GenerateFilmClipJob::dispatch($d->id, $t->id, $i, $payload, $cost);
+        GenerateFilmClipJob::dispatch($d->id, $t->id, $i, $payload, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'message' => 'Trecho em geração — aparece em alguns minutos.']);
     }
@@ -1471,6 +1504,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'video', 1, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         // Duração TOTAL desejada (doc: 3-15s) — ~3s por corte, capada no teto do modo.
         $totalSeconds = max(3, min(15, count($shots) * 3));
         $payload = [
@@ -1504,7 +1538,7 @@ class FilmController extends Controller implements HasMiddleware
             // 500/corte (o engine re-clampa), senão a nota de identidade seria a parte cortada.
             $payload['shots'] = array_map(fn ($s) => trim(mb_substr($s, 0, 440).' Keep @hero exact identity, colors and proportions.'), $payload['shots']);
         }
-        GenerateFilmQuickJob::dispatch($d->id, $t->id, $payload, $cost);
+        GenerateFilmQuickJob::dispatch($d->id, $t->id, $payload, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Filme rápido em geração — uma única tacada, aparece em alguns minutos.']);
     }
@@ -1607,6 +1641,7 @@ class FilmController extends Controller implements HasMiddleware
                     ? "Limite de vídeos atingido — {$dispatched} bloco(s) entraram, os demais não."
                     : 'Limite de vídeos do plano atingido.'], 402);
             }
+            $debitoJob = $this->usage->ultimoDebito();
             $shots = [];
             foreach (array_slice($beats, $from, $to - $from + 1) as $b) {
                 $shots[] = mb_substr(trim((string) ($b['move_prompt'] ?? '') ?: (string) ($b['frame_prompt'] ?? '')), 0, 500);
@@ -1636,7 +1671,7 @@ class FilmController extends Controller implements HasMiddleware
                 $payload['shots'] = array_map(fn ($s) => trim(mb_substr($s, 0, 440).' Keep @hero exact identity, colors and proportions.'), $payload['shots']);
             }
             $blocks[$bi]['url'] = ''; // em geração — a UI mostra o bloco como pendente
-            GenerateFilmBlockJob::dispatch($d->id, $t->id, $bi, $payload, $cost);
+            GenerateFilmBlockJob::dispatch($d->id, $t->id, $bi, $payload, $cost, debitoId: $debitoJob);
             $dispatched++;
         }
         DB::transaction(function () use ($d, $blocks) {
@@ -1757,6 +1792,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoTexto = $this->usage->ultimoDebito();
         $res = $this->engine()->timeout(180)->post('/v1/filmsection', [
             'brief' => (string) ($film['brief'] ?? ''),
             'style' => (string) ($film['style'] ?? 'realista'),
@@ -1773,14 +1809,14 @@ class FilmController extends Controller implements HasMiddleware
             'gen_lines' => $this->textGenLines($tm),
         ]);
         if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debitoTexto);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível regenerar a seção agora.'], 502);
         }
         $values = array_map(fn ($v) => (string) $v, (array) $res->json('beat_values'));
         $field = self::PLAN_SECTIONS[$section];
         if ($field !== '' && count($values) < count($beats)) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debitoTexto);
 
             return response()->json(['ok' => false, 'error' => 'A seção voltou incompleta — tente de novo.'], 502);
         }
@@ -1938,8 +1974,9 @@ class FilmController extends Controller implements HasMiddleware
         $script = trim(implode("\n", array_filter(array_map(fn ($b) => trim((string) ($b['voiceover'] ?? '')), $beats))));
         $facts = trim($brief."\n\n".$script);
 
-        $texts = $d->texts ?? [];
-        $meta = $d->texts_meta ?? [];
+        // Só as redes geradas aqui; gravadas no fim sobre os textos atuais.
+        $texts = [];
+        $meta = [];
         $gerados = 0;    // redes que ganharam texto NESTA chamada
         $semSaldo = false;
         foreach ($platforms as $p) {
@@ -1950,15 +1987,16 @@ class FilmController extends Controller implements HasMiddleware
                 $semSaldo = true;
                 break; // sem saldo: mantém o que já gerou
             }
-            $res = $this->engine()->post('/v1/text', ['keyword' => $brief, 'brief' => $brief, 'facts' => $facts, 'platform' => $p, 'lang' => $lang, 'persona' => StudioController::textPersona($r, $t), 'gen_lines' => $this->textGenLines($tmTexts)]);
+            $debitoTexto = $this->usage->ultimoDebito();
+            $res = $this->engine()->post('/v1/text', ['rules' => Aprendizados::paraOMotor((int) $t->id), 'keyword' => $brief, 'brief' => $brief, 'facts' => $facts, 'platform' => $p, 'lang' => $lang, 'persona' => StudioController::textPersona($r, $t), 'gen_lines' => $this->textGenLines($tmTexts)]);
             if (! $res->successful()) {
-                $this->usage->refund($t, 'text', 1, $tmTexts?->cost_credits);
+                $this->usage->refund($t, 'text', 1, $tmTexts?->cost_credits, $debitoTexto);
 
                 continue; // tolerante: uma rede que falha não derruba as outras
             }
             $post = (string) $res->json('post');
             if (trim($post) === '') {
-                $this->usage->refund($t, 'text', 1, $tmTexts?->cost_credits); // texto vazio não é entrega
+                $this->usage->refund($t, 'text', 1, $tmTexts?->cost_credits, $debitoTexto); // texto vazio não é entrega
 
                 continue;
             }
@@ -1967,7 +2005,7 @@ class FilmController extends Controller implements HasMiddleware
             $meta[$p] = ['rank' => (float) $res->json('rank_summary'), 'grounding' => (float) $res->json('grounding'), 'flags' => $res->json('flags') ?? [], 'lang' => $lang];
             $gerados++;
         }
-        $d->update(['texts' => $texts, 'texts_meta' => $meta]);
+        $texts = (array) (Draft::gravarTextos($d->id, $texts, $meta)?->texts ?? $texts);
         StudioController::servirRedesNaMidiaFinal($d, $platforms); // rede com legenda tem de ter a mídia junto
 
         // Mesmo contrato do storyTexts: ok:true com ZERO texto mandava a tela pro Aprovar vazio
@@ -2007,10 +2045,11 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para este tipo de mídia.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $edit = GenPayload::editPrompt($prompt);
         $payload = ['prompt' => $edit, 'aspect' => $film['aspect'] ?? '16:9', 'style' => (string) ($film['style'] ?? 'realista'), 'imageUrls' => [$cur]];
         $payload = array_merge($payload, GenPayload::imagePayloadBase($imgGm, $q));
-        GenerateFilmKeyframeJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost);
+        GenerateFilmKeyframeJob::dispatch($d->id, $t->id, $i, $payload, $weight, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'index' => $i, 'message' => 'Ajuste do keyframe em andamento.']);
     }
@@ -2127,6 +2166,7 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         // 💳 Estúdio de Efeitos (B0 — tudo cobrado, bucket effect; estorno único no job):
         // transição 1/corte · filtro 2 · VFX 2/trecho · SFX 3/trecho · ambience 3.
         [$transPayload, $fxCount] = StudioController::transitionParams($r, max(0, count($clips) - 1));
@@ -2141,13 +2181,14 @@ class FilmController extends Controller implements HasMiddleware
             $vfx[] = in_array($vk[$i] ?? '', StudioController::VFX_KINDS, true) ? (string) $vk[$i] : '';
             $sfx[] = mb_substr(trim((string) ($sk[$i] ?? '')), 0, 200);
         }
-        $fxCount += ($grade !== 'natural' ? 2 : 0) + ($ambience !== '' ? 3 : 0)
-            + 2 * count(array_filter($vfx)) + 3 * count(array_filter($sfx));
+        $fxCount += ($grade !== 'natural' ? 2 : 0) + ($ambience !== '' ? StudioController::CUSTO_AMBIENCIA : 0)
+            + 2 * count(array_filter($vfx)) + StudioController::CUSTO_SFX * count(array_filter($sfx));
         if ($fxCount > 0 && ! $this->usage->tryConsume($t, 'effect', $fxCount)) {
-            $this->usage->refund($t, 'short', 1);
+            $this->usage->refund($t, 'short', 1, null, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Créditos insuficientes para os efeitos ('.$fxCount.').'], 402);
         }
+        $debitoFx = $fxCount > 0 ? $this->usage->ultimoDebito() : null;
         $platforms = Networks::only($r->input('platforms', []));
         // Endcard (cartela final ~2s, imagem já composta logo+CTA): anti-SSRF, só nosso storage.
         $endcardUrl = (string) $r->input('endcardUrl', '');
@@ -2157,6 +2198,7 @@ class FilmController extends Controller implements HasMiddleware
         $payload = [
             'clipUrls' => $clips,
             'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
+            'musicVolume' => VolumeDaTrilha::valor($r),
             'musicPrompt' => mb_substr((string) $r->input('musicPrompt', ''), 0, 300),
             'aspect' => (string) ($film['aspect'] ?? '16:9'),
             // Acabamento (F2): grade+intensidade/grain/letterbox/endcard — todos opcionais.
@@ -2187,7 +2229,10 @@ class FilmController extends Controller implements HasMiddleware
                 fn ($b) => trim((string) ($b['voiceover'] ?? '')), (array) ($film['beats'] ?? [])
             ))));
             if ($script === '') {
-                $this->usage->refund($t, 'short', 1);
+                $this->usage->refund($t, 'short', 1, null, $debito);
+                if ($fxCount > 0) {
+                    $this->usage->refund($t, 'effect', $fxCount, null, $debitoFx);
+                }
 
                 return response()->json(['ok' => false, 'error' => 'Este plano não tem locução — replaneje o filme pra gerar o roteiro de narração.'], 422);
             }
@@ -2198,7 +2243,7 @@ class FilmController extends Controller implements HasMiddleware
             $aq = $this->quality($am, (string) $r->input('audioQuality'));
             $payload['narration'] = true;
             $payload['script'] = $script;
-            $payload['voiceId'] = GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: $t->voice_id), (string) ($film['lang'] ?? ($t->content_lang ?? 'pt-BR')));
+            $payload['voiceId'] = GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: $t->voice_id), (string) ($film['lang'] ?? ($t->content_lang ?? 'pt-BR')), (string) ($t->heygen_voice_id ?? ''));
             $payload['subtitles'] = filter_var($r->input('subtitles', true), FILTER_VALIDATE_BOOLEAN);
             if ($am) {
                 $payload['ttsModel'] = $am->provider_model_id;
@@ -2218,7 +2263,7 @@ class FilmController extends Controller implements HasMiddleware
         }
         // Job genérico: chama /v1/filmassemble e anexa o vídeo FINAL à galeria (sem `scene` →
         // publicável, igual ao Short da Histórias).
-        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/filmassemble', $payload, 'short', 1, 'filme', $platforms, null, 'video', $fxCount);
+        GenerateVideoJob::dispatch($d->id, $t->id, '/v1/filmassemble', $payload, 'short', 1, 'filme', $platforms, null, 'video', $fxCount, debitoId: $debito, debitoEfeito: $debitoFx);
 
         return response()->json(['ok' => true, 'draftId' => $d->id, 'message' => 'Filme em montagem — aparece na galeria em alguns minutos.']);
     }
@@ -2383,12 +2428,14 @@ class FilmController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($t, 'short', 1)) {
             return response()->json(['ok' => false, 'error' => 'Limite de vídeos do plano atingido.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         [$transPayload, $fxCount] = StudioController::transitionParams($r, count($clips) - 1);
         if ($fxCount > 0 && ! $this->usage->tryConsume($t, 'effect', $fxCount)) {
-            $this->usage->refund($t, 'short', 1);
+            $this->usage->refund($t, 'short', 1, null, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Créditos insuficientes para as transições ('.$fxCount.').'], 402);
         }
+        $debitoFx = $fxCount > 0 ? $this->usage->ultimoDebito() : null;
         $title = mb_substr(trim((string) $r->input('title')), 0, 80) ?: 'Aventura';
         $nd = Draft::create(['tenant_id' => $t->id, 'keyword' => $title, 'film' => [
             'mode' => 'adventure', 'title' => $title, 'parts' => $ids, 'aspect' => $aspect,
@@ -2396,10 +2443,11 @@ class FilmController extends Controller implements HasMiddleware
         $payload = array_merge([
             'clipUrls' => $clips,
             'music' => filter_var($r->input('music', false), FILTER_VALIDATE_BOOLEAN),
+            'musicVolume' => VolumeDaTrilha::valor($r),
             'musicPrompt' => mb_substr((string) $r->input('musicPrompt', ''), 0, 300),
             'aspect' => $aspect,
         ], $transPayload);
-        GenerateVideoJob::dispatch($nd->id, $t->id, '/v1/filmassemble', $payload, 'short', 1, 'aventura', [], null, 'video', $fxCount);
+        GenerateVideoJob::dispatch($nd->id, $t->id, '/v1/filmassemble', $payload, 'short', 1, 'aventura', [], null, 'video', $fxCount, debitoId: $debito, debitoEfeito: $debitoFx);
 
         return response()->json(['ok' => true, 'draftId' => $nd->id, 'message' => 'Aventura em montagem — o filmão aparece aqui e na galeria em alguns minutos.']);
     }

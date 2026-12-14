@@ -39,6 +39,7 @@ class GenerateFilmClipJob implements ShouldQueue
         public int $index,     // índice do trecho (beat) do filme
         public array $payload, // body do /v1/filmclip
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -85,7 +86,7 @@ class GenerateFilmClipJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'video', 1, $this->costCredits);
+            $usage->refund($t, 'video', 1, $this->costCredits, $this->debitoId);
         }
     }
 }

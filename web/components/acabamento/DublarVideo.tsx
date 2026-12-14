@@ -7,6 +7,7 @@ import { GalleryPicker } from "@/components/GalleryPicker";
 import { Campo, Etapa, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { Spinner } from "@/components/ui/Spinner";
 import { Opcoes } from "./comum";
+import { emSeguida } from "@/lib/navegador";
 
 type VideoGaleria = {
   id: string;
@@ -76,7 +77,7 @@ export function DublarVideo() {
   }, []);
 
   useEffect(() => {
-    void carregarIdiomas();
+    void emSeguida(carregarIdiomas);
   }, [carregarIdiomas]);
 
   useEffect(() => {

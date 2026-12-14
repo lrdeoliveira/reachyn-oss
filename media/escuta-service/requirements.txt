@@ -1,0 +1,3 @@
+faster-whisper==1.2.1
+# av 17+ tirou o metadata_errors que o faster-whisper 1.2.1 passa (TypeError na leitura do áudio)
+av==16.1.0

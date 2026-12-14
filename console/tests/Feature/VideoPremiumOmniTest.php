@@ -47,6 +47,7 @@ class VideoPremiumOmniTest extends TestCase
             'role' => 'client',
         ]);
         $this->mock(UsageService::class, function ($m) {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturnUsing(function ($t, $kind, $weight, $cost = null) {
                 $this->cobrado[] = $cost;
 

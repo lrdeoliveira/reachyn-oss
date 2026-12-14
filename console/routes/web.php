@@ -7,6 +7,7 @@ use App\Services\GenerationKeys;
 use App\Services\ZernioOAuth;
 use App\Services\ZernioPool;
 use App\Services\ZernioService;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -75,7 +76,8 @@ Route::get('/connect/{platform}', function (string $platform, Request $request) 
     if (! Auth::check()) {
         return redirect()->route('filament.app.auth.login');
     }
-    $t = Auth::user()->tenant;
+    // Navegação de página inteira: a web manda a marca ativa em ?__tenant= (não há header).
+    $t = MarcaAtiva::de($request);
     abort_unless($t, 404);
 
     $zernio = app(ZernioService::class);

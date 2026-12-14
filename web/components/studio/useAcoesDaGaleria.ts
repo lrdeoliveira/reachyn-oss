@@ -139,7 +139,7 @@ export function useAcoesDaGaleria({ ctx, perguntar, imgAspect }: Params) {
   }
   async function gerarThumb(videoUrl: string) {
     setBusy("thumb"); setMsg(null);
-    const r = await sfetch("/api/studio/thumbnail", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, videoUrl }) });
+    const r = await sfetch("/api/studio/thumbnail", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId, videoUrl, ...(localStorage.getItem("reachyn.estiloDoCanal") === "1" ? { estilo_do_canal: true } : {}) }) });
     const d = await r.json(); setBusy(null);
     if (d.ok) { setMedia(d.media); setMsg("✅ Thumbnail gerada na galeria!"); } else setMsg("❌ " + d.error);
   }

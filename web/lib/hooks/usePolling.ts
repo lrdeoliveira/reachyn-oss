@@ -6,7 +6,7 @@
 // sozinho quando `fn` retorna true (concluiu) ou quando o componente desmonta; `timeoutMs`
 // opcional chama `onTimeout` e para (o chamador decide o que mostrar).
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
 
 type Options = {
   interval: number;
@@ -17,10 +17,9 @@ type Options = {
 };
 
 export function usePolling(fn: () => Promise<boolean | void>, { interval, enabled, timeoutMs, onTimeout }: Options): void {
-  const fnRef = useRef(fn);
-  fnRef.current = fn;
-  const onTimeoutRef = useRef(onTimeout);
-  onTimeoutRef.current = onTimeout;
+  // `useEffectEvent`: o efeito chama sempre a versão mais recente sem reiniciar o ciclo a cada render.
+  const rodar = useEffectEvent(fn);
+  const estourou = useEffectEvent(() => onTimeout?.());
 
   useEffect(() => {
     if (!enabled) return;
@@ -31,9 +30,9 @@ export function usePolling(fn: () => Promise<boolean | void>, { interval, enable
     const tick = async () => {
       if (!alive) return;
       let done: boolean | void = false;
-      try { done = await fnRef.current(); } catch { /* tenta de novo no próximo tick */ }
+      try { done = await rodar(); } catch { /* tenta de novo no próximo tick */ }
       if (!alive || done === true) return;
-      if (timeoutMs && Date.now() - started >= timeoutMs) { onTimeoutRef.current?.(); return; }
+      if (timeoutMs && Date.now() - started >= timeoutMs) { estourou(); return; }
       timer = setTimeout(tick, interval);
     };
     timer = setTimeout(tick, interval);

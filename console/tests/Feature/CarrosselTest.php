@@ -6,6 +6,7 @@ use App\Jobs\GenerateCarouselPlanJob;
 use App\Jobs\GenerateCarouselSlideJob;
 use App\Models\Draft;
 use App\Models\Organization;
+use App\Models\Profile;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Scopes\TenantScope;
@@ -178,5 +179,33 @@ class CarrosselTest extends TestCase
             ->assertStatus(503);
 
         Queue::assertNotPushed(GenerateCarouselSlideJob::class);
+    }
+
+    public function test_estilo_do_canal_entra_na_imagem_de_cada_slide(): void
+    {
+        Queue::fake();
+        config(['services.web.compose_token' => 'tok', 'services.web.url' => 'http://web.test']);
+        Profile::withoutGlobalScopes()->create(['tenant_id' => $this->marca->id, 'name' => 'Principal', 'is_default' => true, 'canal' => ['style_spec' => [
+            'diretriz_imagem' => 'grainy 35mm film', 'diretriz_video' => 'slow dolly in',
+        ]]]);
+        $d = $this->comPlano(5);
+        $d->update(['carousel' => ['estilo_do_canal' => true] + $d->carousel]);
+
+        $this->actingAs($this->cliente)->postJson('/api/studio/carousel-render', ['draftId' => $d->id])->assertOk();
+
+        Queue::assertPushed(GenerateCarouselSlideJob::class, function ($job) {
+            $p = (string) $job->payload['prompt'];
+
+            return str_contains($p, 'a red balloon on a wet street') && str_contains($p, 'grainy 35mm film') && ! str_contains($p, 'dolly')
+                && count($job->rest) === 4 && collect($job->rest)->every(fn ($x) => str_contains((string) $x['payload']['prompt'], 'grainy 35mm film'));
+        });
+        $this->assertArrayNotHasKey('estilo_prompt', $d->refresh()->carousel, 'o bloco montado não vai para o banco');
+    }
+
+    public function test_plano_guarda_a_escolha_do_estilo_do_canal(): void
+    {
+        Queue::fake();
+        $this->actingAs($this->cliente)->postJson('/api/studio/carousel', ['topic' => 'tema', 'estilo_do_canal' => true])->assertOk();
+        $this->assertTrue(Draft::where('tenant_id', $this->marca->id)->latest('id')->first()->carousel['estilo_do_canal']);
     }
 }

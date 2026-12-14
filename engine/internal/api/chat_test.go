@@ -75,3 +75,21 @@ func TestExtractJSONDesencapaRespostaSuja(t *testing.T) {
 		t.Fatalf("ExtractJSON = %q", got)
 	}
 }
+
+// DELETE /v1/provedores/higgsfield: exige token e zera o "sem saldo".
+func TestHiggsfieldLimparExigeAdminEZera(t *testing.T) {
+	s := testServer(t)
+	r := httptest.NewRequest(http.MethodDelete, "/v1/provedores/higgsfield", nil)
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("sem token = %d, queria 403", w.Code)
+	}
+	r = httptest.NewRequest(http.MethodDelete, "/v1/provedores/higgsfield", nil)
+	r.Header.Set("X-Admin-Token", "tok-de-teste")
+	w = httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("com token = %d", w.Code)
+	}
+}

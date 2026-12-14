@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Tenant;
 use App\Models\Usage;
+use App\Support\DebitosDoContexto;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -61,7 +62,19 @@ class UsageService
         'effect' => 1,   // Estúdio de Efeitos (F1+): 1 créd por transição aplicada; filtros/VFX/SFX têm multiplicador próprio no controller
     ];
 
+    /** Id do lançamento do ÚLTIMO débito feito por tryConsume() nesta instância (null = não houve débito). */
+    private ?int $ultimoDebito = null;
+
     public function __construct(private CreditWallet $wallet) {}
+
+    /**
+     * Débito individual da última tryConsume(): quem despacha a operação guarda o id e o repassa ao
+     * job, que o cita ao estornar (revisão 9, C6). Null quando nada foi debitado (custo 0).
+     */
+    public function ultimoDebito(): ?int
+    {
+        return $this->ultimoDebito;
+    }
 
     /** Custo em créditos de um tipo de operação (0 = não cobra). */
     public function creditCostFor(string $kind): int
@@ -183,6 +196,7 @@ class UsageService
     public function tryConsume(Tenant $tenant, string $kind, int $weight = 1, ?int $costCredits = null): bool
     {
         $weight = max(1, $weight);
+        $this->ultimoDebito = null;
 
         // (1) FEATURE-GATE por plano: bucket com teto 0 = tipo NÃO incluso no plano (ex: veo/story
         // só no Studio). Os números do PLAN_LIMITS viram só "disponível (>0) vs não (0)" no modelo
@@ -198,11 +212,12 @@ class UsageService
         $cost = ($costCredits ?? $this->creditCostFor($kind)) * $weight;
         if ($cost > 0 && ($org = $tenant->organization)) {
             // Saldo é da ORG (compartilhado entre marcas); tenant_id marca qual gastou no extrato.
-            $this->wallet->debit($org, $cost, 'debit_generation', [
+            $lancamento = $this->wallet->debit($org, $cost, 'debit_generation', [
                 'reference_type' => 'generation',
                 'reference_id' => $kind,
                 'tenant_id' => $tenant->id,
             ]);
+            $this->ultimoDebito = $lancamento?->getKey() !== null ? (int) $lancamento->getKey() : null;
         }
 
         // (3) ANALYTICS: registra a operação no bucket do período (sem gate — o gate agora é o saldo).
@@ -229,8 +244,10 @@ class UsageService
      * @param  int  $weight  quanto devolver (o mesmo que foi reservado, ou a parte não gerada)
      * @param  ?int  $costCredits  MESMO custo unitário usado na reserva (gen_models.cost_credits);
      *                             null = custo fixo por tipo. Tem de bater com o tryConsume.
+     * @param  ?int  $debitoId  id do débito que este estorno desfaz (ultimoDebito() do tryConsume); null =
+     *                          cai no contexto, que só vincula quando há um único candidato (C6)
      */
-    public function refund(Tenant $tenant, string $kind, int $weight = 1, ?int $costCredits = null): void
+    public function refund(Tenant $tenant, string $kind, int $weight = 1, ?int $costCredits = null, ?int $debitoId = null): void
     {
         $weight = max(1, $weight);
 
@@ -242,6 +259,7 @@ class UsageService
                 'reference_type' => 'generation_refund',
                 'reference_id' => $kind,
                 'tenant_id' => $tenant->id,
+                'meta' => $this->vinculoDoEstorno($tenant, $kind, $cost, $debitoId),
             ]);
         }
 
@@ -253,6 +271,23 @@ class UsageService
             ->update([
                 'count' => DB::raw('CASE WHEN count >= '.(int) $weight.' THEN count - '.(int) $weight.' ELSE 0 END'),
             ]);
+    }
+
+    /**
+     * Débito que este estorno desfaz (revisão 8, B5): `meta.estorna_debito` = id do lançamento do
+     * débito, achado entre os débitos do contexto (da requisição ou do job que a despachou). Sem
+     * referência inequívoca o estorno segue sem vínculo e nenhuma operação o reivindica.
+     *
+     * @return array<string,string>
+     */
+    private function vinculoDoEstorno(Tenant $tenant, string $kind, int $valor, ?int $debitoId = null): array
+    {
+        $contexto = app(DebitosDoContexto::class);
+        $id = $debitoId !== null
+            ? $contexto->debitoExplicito((int) $tenant->id, $kind, $debitoId)
+            : $contexto->debitoDesfeitoPor((int) $tenant->id, $kind, $valor);
+
+        return $id !== null ? ['estorna_debito' => (string) $id] : [];
     }
 
     /**
@@ -276,7 +311,7 @@ class UsageService
      * @param  ?int  $costCredits  o MESMO custo unitário usado na reserva
      * @return int créditos devolvidos (0 quando o pedido já era do nível da reserva)
      */
-    public function ajustaParaReserva(Tenant $tenant, string $kind, int $weight = 1, ?int $costCredits = null): int
+    public function ajustaParaReserva(Tenant $tenant, string $kind, int $weight = 1, ?int $costCredits = null, ?int $debitoId = null): int
     {
         $weight = max(1, $weight);
         $cobrado = ($costCredits ?? $this->creditCostFor($kind)) * $weight;
@@ -294,6 +329,7 @@ class UsageService
                 'reference_type' => 'generation_downgrade',
                 'reference_id' => $kind,
                 'tenant_id' => $tenant->id,
+                'meta' => $this->vinculoDoEstorno($tenant, $kind, $diferenca, $debitoId),
             ]);
         }
 

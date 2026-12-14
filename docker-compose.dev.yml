@@ -75,7 +75,7 @@ services:
     # despacha N cenas de 8-14min e empurrava o resto pra trás); dev é single-user, não precisa
     # isolar — mas precisa CONSUMIR as duas, senão o Estúdio de Animação simplesmente não roda
     # localmente e nada avisa (o job fica em jobs.queue='animation' sem ninguém pra pegar).
-    command: php artisan queue:work --queue=animation,default --tries=1 --timeout=1300
+    command: php artisan queue:work --queue=animation,default --tries=1 --timeout=2400
     env_file: .env
     # A imagem do console traz um healthcheck HTTP (GET :8000/up); o worker roda queue:work e não
     # sobe HTTP nenhum → ficava "unhealthy" pra sempre com o worker 100% ok. Em prod não acontece:

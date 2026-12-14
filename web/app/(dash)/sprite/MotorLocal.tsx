@@ -308,9 +308,14 @@ export function MotorLocal() {
     }).catch(() => {});
   }, []);
 
+  // O cronômetro zera a cada clipe novo, já na renderização (ajuste de estado pela prop).
+  const [clipeAntes, setClipeAntes] = useState(clipeBusy);
+  if (clipeBusy !== clipeAntes) {
+    setClipeAntes(clipeBusy);
+    if (clipeBusy) setElapsed(0);
+  }
   useEffect(() => {
     if (clipeBusy) {
-      setElapsed(0);
       timer.current = setInterval(() => setElapsed((s) => s + 1), 1000);
     } else if (timer.current) {
       clearInterval(timer.current);
@@ -526,7 +531,6 @@ export function MotorLocal() {
             </button>
           </div>
           {ancora && (
-            /* eslint-disable-next-line @next/next/no-img-element */
             <img src={ancora} alt="âncora" style={{ width: 200, height: 200, objectFit: "contain", imageRendering: "pixelated", borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
           )}
         </div>
@@ -606,7 +610,6 @@ export function MotorLocal() {
           <div className="body" style={{ gap: 12 }}>
             <span style={etapaTitle}><Grid3x3 size={16} /> 3 · Conferir as poses <span style={capText}>(clique pra escolher; nada marcado = todas as 10)</span></span>
             <div style={{ position: "relative", width: "100%" }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={prancha} alt="prancha" style={{ width: "100%", display: "block", borderRadius: 8, imageRendering: "pixelated" }} />
               <div style={{ position: "absolute", inset: 0, display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gridTemplateRows: "repeat(2, 1fr)" }}>
                 {Array.from({ length: 10 }).map((_, i) => {
@@ -652,7 +655,6 @@ export function MotorLocal() {
                   )}
                 </span>
                 <div style={{ position: "relative", width: "100%" }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={frames.contact_url} alt="frames" style={{ width: "100%", display: "block", borderRadius: 8 }} />
                   <div style={{ position: "absolute", inset: 0, display: "grid", gridTemplateColumns: `repeat(${frames.cols}, 1fr)`, gridTemplateRows: `repeat(${frames.rows}, 1fr)` }}>
                     {Array.from({ length: frames.count }).map((_, i) => {
@@ -707,13 +709,11 @@ export function MotorLocal() {
                 <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
                   {resultado.preview_url && (
                     <figure style={{ margin: 0, textAlign: "center" }}>
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={resultado.preview_url} alt="preview" style={{ height: 160, imageRendering: "pixelated", borderRadius: 10, border: "1px solid var(--line2)" }} />
                       <figcaption style={{ ...capText, fontSize: ".72rem" }}>preview do loop</figcaption>
                     </figure>
                   )}
                   <div style={{ flex: "1 1 320px", overflowX: "auto", border: "1px solid var(--line2)", borderRadius: 10, background: "var(--bg2)" }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     {resultado.sheet_url && <img src={resultado.sheet_url} alt="spritesheet" style={{ height: 160, imageRendering: "pixelated", display: "block" }} />}
                   </div>
                 </div>

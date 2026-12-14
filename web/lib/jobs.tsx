@@ -19,6 +19,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { getActiveTenant, sfetch } from "@/lib/api";
+import { useNoNavegador } from "@/lib/navegador";
 import { useToast } from "@/components/ui/Toast";
 import { confirmar } from "@/components/ui/Dialogo";
 
@@ -108,18 +109,23 @@ function load(): Job[] {
 }
 
 export function JobCenterProvider({ children }: { children: React.ReactNode }) {
-  const [jobs, setJobs] = useState<Job[]>([]);
+  // Hidratação sem setState em efeito: no servidor e na hidratação a lista é vazia (evita mismatch
+  // de SSR); no navegador vale o salvo, até a primeira mudança desta aba (`mudados`). Cada mudança
+  // parte do salvo se ainda não houve nenhuma — o updater lê o storage, não um valor capturado.
+  const noNavegador = useNoNavegador();
+  const salvos = useMemo(() => (noNavegador ? load() : []), [noNavegador]);
+  const [mudados, setMudados] = useState<Job[] | null>(null);
+  const jobs = mudados ?? salvos;
+  const setJobs = useCallback((f: (all: Job[]) => Job[]) => setMudados((cur) => f(cur ?? load())), []);
   const toast = useToast();
   const jobsRef = useRef<Job[]>(jobs);
-  jobsRef.current = jobs;
+  useEffect(() => { jobsRef.current = jobs; }, [jobs]);
   const cancelListeners = useRef<Set<(ids: Set<string>) => void>>(new Set());
 
-  // hidrata do localStorage no client (evita mismatch de SSR)
-  useEffect(() => { setJobs(load()); }, []);
-  // persiste toda mudança
+  // persiste toda mudança (só as desta aba: antes da 1ª, o storage já é a verdade)
   useEffect(() => {
-    if (typeof window !== "undefined") window.localStorage.setItem(LS_KEY, JSON.stringify(jobs));
-  }, [jobs]);
+    if (mudados !== null) window.localStorage.setItem(LS_KEY, JSON.stringify(mudados));
+  }, [mudados]);
 
   const registerJob = useCallback((j: RegisterInput): string => {
     const id = `${j.type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -131,7 +137,7 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
       try { void Notification.requestPermission(); } catch { /* browsers antigos */ }
     }
     return id;
-  }, []);
+  }, [setJobs]);
 
   const finish = useCallback((id: string, status: JobStatus, label: string, href?: string, errorMessage?: string) => {
     setJobs((all) => all.map((x) => (x.id === id ? { ...x, status, doneAt: Date.now(), ...(errorMessage ? { error: errorMessage } : {}) } : x)));
@@ -145,7 +151,7 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
         n.onclick = () => { window.focus(); if (href) window.location.href = href; };
       } catch { /* sem suporte */ }
     }
-  }, [toast]);
+  }, [toast, setJobs]);
 
   // ⏱ UM loop global de verificação (não um por tela): checa cada job rodando no seu ritmo.
   // inFlight evita ticks sobrepostos (requests lentas > intervalo → finish/toast duplicado).
@@ -231,8 +237,8 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(iv);
   }, [finish]);
 
-  const clearFinished = useCallback(() => setJobs((all) => all.filter((j) => j.status === "running")), []);
-  const dismiss = useCallback((id: string) => setJobs((all) => all.filter((j) => j.id !== id)), []);
+  const clearFinished = useCallback(() => setJobs((all) => all.filter((j) => j.status === "running")), [setJobs]);
+  const dismiss = useCallback((id: string) => setJobs((all) => all.filter((j) => j.id !== id)), [setJobs]);
 
   const onCancel = useCallback((cb: (ids: Set<string>) => void) => {
     cancelListeners.current.add(cb);
@@ -255,7 +261,7 @@ export function JobCenterProvider({ children }: { children: React.ReactNode }) {
     cancelListeners.current.forEach((cb) => cb(parados));
     toast.ok(alvo.length === 1 ? "Tarefa cancelada." : `${alvo.length} tarefas canceladas.`);
     return alvo.length;
-  }, [toast]);
+  }, [toast, setJobs]);
 
   const api = useMemo<JobsApi>(() => ({
     jobs,
@@ -280,7 +286,46 @@ function ago(ts: number): string {
 }
 
 /** 🔔 Sino da Central de Tarefas — vive na sidebar; badge com nº de jobs rodando. */
+/** Peça do piloto automático na Central: quem gera é o servidor, o navegador só mostra. */
+type PecaDoPiloto = { id: number; tema: string | null; estado: string; andamento: string };
+
+/** Estados que a Central conta como "piloto trabalhando". A lista de espera vem do servidor
+ *  (Estados::ESPERAM): antes ficava duplicada aqui e faltava "aguardando quadros" (revisão 2026-12-13). */
+const PILOTO_TRABALHANDO = ["tema", "fontes", "roteiro", "producao", "vitrine", "estoque"];
+
+type RespostaDaCentral = { ok?: boolean; rodadas?: PecaDoPiloto[] };
+
+/** Peças do piloto que a Central mostra (trabalhando ou esperando você), pela rota resumida
+ *  /api/piloto/central a cada 30 s. Aba escondida não consulta; ao voltar, lê na hora.
+ *  Conta sem piloto (401/403) para de perguntar. */
+function usePecasDoPiloto(): PecaDoPiloto[] {
+  const [pecas, setPecas] = useState<PecaDoPiloto[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    let parado = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const ler = async () => {
+      if (parado || (typeof document !== "undefined" && document.hidden)) return;
+      const r = await sfetch("/api/piloto/central").catch(() => null);
+      if (!vivo || !r) return;
+      if (r.status === 403 || r.status === 401) { parado = true; if (timer) clearInterval(timer); return; }
+      if (!r.ok) return;
+      const d = (await r.json().catch(() => null)) as RespostaDaCentral | null;
+      if (!vivo || !d?.ok) return;
+      setPecas(d.rodadas ?? []);
+    };
+    const aoVoltar = () => { if (!document.hidden) void ler(); };
+    void ler();
+    timer = setInterval(() => void ler(), 30000);
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => { vivo = false; if (timer) clearInterval(timer); document.removeEventListener("visibilitychange", aoVoltar); };
+  }, []);
+  return pecas;
+}
+
 export function JobsBell() {
+  const pecasDoPiloto = usePecasDoPiloto();
+  const pilotoTrabalhando = pecasDoPiloto.filter((x) => PILOTO_TRABALHANDO.includes(x.estado)).length;
   const { jobs, running, clearFinished, dismiss, cancelar } = useJobs();
   const [open, setOpen] = useState(false);
   const [parando, setParando] = useState(false);
@@ -297,14 +342,15 @@ export function JobsBell() {
     setParando(true);
     try { await cancelar(quais.map((j) => j.id)); } finally { setParando(false); }
   }
-  if (jobs.length === 0) return null;
+  if (jobs.length === 0 && pecasDoPiloto.length === 0) return null;
+  const emAndamento = running + pilotoTrabalhando;
 
   return (
     <div className="jobs-bell">
       <button className="jobs-btn" onClick={() => setOpen((o) => !o)} aria-label="Central de tarefas">
         <span aria-hidden>⚙️</span> Tarefas
-        {running > 0 && <span className="jobs-badge">{running}</span>}
-        {running === 0 && jobs.some((j) => j.status === "done") && <span className="jobs-badge ok">✓</span>}
+        {emAndamento > 0 && <span className="jobs-badge">{emAndamento}</span>}
+        {emAndamento === 0 && jobs.some((j) => j.status === "done") && <span className="jobs-badge ok">✓</span>}
       </button>
       {open && (
         <div className="jobs-panel">
@@ -318,6 +364,19 @@ export function JobsBell() {
               {parando ? "Cancelando…" : running === 1 ? "Cancelar a tarefa em andamento" : `Cancelar as ${running} tarefas em andamento`}
             </button>
           )}
+          {pecasDoPiloto.map((x) => {
+            const espera = !PILOTO_TRABALHANDO.includes(x.estado); // o servidor só manda trabalhando ou esperando você
+            return (
+              <div key={`piloto-${x.id}`} className={`jobs-item ${espera ? "done" : "running"}`}>
+                <span className="jobs-dot" aria-hidden />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="jobs-label">Piloto: {x.tema || "escolhendo o tema"}</div>
+                  <div className="jobs-meta">{x.andamento}</div>
+                </div>
+                <a className="jobs-go" href={espera ? "/piloto?aba=aprovar" : "/piloto"}>{espera ? "Decidir" : "Ver"}</a>
+              </div>
+            );
+          })}
           {jobs.slice().reverse().map((j) => (
             <div key={j.id} className={`jobs-item ${j.status}`}>
               <span className="jobs-dot" aria-hidden />
