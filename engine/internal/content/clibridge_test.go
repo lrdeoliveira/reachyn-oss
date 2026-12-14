@@ -1,6 +1,7 @@
 package content
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -197,7 +198,7 @@ func TestCliTextAdapterIgnoraModeloDeCatalogo(t *testing.T) {
 }
 
 func TestCliTextAdapterAceitaAdapterExplicito(t *testing.T) {
-	for _, m := range []string{"codex", "claude", "cursor", "agy"} {
+	for _, m := range []string{"codex", "claude", "cursor", "agy", "claude@claude-sonnet-5-5", "claude@claude-haiku-5-5", "codex@gpt-6.2-sol"} {
 		if got := cliTextAdapter(m); got != m {
 			t.Errorf("cliTextAdapter(%q) = %q, queria %q", m, got, m)
 		}
@@ -293,5 +294,20 @@ func TestVozMmxSoAceitaVozDaMinimax(t *testing.T) {
 		if got := vozMmx(in); got != quer {
 			t.Fatalf("vozMmx(%q) = %q, quer %q", in, got, quer)
 		}
+	}
+}
+
+func TestGrokNoBridgeELegendaDasReferencias(t *testing.T) {
+	for m, quer := range map[string]bool{"grok": true, "mac:grok": true, " grok ": true, "mmx-hailuo": false, "grok@grok-4": false, "": false} {
+		if got := grokNoBridge(m); got != quer {
+			t.Fatalf("grokNoBridge(%q) = %v, want %v", m, got, quer)
+		}
+	}
+	if l := legendaDasReferencias(3); !strings.Contains(l, "<IMAGE_0>, <IMAGE_1>, <IMAGE_2>") {
+		t.Fatalf("legenda sem as três tags: %q", l)
+	}
+	ctx := context.Background()
+	if refsComoReferencia(ctx) || !refsComoReferencia(ComRefsComoReferencia(ctx)) {
+		t.Fatal("marca de modo referência no contexto não funciona")
 	}
 }

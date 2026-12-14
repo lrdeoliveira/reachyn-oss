@@ -237,6 +237,8 @@ export type ComposedItem = {
   style?: string;
   platforms?: string[];
   composed?: boolean;
+  pendente?: string[] | null; // etapas do acabamento que não terminaram (original salva)
+  aviso?: string | null;
 };
 export type BrandKitForm = {
   brand_primary?: string;
@@ -261,6 +263,7 @@ export type GenModelInfo = {
   real_name?: string;   // nome REAL do modelo (provider_model_id) — só o OPERADOR recebe (white-label)
   premium?: boolean;    // Veo (áudio nativo, lento, /v1/veo) — a caixa síncrona prompt→vídeo exclui
   film_tail?: boolean;  // controla o ÚLTIMO quadro (primeiro+último no i2v); habilita o modo keyframe
+  ref_video?: boolean;  // gera o clipe direto das imagens do personagem, sem o quadro da cena
   last_frame?: boolean; // o clipe pode TERMINAR no quadro final da cena (Vídeo → Filme: quadro inicial + final)
   refs_max?: number;    // quantas imagens-âncora aceita por clipe: 0=só texto, 1=uma base, >1=várias refs
   utility?: boolean;    // utilitário (mapa PBR/refino/conserto) — roda por botão próprio, não é motor de geração
@@ -450,7 +453,7 @@ export const Console = {
    *  `scripts` = a fala de CADA cena, alinhada a clipUrls (cena muda vai como ""): a locução é
    *  ancorada no início da sua cena e o trecho estica se a fala não couber. `script` (texto
    *  emendado) é o modo corrido antigo — vale só como reserva, porque cola tudo no segundo 0. */
-  assemble: (args: { clipUrls: string[]; imageUrls?: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; audioModel?: string; subtitles?: boolean }) =>
+  assemble: (args: { clipUrls: string[]; imageUrls?: string[]; aspect?: string; name?: string; draftId?: number; transition?: string; smooth?: boolean; music?: boolean; musicVolume?: number; musicPrompt?: string; narration?: boolean; script?: string; scripts?: string[]; voiceId?: string; audioModel?: string; subtitles?: boolean }) =>
     gen<{ url?: string; queued?: boolean; draftId?: number }>("/assemble", args),
   videoModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=video&all=1"),
   imageModels: () => api<{ data: GenModelInfo[] }>("/gen-models?kind=image&all=1"),
@@ -466,7 +469,8 @@ export const Console = {
   // Narração SÍNCRONA (ElevenLabs via ffmpeg-service) — texto → áudio no S3. Usada por nó no
   // canvas de roteiro. `voice_id`/`lang` opcionais (default = os do tenant).
   tts: (text: string, voiceId?: string, lang?: string, audioModel?: string) =>
-    api<{ ok: boolean; url?: string; error?: string }>("/studio/tts", {
+    // `avisos`: a conferência do Whisper reprovou a fala (idioma, trecho cortado) — ouvir antes de usar.
+    api<{ ok: boolean; url?: string; error?: string; avisos?: string[] }>("/studio/tts", {
       method: "POST",
       body: JSON.stringify({ text, ...(voiceId ? { voice_id: voiceId } : {}), ...(lang ? { lang } : {}), ...(audioModel ? { audioModel } : {}) }),
     }),

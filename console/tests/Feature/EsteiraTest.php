@@ -11,6 +11,7 @@ use App\Services\PublishService;
 use App\Services\ZernioService;
 use App\Support\Esteira;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -45,6 +46,12 @@ class EsteiraTest extends TestCase
     private function rascunho(array $attrs = []): Draft
     {
         return Draft::factory()->create(array_merge(['tenant_id' => $this->marca->id], $attrs));
+    }
+
+    /** Vídeo final: o que as redes de vídeo exigem para publicar (ValidaPublicacao). */
+    private function videoFinal(): array
+    {
+        return [['kind' => 'video', 'url' => 'https://s3.exemplo/filme.mp4']];
     }
 
     /** @return array<int,array<string,mixed>> */
@@ -209,7 +216,7 @@ class EsteiraTest extends TestCase
         $zernio->shouldReceive('listAccounts')->andReturn([['platform' => 'instagram', '_id' => 'acc1']]);
         $zernio->shouldReceive('createPost')->once()->andReturn(['ok' => false, 'detail' => 'recusado pela rede']);
 
-        $d = $this->rascunho(['texts' => ['instagram' => 'legenda'], 'publish' => ['state' => 'running', 'platforms' => ['instagram']]]);
+        $d = $this->rascunho(['media' => $this->videoFinal(), 'texts' => ['instagram' => 'legenda'], 'publish' => ['state' => 'running', 'platforms' => ['instagram']]]);
         (new PublishDraftJob($d->id))->handle(new PublishService($zernio));
 
         $d->refresh();
@@ -224,7 +231,7 @@ class EsteiraTest extends TestCase
         $zernio->shouldReceive('listAccounts')->andReturn([['platform' => 'instagram', '_id' => 'acc1']]);
         $zernio->shouldReceive('createPost')->once()->andReturn(['ok' => true, 'id' => 'post1', 'url' => 'https://rede/p/1']);
 
-        $d = $this->rascunho([
+        $d = $this->rascunho(['media' => $this->videoFinal(),
             'texts' => ['instagram' => 'legenda', 'linkedin' => 'outra'],
             'publish' => ['state' => 'running', 'platforms' => ['instagram', 'linkedin']],
         ]);
@@ -244,7 +251,7 @@ class EsteiraTest extends TestCase
         $zernio = \Mockery::mock(ZernioService::class);
         $zernio->shouldReceive('listAccounts')->andReturn([['platform' => 'instagram', '_id' => 'acc1']]);
         $zernio->shouldReceive('createPost')->once()->andReturn(['ok' => true, 'id' => 'post1', 'url' => 'https://rede/p/1']);
-        $d = $this->rascunho([
+        $d = $this->rascunho(['media' => $this->videoFinal(),
             'texts' => ['instagram' => 'legenda', 'linkedin' => 'outra'],
             'publish' => ['state' => 'running', 'platforms' => ['instagram', 'linkedin']],
         ]);
@@ -276,7 +283,7 @@ class EsteiraTest extends TestCase
     public function test_republicar_explicito_envia_de_novo(): void
     {
         Queue::fake();
-        $d = $this->rascunho(['texts' => ['instagram' => 'legenda'], 'publish' => [
+        $d = $this->rascunho(['media' => $this->videoFinal(), 'texts' => ['instagram' => 'legenda'], 'publish' => [
             'state' => 'done', 'finished_at' => now()->toIso8601String(),
             'results' => [['platform' => 'instagram', 'ok' => true, 'id' => 'post1', 'profile' => $this->marca->name]],
         ]]);
@@ -331,7 +338,7 @@ class EsteiraTest extends TestCase
             ->withArgs(fn ($rede, $conta, $texto, $titulo) => $titulo === 'Por que o mar é salgado?')
             ->andReturn(['ok' => true, 'id' => 'v1', 'url' => null]);
 
-        $d = $this->rascunho(['keyword' => 'mar salgado', 'texts' => ['youtube' => 'descrição'], 'publish' => [
+        $d = $this->rascunho(['media' => $this->videoFinal(), 'keyword' => 'mar salgado', 'texts' => ['youtube' => 'descrição'], 'publish' => [
             'platforms' => ['youtube'], 'youtube_title' => 'Por que o mar é salgado?',
         ]]);
         (new PublishService($zernio))->publishDraft($d);
@@ -365,6 +372,25 @@ class EsteiraTest extends TestCase
         $this->actingAs($this->cliente)->postJson('/api/studio/pipeline/restaurar', ['ids' => [$pronta->id]])
             ->assertOk()->assertJson(['restauradas' => 1]);
         $this->assertNull(Draft::withoutGlobalScopes()->find($pronta->id)->arquivado_em);
+    }
+
+    /** Varredura 2026-12-13: a peça agendada entre a leitura e a gravação do "limpar" fica. */
+    public function test_limpar_nao_arquiva_peca_agendada_no_meio_do_caminho(): void
+    {
+        $peca = $this->rascunho(['keyword' => 'quase', 'texts' => ['instagram' => 'oi'], 'media' => $this->midiaFinal()]);
+        $agendou = false;
+        DB::listen(function ($q) use ($peca, &$agendou) {
+            // Logo depois da leitura que calcula as etapas, o agendamento entra.
+            if (! $agendou && str_starts_with(strtolower($q->sql), 'select') && str_contains($q->sql, 'arquivado_em')) {
+                $agendou = true;
+                DB::table('drafts')->where('id', $peca->id)->update(['publish' => json_encode(['state' => 'scheduled'])]);
+            }
+        });
+
+        $this->actingAs($this->cliente)->postJson('/api/studio/pipeline/limpar', ['ids' => [$peca->id]])->assertOk()->assertJson(['arquivadas' => 0]);
+
+        $this->assertTrue($agendou);
+        $this->assertNull($peca->fresh()->arquivado_em);
     }
 
     public function test_limpar_com_ids_so_mexe_nas_pecas_da_marca(): void

@@ -46,6 +46,26 @@ class TestGanho(unittest.TestCase):
         self.assertEqual(mx.ganho_db(-70.0, -16.0), 0.0)
 
 
+class TestVolumeDaTrilha(unittest.TestCase):
+    def test_meio_e_o_padrao_e_as_pontas_dao_a_faixa(self):
+        self.assertEqual(mx.volume_da_trilha_db(50), 0.0)
+        self.assertEqual(mx.volume_da_trilha_db(0), -12.0)
+        self.assertEqual(mx.volume_da_trilha_db(100), 12.0)
+        self.assertEqual(mx.volume_da_trilha_db(75), 6.0)
+
+    def test_ausente_invalido_e_fora_da_faixa(self):
+        for v in (None, "", "abc", float("nan")):
+            self.assertEqual(mx.volume_da_trilha_db(v), 0.0)
+        self.assertEqual(mx.volume_da_trilha_db(900), 12.0)
+        self.assertEqual(mx.volume_da_trilha_db(-5), -12.0)
+
+    def test_entra_no_ganho_da_camada_de_musica(self):
+        base = [{"papel": "voz", "rotulo": "[0:a]", "medido": -20.0}, {"papel": "musica", "rotulo": "[1:a]", "medido": -20.0}]
+        alta = [dict(base[0]), dict(base[1], extra_db=mx.volume_da_trilha_db(100))]
+        g = lambda fc: float([x for x in fc if x.startswith("[1:a]")][0].split("volume=")[1].split("dB")[0])
+        self.assertAlmostEqual(g(mx.grafo_mixagem(alta, 10.0)) - g(mx.grafo_mixagem(base, 10.0)), 12.0)
+
+
 class TestNiveis(unittest.TestCase):
     def test_env_sobrescreve_e_ignora_lixo(self):
         n = mx.carregar_niveis({"MIX_MUSICA": "-30", "MIX_VOZ": "abc", "MIX_DUCK_RATIO": ""})
@@ -176,7 +196,12 @@ class TestPlanoTrilha(unittest.TestCase):
     def test_grafo_curta(self):
         fc = mx.grafo_trilha_casada("[1:a]", "[mc]", 10.0, 34.0)
         self.assertTrue(fc[0].startswith("[1:a]asplit=4"))
-        self.assertEqual(sum("acrossfade" in s for s in fc), 3)
+        # Sem acrossfade (no ffmpeg 7.1 ele corta a faixa vinda do mesmo asplit): 3 emendas =
+        # 3 cópias com fade-in, atrasadas, somadas num amix sem normalizar.
+        self.assertEqual(sum("acrossfade" in s for s in fc), 0)
+        self.assertEqual(sum("afade=t=in:st=0" in s for s in fc), 3)
+        self.assertEqual(sum("adelay=" in s for s in fc), 3)
+        self.assertTrue(any("amix=inputs=4:duration=longest:normalize=0" in s for s in fc))
         self.assertIn("afade=t=out:st=32:d=2[mc]", fc[-1])
 
 
@@ -387,6 +412,36 @@ class TestTrilhaCasadaMedida(unittest.TestCase):
         self.assertAlmostEqual(d, 7.0, delta=0.03)
         self.assertGreater(min(janelas), mediana - 4.0)  # emenda sem buraco
         self.assertLess(fim, mediana - 10.0)             # fecha com fade-out
+
+
+@unittest.skipUnless(FFMPEG, "ffmpeg não encontrado")
+class TestFaixaDeAudioInteira(unittest.TestCase):
+    """Regressão de 2026-12-12: com o vídeo refeito no mesmo comando da mixagem (atraso de
+    quadros do Vox), a faixa de áudio saía declarando 3 s num vídeo de 30 s."""
+
+    def _dur(self, path, tipo):
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", tipo + ":0", "-show_entries",
+                            "stream=duration", "-of", "csv=p=0", path], capture_output=True, text=True)
+        return float(r.stdout.strip())
+
+    def test_audio_dura_o_video_com_filtro_de_video(self):
+        d = tempfile.mkdtemp()
+        video, musica, saida = os.path.join(d, "v.mp4"), os.path.join(d, "m.mp3"), os.path.join(d, "o.mp4")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=270x480:r=24:d=12",
+                        "-f", "lavfi", "-i", "sine=f=220:d=12", "-c:v", "libx264", "-preset", "ultrafast",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", video], check=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=13", "-ac", "2", musica], check=True)
+        inputs = ["-i", video, "-i", musica]
+        extras = mx.grafo_trilha_casada("[1:a]", "[mcasada]", 13.0, 12.0, prefixo="tm")
+        camadas = [{"papel": "voz", "rotulo": "[0:a]", "medido": mx.medir_lufs(video), "pre": "highpass=f=80"},
+                   {"papel": "musica", "rotulo": "[mcasada]", "medido": mx.medir_lufs(musica)}]
+        fc, _ = mx.mixar_duas_passagens(inputs, camadas, 12.0, extras=extras)
+        r = mx.mixar_e_juntar(inputs, fc, saida, vf="fps=12",
+                              venc=["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-r", "24"])
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        self.assertFalse(os.path.exists(saida + ".mix.m4a"))
+        _say("vídeo", self._dur(saida, "v"), "áudio", self._dur(saida, "a"))
+        self.assertAlmostEqual(self._dur(saida, "a"), self._dur(saida, "v"), delta=0.25)
 
 
 @unittest.skipUnless(FFMPEG, "ffmpeg não encontrado")

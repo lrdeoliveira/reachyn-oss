@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\OrgAsset;
 use App\Models\Tenant;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -107,8 +108,7 @@ class StudioAssetController extends Controller
 
     private function tenant(Request $r): Tenant
     {
-        $t = $r->user()?->tenant;
-        abort_unless($t !== null, 404);
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }

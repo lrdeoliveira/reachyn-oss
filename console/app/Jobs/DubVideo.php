@@ -71,8 +71,6 @@ class DubVideo implements ShouldQueue
         if (! $d) {
             return;
         }
-        $media = $d->media ?? [];
-        $media[] = ['id' => Draft::mediaId(), 'kind' => 'video', 'url' => $url];
-        $d->update(['media' => $media]);
+        Draft::anexarMidia($d->id, ['id' => Draft::mediaId(), 'kind' => 'video', 'url' => $url]);
     }
 }

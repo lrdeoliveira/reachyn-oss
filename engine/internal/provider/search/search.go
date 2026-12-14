@@ -26,6 +26,7 @@ type Result struct {
 
 type Client struct {
 	tavily, brave, jina string
+	youtube             string // chave da API de dados do YouTube (prova de procura); vazia = não mede
 	http                *http.Client
 }
 
@@ -43,10 +44,11 @@ func (c *Client) With(over map[string]string) *Client {
 		return def
 	}
 	return &Client{
-		tavily: pick("tavily", c.tavily),
-		brave:  pick("brave", c.brave),
-		jina:   pick("jina", c.jina),
-		http:   c.http,
+		tavily:  pick("tavily", c.tavily),
+		brave:   pick("brave", c.brave),
+		jina:    pick("jina", c.jina),
+		youtube: c.youtube,
+		http:    c.http,
 	}
 }
 
@@ -237,6 +239,100 @@ func (c *Client) braveSearch(ctx context.Context, q string) []Result {
 		out = append(out, Result{Title: r.Title, URL: r.URL, Content: clip(r.Description, 1200)})
 	}
 	return out
+}
+
+// Endereços das buscas de notícia (variáveis para o teste trocar por um servidor local).
+var (
+	braveNewsURL  = "https://api.search.brave.com/res/v1/news/search"
+	tavilyNewsURL = "https://api.tavily.com/search"
+)
+
+// Recentes — quantas notícias do último mês existem sobre o assunto, com uma amostra.
+// Brave News (freshness=pm) é o principal; Tavily (topic=news, days=30) é a reserva.
+// ok=false quando nenhum dos dois respondeu (sem chave ou fora do ar): quem chama não deve
+// tratar isso como "zero notícias".
+func (c *Client) Recentes(ctx context.Context, q, pais string) (n int, amostra []Result, ok bool) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return 0, nil, false
+	}
+	if c.brave != "" {
+		if rs, respondeu := c.braveNews(ctx, q, pais); respondeu {
+			return len(rs), primeiros(rs, 3), true
+		}
+	}
+	if c.tavily != "" {
+		if rs, respondeu := c.tavilyNews(ctx, q); respondeu {
+			return len(rs), primeiros(rs, 3), true
+		}
+	}
+	return 0, nil, false
+}
+
+func primeiros(rs []Result, n int) []Result {
+	if len(rs) > n {
+		return rs[:n]
+	}
+	return rs
+}
+
+func (c *Client) braveNews(ctx context.Context, q, pais string) ([]Result, bool) {
+	v := url.Values{"q": {q}, "count": {"20"}, "freshness": {"pm"}, "spellcheck": {"false"}}
+	if len(pais) == 2 {
+		v.Set("country", strings.ToUpper(pais))
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, braveNewsURL+"?"+v.Encode(), nil)
+	req.Header.Set("X-Subscription-Token", c.brave)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var br struct {
+		Results []struct {
+			Title, URL, Description string
+		} `json:"results"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&br) != nil {
+		return nil, false
+	}
+	out := make([]Result, 0, len(br.Results))
+	for _, r := range br.Results {
+		out = append(out, Result{Title: r.Title, URL: r.URL, Content: clip(r.Description, 300), Source: "web"})
+	}
+	return out, true
+}
+
+func (c *Client) tavilyNews(ctx context.Context, q string) ([]Result, bool) {
+	body, _ := json.Marshal(map[string]any{"query": q, "topic": "news", "days": 30, "max_results": 20, "search_depth": "basic", "include_answer": false})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, tavilyNewsURL, strings.NewReader(string(body)))
+	req.Header.Set("Authorization", "Bearer "+c.tavily)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var tv struct {
+		Results []struct {
+			Title, URL, Content string
+		} `json:"results"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&tv) != nil {
+		return nil, false
+	}
+	out := make([]Result, 0, len(tv.Results))
+	for _, r := range tv.Results {
+		out = append(out, Result{Title: r.Title, URL: r.URL, Content: clip(r.Content, 300), Source: "web"})
+	}
+	return out, true
 }
 
 // Deep — resultado da pesquisa profunda (DeepSearch): resposta sintetizada + fontes citadas.

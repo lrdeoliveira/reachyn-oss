@@ -37,6 +37,7 @@ class AnimationParseJob implements ShouldQueue
         // porque a lista de elementos passou a ser editável (excluir/adicionar) e quem apagasse
         // demais ficava sem volta — o parse só rodava na criação do projeto.
         public bool $elementsOnly = false,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {
         $this->onQueue('animation'); // ver AnimationSceneJob: fan-out isolado do resto da fila
     }
@@ -167,7 +168,7 @@ class AnimationParseJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'text', 1, $this->costCredits);
+            $usage->refund($t, 'text', 1, $this->costCredits, $this->debitoId);
         }
     }
 }

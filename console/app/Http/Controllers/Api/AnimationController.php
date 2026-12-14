@@ -17,7 +17,9 @@ use App\Services\StoryboardService;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use App\Support\Networks;
+use App\Support\VolumeDaTrilha;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -39,8 +41,7 @@ class AnimationController extends Controller
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -90,6 +91,7 @@ class AnimationController extends Controller
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $p = AnimationProject::create([
             'tenant_id' => $t->id,
             'title' => mb_substr((string) $r->input('title', ''), 0, 120),
@@ -118,7 +120,7 @@ class AnimationController extends Controller
             'narration' => $p->isNarrated(), // modos Histórias/Quadrinhos: cenas ganham narração de voz única
             'persona' => $this->personaWithStructure($r, $t), // 🗣️ Voz da Marca + roteirista/ritmo + estrutura aprovada
             'gen_lines' => $this->textGenLines($tm),
-        ], $tm?->cost_credits);
+        ], $tm?->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'projectId' => $p->id, 'status' => 'parsing']);
     }
@@ -374,6 +376,7 @@ class AnimationController extends Controller
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         AnimationParseJob::dispatch($p->id, $t->id, [
             'script' => $p->script,
             'style' => AnimationFlow::STYLE_LEADS[$p->style] ?? AnimationFlow::STYLE_LEADS['3d'],
@@ -382,7 +385,7 @@ class AnimationController extends Controller
             'narration' => $p->isNarrated(),
             'persona' => '',
             'gen_lines' => $this->textGenLines($tm),
-        ], $tm?->cost_credits, elementsOnly: true);
+        ], $tm?->cost_credits, elementsOnly: true, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'aviso' => 'Reextraindo os elementos do roteiro… aparecem em alguns instantes.']);
     }
@@ -647,13 +650,14 @@ class AnimationController extends Controller
         if (! $this->usage->tryConsume($t, 'video', 1, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para vídeo.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         $this->flow->patchScene($p, $i, ['video_status' => 'generating']);
         $nodes = [
             ['nodeId' => (string) $cfg['image_node'], 'fieldName' => 'image', 'fieldValue' => $keyframe],  // 106 = imagem-alvo
             ['nodeId' => (string) $cfg['video_node'], 'fieldName' => 'video', 'fieldValue' => $motionUrl],  // 130 = vídeo-guia
         ];
-        MotionTransferJob::dispatch($p->id, $t->id, $i, (string) $cfg['workflow_id'], $nodes, (string) ($cfg['instance_type'] ?? 'default'), 1, $cost);
+        MotionTransferJob::dispatch($p->id, $t->id, $i, (string) $cfg['workflow_id'], $nodes, (string) ($cfg['instance_type'] ?? 'default'), 1, $cost, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'status' => 'generating', 'project' => $p->fresh()]);
     }
@@ -716,13 +720,14 @@ class AnimationController extends Controller
             if (! $this->usage->tryConsume($t, 'image', $weight, $gm?->cost_credits)) {
                 break; // sem saldo no meio → devolve o que já gerou (igual ao clássico)
             }
+            $debito = $this->usage->ultimoDebito(); // um débito por variação: cada falha devolve o seu
             try {
                 $url = (string) $engine()->post('/v1/image', $payload)->json('url');
             } catch (\Throwable) {
                 $url = '';
             }
             if ($url === '') {
-                $this->usage->refund($t, 'image', $weight, $gm?->cost_credits);
+                $this->usage->refund($t, 'image', $weight, $gm?->cost_credits, $debito);
                 $failed++;
 
                 continue;
@@ -762,6 +767,7 @@ class AnimationController extends Controller
         if (! $this->usage->tryConsume($t, 'image', $weight, $gm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
         $payload = array_merge([
             // Scaffold do clássico: muda SÓ o pedido, preserva o resto (personagem/cores/fundo).
             'prompt' => GenPayload::editPrompt($edit),
@@ -770,7 +776,7 @@ class AnimationController extends Controller
             'imageUrls' => [$cur],
         ], $this->flow->imagePayloadBase($gm));
         $this->flow->patchScene($p, $i, ['keyframe_status' => 'generating']);
-        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits);
+        AnimationFrameJob::dispatch($p->id, $t->id, $i, $payload, $weight, $gm?->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true]);
     }
@@ -837,6 +843,7 @@ class AnimationController extends Controller
         if (! $this->usage->tryConsume($t, 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         $res = EngineClient::make(180)
             ->post('/v1/filmsection', [
                 'brief' => trim((string) $p->title) !== '' ? $p->title."\n".mb_substr((string) $p->script, 0, 1800) : mb_substr((string) $p->script, 0, 2000),
@@ -854,14 +861,14 @@ class AnimationController extends Controller
                 'gen_lines' => $this->textGenLines($tm),
             ]);
         if (! $res->successful()) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível regenerar a seção agora.'], 502);
         }
         $values = array_map(fn ($v) => (string) $v, (array) $res->json('beat_values'));
         $field = self::PLAN_SECTIONS[$section];
         if ($field !== '' && count($values) < count($sb)) {
-            $this->usage->refund($t, 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($t, 'text', 1, $tm?->cost_credits, $debito);
 
             return response()->json(['ok' => false, 'error' => 'A seção voltou incompleta — tente de novo.'], 502);
         }
@@ -1115,6 +1122,7 @@ class AnimationController extends Controller
         }
         $opts = [
             'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
+            'musicVolume' => VolumeDaTrilha::valor($r),
             'musicPrompt' => (string) $r->input('musicPrompt', ''),
             'transition' => (string) $r->input('transition', ''),
         ];

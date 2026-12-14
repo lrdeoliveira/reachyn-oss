@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Project;
+use Illuminate\Support\Collection;
 
 /**
  * O ROTEIRO SAINDO DAQUI — escaleta → Fountain (texto puro) e FDX (XML do Final Draft).
@@ -28,7 +29,7 @@ final class Screenplay
     /**
      * Fountain: texto puro que qualquer editor moderno importa.
      *
-     * @param  \Illuminate\Support\Collection|array  $scens  cenários indexados por id
+     * @param  Collection|array  $scens  cenários indexados por id
      */
     public static function fountain(Project $p, $scens = []): string
     {
@@ -80,7 +81,7 @@ final class Screenplay
      * FDX: o XML do Final Draft. Cada parágrafo carrega o tipo, que é o que faz outro programa
      * saber o que é cabeçalho e o que é fala sem adivinhar pela indentação.
      *
-     * @param  \Illuminate\Support\Collection|array  $scens
+     * @param  Collection|array  $scens
      */
     public static function fdx(Project $p, $scens = []): string
     {

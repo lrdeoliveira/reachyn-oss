@@ -5,7 +5,7 @@
 // depois de aprovado é que ele vira clipe. Animar de texto puro devolve movimento
 // genérico; animar de um quadro aprovado devolve a peça do usuário se mexendo.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Brush, Clapperboard, Clock, Cpu, ImagePlus, PenLine, Ratio, Shapes, Type } from "lucide-react";
 import { SeletorModeloImagem } from "@/components/SeletorModeloImagem";
 import { EscolherImagem } from "@/components/EscolherImagem";
@@ -17,6 +17,15 @@ import { rotuloModelo } from "@/lib/motor";
 import { emOrdem } from "@/lib/ordem";
 import { CARD as card, type ContextoMidia } from "./tipos";
 import type { ModelosDeMidia } from "./useModelosDeMidia";
+import { lerArmazenado, useArmazenado } from "@/lib/navegador";
+
+/** Fila de clipes salva (JSON) → lista de URLs; corrompida = vazia (a fila vale só nesta visita). */
+function lerClipes(raw: string | null): string[] {
+  try {
+    const v = JSON.parse(raw || "[]");
+    return Array.isArray(v) ? v.filter((u): u is string => typeof u === "string") : [];
+  } catch { return []; }
+}
 
 export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia; modelos: ModelosDeMidia; busy: string | null; anyBusy: boolean }) {
   const { draftId, media, setMedia, mediaNets, adotarDraft, setBusy, setMsg, intervalo, jobs } = ctx;
@@ -33,17 +42,21 @@ export function CardMotion({ ctx, modelos, busy, anyBusy }: { ctx: ContextoMidia
   // 🎬 Clipes de motion ACUMULADOS nesta sessão. Cada aprovação de tela vira um clipe; quando há
   // 2 ou mais, dá pra juntar tudo num vídeo só. Antes o motion parava numa peça de 4-15s e montar
   // uma sequência exigia baixar cada clipe e abrir um editor fora.
-  const [motionClipes, setMotionClipes] = useState<string[]>([]);
+  // undefined = nada mudou nesta visita: vale a fila salva do rascunho (ver abaixo).
+  const [clipesDaVisita, setClipesDaVisita] = useState<{ chave: string | null; lista: string[] } | null>(null);
   // A sequência sobrevive a recarregar a página: antes ela vivia só na memória da tela, e quem
   // recarregava no meio perdia a fila e não conseguia mais juntar (os clipes ficavam soltos na galeria).
   const chaveClipes = draftId ? `reachyn.motion.clipes.${draftId}` : null;
-  useEffect(() => {
-    if (!chaveClipes) return;
-    try {
-      const salvos = JSON.parse(localStorage.getItem(chaveClipes) || "[]");
-      if (Array.isArray(salvos) && salvos.length) setMotionClipes((atual) => (atual.length ? atual : salvos.filter((u) => typeof u === "string")));
-    } catch { /* sem storage: a fila vale só nesta visita */ }
-  }, [chaveClipes]);
+  const [clipesSalvosRaw] = useArmazenado(chaveClipes);
+  const clipesSalvos = useMemo(() => lerClipes(clipesSalvosRaw), [clipesSalvosRaw]);
+  const motionClipes = clipesDaVisita?.chave === chaveClipes ? clipesDaVisita.lista : clipesSalvos;
+  // Updater sobre o estado ATUAL (o clipe novo chega num callback assíncrono, depois do polling):
+  // sem mudança nesta visita, parte da fila salva, relida do storage na hora.
+  const setMotionClipes = (f: string[] | ((prev: string[]) => string[])) =>
+    setClipesDaVisita((cur) => {
+      const base = cur?.chave === chaveClipes ? cur.lista : lerClipes(chaveClipes ? lerArmazenado(chaveClipes) : null);
+      return { chave: chaveClipes, lista: typeof f === "function" ? f(base) : f };
+    });
   useEffect(() => {
     if (!chaveClipes) return;
     try {

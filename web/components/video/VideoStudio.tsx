@@ -20,24 +20,26 @@
 // ⚠️ Precedente seguido: a aba Movies absorvendo a aba Filme (a69638e) — a rota velha vira
 // redirect 307 (/vox → /video), o componente legado é DELETADO e o SideNav fica com um item só.
 
+import { ChipEstiloDoCanal, useEstiloDoCanal } from "@/components/studio/EstiloDoCanal";
+import { VolumeDaTrilha, volumeDaTrilhaSalvo } from "@/components/VolumeDaTrilha";
 import dynamic from "next/dynamic";
 import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
 import { useEffect, useRef, useState } from "react";
 import { Modelo, modeloEscolhido } from "@/components/Modelo";
 import { SugerirTemasYoutube } from "@/components/studio/SugerirTemasYoutube";
 import { Console, sfetch, type GenModelInfo } from "@/lib/api";
+import { useParametroDaUrl } from "@/lib/navegador";
 import { useJobs } from "@/lib/jobs";
 import { SceneCard, type VoxBeat } from "@/components/video/SceneCard";
 import { cartaoGrade } from "@/components/roteiro/cartaoCena";
 import { EscolherImagem } from "@/components/EscolherImagem";
 import { AbasCriar } from "@/components/AbasCriar";
 import { EstiloLegenda, useEstiloLegenda, legendaPayload } from "@/components/EstiloLegenda";
-import { ajudaMotor, marcaMotor, nomeModelo, rotuloMotor, rotuloModelo } from "@/lib/motor";
+import { nomeModelo, rotuloModelo } from "@/lib/motor";
 import { BarraEstilo, categoriaDe, useGruposEstilo } from "@/components/video/BarraEstilo";
 import { EscaletaPanel } from "@/components/escaleta/EscaletaPanel";
 import { ESTILO_VOX_SEL, resolverEstilo, type EstiloGrupo } from "@/lib/estilos";
 import { doPlano, salvarAgora } from "@/lib/roteiro";
-import { emOrdem } from "@/lib/ordem";
 import { AudioLines, Captions, Clapperboard, Clock, Cpu, Film, Gem, Image as ImageIcon, ImagePlus, Languages, Link2, Mic, Music, Palette, PenLine, Ratio, Sparkles, UserRound } from "lucide-react";
 import { Campo, Etapa, GRADE, ICONE_CARD, SEL, INP } from "@/components/ui/Etapas";
 import { gruposDeModelo } from "@/lib/gruposModelo";
@@ -45,6 +47,7 @@ import { padraoVideoCatalogo } from "@/lib/premium";
 import { NarradorSeletor } from "@/components/NarradorSeletor";
 import { CameraLenteCampos } from "@/components/CameraLenteCampos";
 import { CAMERA_LENTE_VAZIA, textoCameraLente, type CameraLente } from "@/lib/cameraLente";
+import { TAMANHOS_DO_FILME, cenasDoFilme, fraseDoFilme } from "@/lib/tamanhoDoFilme";
 import { confirmar } from "@/components/ui/Dialogo";
 
 // O canvas de cenas (React Flow) é pesado e só roda no navegador: carrega sob demanda, quando o
@@ -230,10 +233,15 @@ export function VideoStudio() {
   const [pesquisa, setPesquisa] = useState("");
   const [usarPesquisa, setUsarPesquisa] = useState(true);
   const [beatsN, setBeatsN] = useState(6);
+  // Tamanho do filme final (s). Escolhido, ele decide os beats; 0 = beats digitados à mão.
+  const [filmeSeg, setFilmeSeg] = useState(0);
   const [aspect, setAspect] = useState("9:16");
   // 🎬 Etapa aberta (Roteiro → Storyboard → Montar vídeo → Filme). `?etapa=` do endereço escolhe a
   // de entrada (é como /escaleta e /roteiro, agora redirects, caem na etapa certa).
-  const [etapa, setEtapa] = useState<Etapa>("roteiro");
+  // Etapa: o clique desta visita; sem clique, ?etapa= da URL; sem nada, o roteiro.
+  const [etapaEscolhida, setEtapa] = useState<Etapa | null>(null);
+  const etapaDaUrl = useParametroDaUrl("etapa");
+  const etapa: Etapa = etapaEscolhida ?? (etapaDaUrl === "roteiro" || etapaDaUrl === "storyboard" || etapaDaUrl === "montar" || etapaDaUrl === "filme" ? etapaDaUrl : "roteiro");
   // 🎨 ESTILO E DIREÇÃO (barra do topo): Técnica | Categoria | Estilo do catálogo único. O Vox é o
   // item `formato-vox` do catálogo — NÃO é mais o padrão ao abrir (decisão do dono, 2026-12-07).
   const [estiloSel, setEstiloSel] = useState("");
@@ -263,6 +271,12 @@ export function VideoStudio() {
   // 🔗 Continuidade entre cenas (só fora do Vox): o quadro inicial da cena 2+ é o final da anterior —
   // plano-sequência, sem imagem extra. Padrão LIGADO; viaja com o storyboard (story.vox.encadear).
   const [encadear, setEncadear] = useState(true);
+  // 🎨 Estilo do canal: o visual extraído dos vídeos de referência (Paleta de cores) entra na
+  // descrição de cada quadro. Lembrado no navegador, como as outras preferências da tela.
+  const [estiloDoCanal, alternarEstiloDoCanal] = useEstiloDoCanal();
+  // 🎭 Direto do personagem (só motor com ref_video): pula a imagem de cada cena — o clipe sai das
+  // imagens do personagem. Mais barato e rápido; perde o checkpoint de aprovar o quadro.
+  const [semQuadro, setSemQuadro] = useState(false);
   const [escolhendoBase, setEscolhendoBase] = useState(false);
   // Estilo da legenda QUEIMADA (só no genérico — o Vox tem a tipografia própria do formato).
   const [estiloLegenda, ajustarLegenda] = useEstiloLegenda();
@@ -271,9 +285,10 @@ export function VideoStudio() {
   const [narracao, setNarracao] = useState(true);
   const [legenda, setLegenda] = useState(true);
   const [musica, setMusica] = useState(true);
+  const [trilhaDesc, setTrilhaDesc] = useState(""); // clima da trilha; vazio = a padrão do formato
   // 🎙️ NARRADOR — quem lê a peça. "" = padrão da conta (a voz do tenant, que no RedFoxCode é a
   // voz clonada). `vozes` vem do provedor; `vozTenant` é só pra rotular o padrão com o nome dela.
-  const [vozes, setVozes] = useState<Voz[]>([]);
+  const [, setVozes] = useState<Voz[]>([]);
   const [voz, setVoz] = useState("");
   const [vozTenant, setVozTenant] = useState("");
   // As três direções opcionais — vazias, a peça é o Vox padrão de sempre.
@@ -287,7 +302,9 @@ export function VideoStudio() {
   const [busy, setBusy] = useState<null | "storyboard" | "gerartudo" | "montar" | "cena">(null);
   // 🧩 Canvas de cenas (modo avançado da etapa Montar vídeo): aberto/fechado e a chave que o remonta
   // quando o storyboard é enviado a ele.
-  const [canvasAberto, setCanvasAberto] = useState(false);
+  const [canvasEscolhido, setCanvasAberto] = useState<boolean | null>(null);
+  const painelDaUrl = useParametroDaUrl("painel");
+  const canvasAberto = canvasEscolhido ?? painelDaUrl === "canvas";
   const [canvasKey, setCanvasKey] = useState(0);
   const [escaletaAberta, setEscaletaAberta] = useState(false);
   // 📚 Biblioteca de personagens (a mesma que o seletor da barra lê) ganhou rota própria no Vídeo.
@@ -295,7 +312,7 @@ export function VideoStudio() {
   useRedeDeProtecao((m) => { setBusy(null); setMsg("❌ " + m); });
   // 💳 Saldo do provedor. null = não deu pra saber → não mostra nada (mostrar "0" sem ter
   // perguntado assusta à toa e ensina o cliente a ignorar o aviso).
-  const [saldo, setSaldo] = useState<number | null>(null);
+  const [, setSaldo] = useState<number | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -343,12 +360,6 @@ export function VideoStudio() {
   }, []);
 
   useEffect(() => {
-    const e = new URLSearchParams(window.location.search).get("etapa");
-    if (e === "roteiro" || e === "storyboard" || e === "montar" || e === "filme") setEtapa(e);
-    if (new URLSearchParams(window.location.search).get("painel") === "canvas") setCanvasAberto(true);
-  }, []);
-
-  useEffect(() => {
     const id = typeof window !== "undefined" ? localStorage.getItem(DRAFT_KEY) : null;
     if (!id) return;
     sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()).then((d) => {
@@ -377,7 +388,8 @@ export function VideoStudio() {
       if (Array.isArray(vox.char_ids) && vox.char_ids[0]) setCharId(String(vox.char_ids[0]));
       if (vox.img_base) setImagemBase(String(vox.img_base));
       if (vox.encadear === false) setEncadear(false);
-      setEtapa((e) => (e === "roteiro" && !new URLSearchParams(window.location.search).get("etapa") ? "storyboard" : e));
+      if (vox.sem_quadro === true) setSemQuadro(true);
+      setEtapa((e) => ((e ?? "roteiro") === "roteiro" && !new URLSearchParams(window.location.search).get("etapa") ? "storyboard" : e));
       if (vox.model) setModel(String(vox.model));
       if (vox.image_model) setImgModel(String(vox.image_model));
       if (["5", "6", "8", "10"].includes(String(vox.duration))) setDuracao(String(vox.duration));
@@ -417,6 +429,8 @@ export function VideoStudio() {
   // doutrina do formato em vez de virar clipe com teto de fala errado.
   const durCena = ehVox ? (DURACOES_VOX.includes(duracao) ? Number(duracao) : DUR_VOX) : (Number(duracao) || 5);
   const MAX_CHARS = tetoChars(durCena);
+  const beatsDoFilme = filmeSeg ? cenasDoFilme(filmeSeg, durCena) : null;
+  const nBeats = beatsDoFilme ?? clampBeats(beatsN);
   const modeloAtual = models.find((m) => m.slug === model);
   const qualities = modeloAtual?.qualities ?? [];
   // 🎨 A DIREÇÃO do estilo genérico vira UM texto (o engine recebe craft, não slug): persona
@@ -438,7 +452,7 @@ export function VideoStudio() {
       const r = await sfetch("/api/studio/vox-roteiro", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          prompt: conteudo, scenes: clampBeats(beatsN), aspect, lang,
+          prompt: conteudo, scenes: nBeats, aspect, lang,
           // 🎨 O estilo decide a segmentação: "vox" pede o preset editorial (voxBeatSystem, duas
           // ilustrações por beat); qualquer outro cai na segmentação genérica de sempre.
           style: estilo || "", duration: String(durCena),
@@ -496,6 +510,8 @@ export function VideoStudio() {
         img_base: !ehVox ? imagemBase : "",
         image_model: !ehVox ? imgModel : "",
         encadear: !ehVox ? encadear : true,
+        ...(!ehVox && estiloDoCanal ? { estilo_do_canal: true } : {}),
+        sem_quadro: !ehVox && semQuadro && !!models.find((m) => m.slug === model)?.ref_video,
       }),
     });
     const d = await r.json();
@@ -660,7 +676,7 @@ export function VideoStudio() {
       const r = await sfetch("/api/studio/vox-montar", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          draftId, clipUrls: prontos.map((b) => b.clip_url), aspect, music: musica, style: estilo,
+          draftId, clipUrls: prontos.map((b) => b.clip_url), aspect, music: musica, musicVolume: volumeDaTrilhaSalvo(), ...(musica && trilhaDesc.trim() ? { musicPrompt: trilhaDesc.trim() } : {}), style: estilo,
           // 🎙️ As cenas saem MUDAS (o clipe não narra) — a voz entra na montagem, ancorada por
           // cena, com a fala do próprio storyboard.
           ...(narracao
@@ -877,10 +893,17 @@ export function VideoStudio() {
                 title="A imagem de cada cena, aprovada antes de animar" />
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <ChipEstiloDoCanal ligado={estiloDoCanal} alternar={alternarEstiloDoCanal} disabled={anyBusy} onde="a descrição de cada quadro" />
               {!!models.find((m) => m.slug === model)?.last_frame && (
                 <button type="button" disabled={anyBusy} onClick={() => setEncadear((v) => !v)} className={encadear ? "chip on" : "chip"}
                   title="Ligada: o quadro inicial de cada cena é o quadro final da anterior (plano-sequência, sem imagem extra) e as cenas geram em ordem. Desligada: cada cena tem o seu par de quadros.">
                   <Link2 size={14} /> Continuidade entre cenas{encadear ? " ✓" : ""}
+                </button>
+              )}
+              {!!models.find((m) => m.slug === model)?.ref_video && (
+                <button type="button" disabled={anyBusy} onClick={() => setSemQuadro((v) => !v)} className={semQuadro ? "chip on" : "chip"}
+                  title="Ligado: o clipe de cada cena sai direto das imagens do personagem (e da imagem base), sem gerar nem aprovar o quadro antes. Mais rápido e mais barato; a cena que já tem quadro continua partindo dele. Precisa de um personagem com imagem-base.">
+                  <UserRound size={14} /> Direto do personagem{semQuadro ? " ✓" : ""}
                 </button>
               )}
             </div>
@@ -947,7 +970,6 @@ export function VideoStudio() {
                 <span className="txt" style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--muted)", fontSize: ".74rem", textTransform: "uppercase", letterSpacing: ".04em" }}><ImagePlus size={12} /> Imagem base (opcional)</span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 {imagemBase && (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={imagemBase} alt="Imagem base" style={{ width: 38, height: 38, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line2)" }} />
                 )}
                 <button type="button" className="btn edit sm"
@@ -982,6 +1004,11 @@ export function VideoStudio() {
                 <Icone size={14} /> {nome}{on ? " ✓" : ""}
               </button>
             ))}
+            {musica && <VolumeDaTrilha />}
+            {musica && (
+              <input value={trilhaDesc} onChange={(e) => setTrilhaDesc(e.target.value)} maxLength={300}
+                placeholder="Estilo da trilha (opcional), ex.: documental, piano minimalista" style={{ ...inp, flex: "1 1 220px", minWidth: 0 }} />
+            )}
           </div>
           {/* Narrador no idioma da peça, com amostra e "ouvir o meu texto" (NarradorSeletor). */}
           {narracao && <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={conteudo} disabled={anyBusy} />}
@@ -1065,12 +1092,21 @@ export function VideoStudio() {
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <label className="txt" style={lbl}>Beats (capítulos)</label>
-            <input type="number" min={2} max={12} value={beatsN}
-              onChange={(e) => setBeatsN(Number(e.target.value))}
+            <input type="number" min={2} max={12} value={beatsDoFilme ?? beatsN}
+              onChange={(e) => { setFilmeSeg(0); setBeatsN(Number(e.target.value)); }}
               onBlur={() => setBeatsN(clampBeats(beatsN))}
               style={{ ...sel, width: 90 }}
               title="Quantas frases o raciocínio tem (2 a 12). Cada uma vira uma ilustração e um trecho de narração — mais beats, peça mais longa e mais cara." />
           </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label className="txt" style={lbl}>Tamanho do filme</label>
+            <select value={filmeSeg} onChange={(e) => setFilmeSeg(Number(e.target.value))} style={sel}
+              title="Quanto o vídeo final dura. Os beats saem daqui: tamanho ÷ duração da cena.">
+              <option value={0}>Pelos beats ({clampBeats(beatsN) * durCena} s)</option>
+              {TAMANHOS_DO_FILME.map((t) => <option key={t} value={t}>{t} segundos</option>)}
+            </select>
+          </div>
+          {filmeSeg > 0 && <span className="txt" style={{ color: "var(--muted)", fontSize: ".76rem", alignSelf: "center" }}>{fraseDoFilme(filmeSeg, durCena)}</span>}
             </div>
         <SecaoExtra titulo="📝 Roteiro" dica="Regras extras de ESTRUTURA do roteiro — entram por cima das regras do formato, nunca no lugar delas."
           presets={PRESETS_ROTEIRO} valor={roteiroExtra} onChange={setRoteiroExtra}
@@ -1141,6 +1177,7 @@ export function VideoStudio() {
                   vox={ehVox}
                   encadeia={encadear}
                   motorUsaFim={models.length === 0 || !!models.find((m) => m.slug === model)?.last_frame}
+                  direto={semQuadro && !!models.find((m) => m.slug === model)?.ref_video}
                   beat={b}
                   index={i}
                   intervalo={intervalo(i, durCena)}
@@ -1215,7 +1252,7 @@ export function VideoStudio() {
                 {beats && <button className="btn edit auto" onClick={() => setEtapa("storyboard")}>← Voltar ao Storyboard</button>}
                 {beats && <button className="btn edit auto" disabled={anyBusy} onClick={abrirNoCanvas}
                   title="Leva as cenas, com quadros e clipes, para o canvas de cenas (modo avançado)">🧩 Abrir no canvas</button>}
-                <button className="btn edit auto" onClick={() => setCanvasAberto((v) => !v)}>
+                <button className="btn edit auto" onClick={() => setCanvasAberto(!canvasAberto)}>
                   {canvasAberto ? "Fechar o canvas" : "🧩 Canvas de cenas"}
                 </button>
               </div>

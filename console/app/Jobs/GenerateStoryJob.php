@@ -7,6 +7,7 @@ use App\Models\Draft;
 use App\Models\Tenant;
 use App\Services\UsageService;
 use App\Support\EngineClient;
+use App\Support\Piloto\Aprendizados;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -45,11 +46,14 @@ class GenerateStoryJob implements ShouldQueue
         public ?string $textModel = null, // modelo de TEXTO do seletor (provider_model_id; null = default engine)
         public ?int $textCost = null,     // custo em créditos cobrado no controller (estornado no markFailed)
         public string $title = '',        // título escolhido pelo operador; vazio = a IA escolhe no roteiro
+        public ?int $debitoId = null,     // débito do ROTEIRO (texto) cobrado no controller (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
     {
         $payload = ['theme' => $this->theme, 'character' => $this->character, 'scenario' => $this->scenario, 'lang' => $this->lang];
+        // 📝 Regras do canal (o que o dono ligou em "O que o piloto aprendeu").
+        $payload['rules'] = Aprendizados::paraOMotor($this->tenantId);
         if ($this->sceneCount > 0) {
             $payload['scenes'] = $this->sceneCount; // engine clampa; 0 = default
         }
@@ -120,8 +124,9 @@ class GenerateStoryJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'story', 1);
-            $usage->refund($t, 'text', 1, $this->textCost); // estorna o roteiro cobrado no controller
+            // 'story' é só cota (CREDIT_COST = 0): não existe lançamento de débito para citar.
+            $usage->refund($t, 'story', 1, null, null);
+            $usage->refund($t, 'text', 1, $this->textCost, $this->debitoId); // estorna o roteiro cobrado no controller
         }
         DB::transaction(function () use ($msg) {
             $d = Draft::lockForUpdate()->find($this->draftId);

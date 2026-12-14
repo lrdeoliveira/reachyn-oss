@@ -3,7 +3,8 @@
 // 📚 BIBLIOTECA do Vídeo — Personagens, Cenários e Elementos num lugar só (antes eram três itens do
 // grupo "Filme" no menu). É de onde saem a trava de identidade e as referências de cada cena do
 // Storyboard. As rotas antigas (/personagens, /cenarios, /elementos) redirecionam para cá.
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useParametroDaUrl } from "@/lib/navegador";
 import { Personagens } from "@/components/Personagens";
 import { Cenarios } from "@/components/biblioteca/Cenarios";
 import { Elementos } from "@/components/biblioteca/Elementos";
@@ -19,13 +20,11 @@ const SECOES: Aba<Sec>[] = [
 ];
 
 export function Biblioteca() {
-  const [sec, setSec] = useState<Sec>("personagens");
-  useEffect(() => {
-    const p = new URLSearchParams(window.location.search).get("sec");
-    if (p === "personagens" || p === "cenarios" || p === "elementos" || p === "banco-livre") setSec(p);
-  }, []);
+  const [clicada, setClicada] = useState<Sec | null>(null);
+  const p = useParametroDaUrl("sec");
+  const sec: Sec = clicada ?? (p === "personagens" || p === "cenarios" || p === "elementos" || p === "banco-livre" ? p : "personagens");
   const trocar = (s: Sec) => {
-    setSec(s);
+    setClicada(s);
     const u = new URL(window.location.href);
     u.searchParams.set("sec", s);
     window.history.replaceState(null, "", u);

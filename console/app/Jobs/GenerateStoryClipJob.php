@@ -44,6 +44,7 @@ class GenerateStoryClipJob implements ShouldQueue
         public string $usageKind, // bucket de cota: 'video'
         public int $weight,
         public ?int $costCredits = null, // custo em créditos do modelo escolhido (null = custo fixo por tipo)
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -103,7 +104,7 @@ class GenerateStoryClipJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, $this->usageKind, $this->weight, $this->costCredits);
+            $usage->refund($t, $this->usageKind, $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

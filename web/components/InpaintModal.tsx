@@ -139,7 +139,6 @@ export function InpaintModal({ url, draftId, onClose, onQueued }: {
       </div>
 
       <div style={{ position: "relative", maxWidth: "min(92vw, 960px)", maxHeight: "58vh" }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img ref={imgRef} src={url} alt="imagem a corrigir" onLoad={ajustarCanvas}
           style={{ display: "block", maxWidth: "100%", maxHeight: "58vh", borderRadius: 8 }} />
         <canvas ref={canvasRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up}

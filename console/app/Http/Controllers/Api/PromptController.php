@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Prompt;
 use App\Support\EstiloCatalogo;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Request;
 
 /**
@@ -16,7 +17,7 @@ class PromptController extends Controller
     /** ?kind=image|video devolve só as personas daquele alvo (select de persona do Studio). */
     public function index(Request $r)
     {
-        $q = Prompt::where('tenant_id', $r->user()->tenant_id);
+        $q = Prompt::where('tenant_id', MarcaAtiva::id($r));
         if ($kind = $r->query('kind')) {
             abort_unless(in_array($kind, ['image', 'video'], true), 422);
             $q->personas($kind);
@@ -44,7 +45,7 @@ class PromptController extends Controller
             'kind' => 'nullable|in:image,video', // persona de estilo; ausente = prompt de texto
             'content' => 'required|string|max:20000',
         ]);
-        $data['tenant_id'] = $r->user()->tenant_id;
+        $data['tenant_id'] = MarcaAtiva::id($r);
         $data['title'] = trim((string) ($data['title'] ?? '')) ?: 'Sem título';
 
         return response()->json(['ok' => true, 'prompt' => Prompt::create($data)], 201);
@@ -52,7 +53,7 @@ class PromptController extends Controller
 
     public function update(Request $r, Prompt $prompt)
     {
-        abort_unless($prompt->tenant_id === $r->user()->tenant_id, 404);
+        abort_unless($prompt->tenant_id === MarcaAtiva::id($r), 404);
         $data = $r->validate([
             'title' => 'nullable|string|max:200',
             'kind' => 'nullable|in:image,video',
@@ -68,7 +69,7 @@ class PromptController extends Controller
 
     public function destroy(Request $r, Prompt $prompt)
     {
-        abort_unless($prompt->tenant_id === $r->user()->tenant_id, 404);
+        abort_unless($prompt->tenant_id === MarcaAtiva::id($r), 404);
         $prompt->delete();
 
         return response()->json(['ok' => true]);

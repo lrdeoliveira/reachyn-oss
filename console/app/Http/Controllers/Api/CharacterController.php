@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\GenerateCharacterJob;
 use App\Jobs\GenerateModelSheetJob;
 use App\Models\Character;
+use App\Models\ElencoPronto;
 use App\Models\GenModel;
 use App\Models\Prompt;
 use App\Rules\MidiaDaCasa;
@@ -15,8 +16,10 @@ use App\Services\UsageService;
 use App\Support\AssetPrompt;
 use App\Support\EngineClient;
 use App\Support\GenPayload;
+use App\Support\MarcaAtiva;
 use App\Support\MoldePersonagem;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -60,7 +63,7 @@ class CharacterController extends Controller implements HasMiddleware
     public static function middleware(): array
     {
         return [
-            new Middleware('subscribed', only: ['generateBase', 'generateSheet', 'editBase', 'fromImage', 'regeneratePanel', 'addOutfit', 'extractFromBase', 'personaChat']),
+            new Middleware('subscribed', only: ['generateBase', 'baseFromPhotos', 'generateSheet', 'editBase', 'fromImage', 'regeneratePanel', 'addOutfit', 'extractFromBase', 'personaChat']),
         ];
     }
 
@@ -73,8 +76,7 @@ class CharacterController extends Controller implements HasMiddleware
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -89,7 +91,7 @@ class CharacterController extends Controller implements HasMiddleware
     {
         $style = $r->input('style');
         if (is_string($style) && trim($style) !== '' && ! in_array($style, AssetPrompt::STYLES, true)) {
-            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+            throw new HttpResponseException(response()->json([
                 'ok' => false,
                 'error' => "Estilo \"{$style}\" não existe. Use um destes: ".implode(', ', AssetPrompt::STYLES).'.',
                 'styles' => AssetPrompt::STYLES,
@@ -157,6 +159,35 @@ class CharacterController extends Controller implements HasMiddleware
             'archetype' => $data['archetype'] ?? null,
             'logline' => trim((string) ($data['logline'] ?? '')) ?: null,
             'bible' => $data['bible'] ?? null,
+        ]);
+
+        return response()->json(['ok' => true, 'character' => $c], 201);
+    }
+
+    /** GET /api/characters/elenco → o elenco pronto (personagens nossos, já com imagem-base). */
+    public function elenco(): JsonResponse
+    {
+        return response()->json(['ok' => true, 'elenco' => ElencoPronto::disponiveis()
+            ->map(fn (ElencoPronto $e) => $e->only(['chave', 'nome', 'papel', 'estilo', 'base_url']))->values()]);
+    }
+
+    /** POST /api/characters/elenco/{chave} → copia o personagem do elenco pronto para a conta.
+     *  Sem crédito: a imagem-base já existe. O model sheet é gerado depois, como em qualquer
+     *  personagem (e aí cobra). A cópia é independente: editar não muda o elenco nem os outros. */
+    public function usarDoElenco(Request $r, string $chave): JsonResponse
+    {
+        $e = ElencoPronto::where('chave', $chave)->where('ativo', true)->whereNotNull('base_url')->first();
+        if (! $e) {
+            return response()->json(['ok' => false, 'error' => 'Personagem do elenco não encontrado.'], 404);
+        }
+        $c = Character::create([
+            'tenant_id' => $this->tenant($r)->id,
+            'name' => $e->nome,
+            'description' => $e->descricao,
+            'style' => $this->normStyle($e->estilo),
+            'image_model' => 'img-grok',
+            'base_url' => $e->base_url,
+            'logline' => mb_substr($e->papel, 0, 240),
         ]);
 
         return response()->json(['ok' => true, 'character' => $c], 201);
@@ -322,6 +353,7 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($this->tenant($r), 'text', 1, $tm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de texto.'], 402);
         }
+        $debitoBiblia = $this->usage->ultimoDebito();
 
         try {
             $resp = $this->engine()->timeout(150)->post('/v1/characterbible', [
@@ -334,13 +366,13 @@ class CharacterController extends Controller implements HasMiddleware
             ]);
             $b = $resp->successful() ? $resp->json() : null;
             if (! is_array($b) || trim((string) ($b['lock'] ?? '')) === '') {
-                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
 
                 return response()->json(['ok' => false, 'error' => 'A IA não reconheceu o personagem na foto. Tente outra imagem.'], 502);
             }
             $this->ajustaSeReserva($this->tenant($r), $tm, $resp);
         } catch (\Throwable $e) {
-            $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+            $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
 
             return response()->json(['ok' => false, 'error' => 'Não foi possível extrair agora.'], 502);
         }
@@ -360,6 +392,7 @@ class CharacterController extends Controller implements HasMiddleware
         $aplicado = null;
         if ($molde && $sys = MoldePersonagem::conteudo($this->tenant($r)->id, $molde)) {
             if ($this->usage->tryConsume($this->tenant($r), 'text', 1, $tm?->cost_credits)) {
+                $debitoMolde = $this->usage->ultimoDebito();
                 try {
                     $d = $this->engine()->timeout(150)->post('/v1/chat', [
                         'system' => $sys,
@@ -376,10 +409,10 @@ class CharacterController extends Controller implements HasMiddleware
                         $c->update(['description' => mb_substr($txt, 0, 4000)]);
                         $aplicado = $molde;
                     } else {
-                        $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                        $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoMolde);
                     }
                 } catch (\Throwable $e) {
-                    $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                    $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoMolde);
                 }
             }
         }
@@ -410,7 +443,7 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $res = $this->reserve($r, $gm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
-        [$weight, $costCredits] = $res;
+        [$weight, $costCredits, $debito] = $res;
         $prompt = $this->basePromptText($desc, $style); // ver o docblock do método pro porquê do framing
         $payload = ['prompt' => $prompt, 'aspect' => '3:4', 'style' => $style];
         if ($gm) {
@@ -421,12 +454,12 @@ class CharacterController extends Controller implements HasMiddleware
             }
         }
         if (! $this->claim($c, ['description' => $desc, 'style' => $style, 'status' => 'base', 'image_model' => $gm?->slug])) {
-            $this->usage->refund($this->tenant($r), 'image', $weight, $costCredits);
+            $this->usage->refund($this->tenant($r), 'image', $weight, $costCredits, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
         GenerateCharacterJob::dispatch($c->id, $this->tenant($r)->id, 'base',
-            $payload, $weight, $costCredits);
+            $payload, $weight, $costCredits, debitoId: $debito);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -447,6 +480,58 @@ class CharacterController extends Controller implements HasMiddleware
         $c->update(['base_url' => $url]);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
+    }
+
+    /** Motor das bases a partir de VÁRIAS fotos: o grok (assinatura) aceita até 4 referências na
+     *  mesma geração. Os i2i do catálogo seguram uma só, e uma foto não mostra o rosto e o corpo
+     *  inteiros — por isso a base de pessoa real saía parecida, não a mesma (2026-12-12). */
+    private const MODEL_BASE_FOTOS = 'img-grok';
+
+    /** POST /api/characters/{id}/base-from-photos (multipart: files[] 2-4, description?) → gera a
+     *  imagem-base a partir de 2 a 4 fotos do MESMO sujeito (rosto de perto, corpo inteiro, outro
+     *  ângulo). As fotos ficam no acervo; a base nasce delas, de frente e em fundo neutro, e vira a
+     *  âncora do model sheet e das cenas como qualquer base. */
+    public function baseFromPhotos(Request $r, string $id): JsonResponse
+    {
+        $c = $this->character($r, $id);
+        if ($busy = $this->busy($c)) {
+            return $busy;
+        }
+        $r->validate([
+            'files' => 'required|array|min:2|max:4',
+            'files.*' => 'file|mimes:jpg,jpeg,png,webp|max:10240',
+        ]);
+        $gm = GenModel::resolveSelectable(self::MODEL_BASE_FOTOS, 'image', $this->tenant($r)->plan);
+        if (! $gm || $gm->refsMax() < 2) {
+            return response()->json(['ok' => false, 'error' => 'A geração a partir de várias fotos não está disponível agora.'], 503);
+        }
+        $urls = [];
+        foreach ((array) $r->file('files') as $file) {
+            $urls[] = StudioController::storeUploadedFile($file, strtolower((string) ($file->guessExtension() ?: 'jpg')), 'image');
+        }
+        if (! $res = $this->reserve($r, $gm->cost_credits)) {
+            return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
+        }
+        [$weight, $costCredits, $debito] = $res;
+        $desc = trim((string) ($r->input('description') ?: $c->description));
+        $style = $this->normStyle($c->style);
+        $prompt = 'All reference images are photos of the SAME single subject, taken from different distances and angles. '
+            .'Combine them into ONE clean character reference: the exact face, hair, skin tone, body shape, height proportions and clothing they show. '
+            .'Full body, front view, standing in a neutral relaxed pose, looking at the camera, the whole body from head to feet with margin. '
+            .'Plain seamless light-gray studio background, soft even lighting, no props, no text, no other people.'
+            .($desc !== '' ? ' Notes about the subject: '.mb_substr($desc, 0, 600).'.' : '');
+        $payload = [
+            'prompt' => $prompt, 'aspect' => '3:4', 'style' => $style, 'imageUrls' => $urls,
+            'anchorIdentity' => true, 'provider' => $gm->provider, 'model' => $gm->provider_model_id,
+        ];
+        if (! $this->claim($c, ['status' => 'base', 'image_model' => $gm->slug])) {
+            $this->usage->refund($this->tenant($r), 'image', $weight, $costCredits, $debito);
+
+            return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
+        }
+        GenerateCharacterJob::dispatch($c->id, $this->tenant($r)->id, 'base', $payload, $weight, $costCredits, debitoId: $debito);
+
+        return response()->json(['ok' => true, 'character' => $c->fresh(), 'photos' => $urls]);
     }
 
     /** POST /api/characters/{id}/sheet { lang? } → gera o MODEL SHEET COMPLETO (turnaround +
@@ -478,6 +563,7 @@ class CharacterController extends Controller implements HasMiddleware
             $c->forceFill(['text_model' => $tm->slug])->save(); // persiste o usado (criação legada/troca)
         }
         $bibleCharged = $this->usage->tryConsume($this->tenant($r), 'text', 1, $tm?->cost_credits);
+        $debitoBiblia = $bibleCharged ? $this->usage->ultimoDebito() : null;
         try {
             $resp = $bibleCharged ? $this->engine()->post('/v1/characterbible', [
                 'name' => $c->name, 'description' => $c->description, 'style' => $c->style, 'lang' => $lang,
@@ -488,11 +574,11 @@ class CharacterController extends Controller implements HasMiddleware
                 $lock = (string) ($b['lock'] ?? '');
                 $bible = array_intersect_key($b, array_flip(['subject', 'palette', 'traits', 'accessories', 'expressions']));
             } elseif ($bibleCharged) {
-                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
             }
         } catch (\Throwable $e) {
             if ($bibleCharged) {
-                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
             }
             // segue sem bíblia (prompt genérico)
         }
@@ -520,6 +606,7 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($this->tenant($r), 'image', $perWeight * $n, $perCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoSheet = $this->usage->ultimoDebito();
 
         // 4) salva lock/bible + marca gerando e ZERA as folhas antigas (regeneração do zero) — atômico.
         $upd = ['status' => 'sheet', 'sheet_pending' => $n, 'sheets' => []];
@@ -530,13 +617,13 @@ class CharacterController extends Controller implements HasMiddleware
             $upd['bible'] = $bible;
         }
         if (! $this->claim($c, $upd)) {
-            $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost);
+            $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost, $debitoSheet);
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
 
         // 5) UM job orquestrador gera todos os shots (concorrente) + compõe as folhas.
-        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, $bible, $lang, null, $perWeight, $perCost);
+        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, $bible, $lang, null, $perWeight, $perCost, '', $debitoSheet);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -824,14 +911,14 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $res = $this->reserve($r, $cost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
-        [$weight, $costCredits] = $res;
+        [$weight, $costCredits, $debito] = $res;
         if (! $this->claim($c, ['status' => 'edit'])) {
-            $this->usage->refund($this->tenant($r), 'image', $weight, $costCredits);
+            $this->usage->refund($this->tenant($r), 'image', $weight, $costCredits, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
         GenerateCharacterJob::dispatch($c->id, $this->tenant($r)->id, 'edit',
-            ['prompt' => $prompt, 'aspect' => '3:4', 'style' => $c->style, 'imageUrls' => [$c->base_url]], $weight, $costCredits);
+            ['prompt' => $prompt, 'aspect' => '3:4', 'style' => $c->style, 'imageUrls' => [$c->base_url]], $weight, $costCredits, debitoId: $debito);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -869,6 +956,7 @@ class CharacterController extends Controller implements HasMiddleware
             if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
                 return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
             }
+            $debito = $this->usage->ultimoDebito();
             $url = $this->engine()->timeout(300)->post('/v1/image', [
                 'prompt' => 'Keep this EXACT person completely unchanged — same face, body, hair, skin, '
                     .'clothing and pose. ONLY replace the entire background with a plain seamless solid '
@@ -888,11 +976,12 @@ class CharacterController extends Controller implements HasMiddleware
             if (! $this->usage->tryConsume($t, 'image', $weight, $cost)) {
                 return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
             }
+            $debito = $this->usage->ultimoDebito();
             $url = $this->engine()->timeout(300)->post('/v1/enhance', GenPayload::enhancePayload($gm, $src))->json('url');
         }
 
         if (! $url) {
-            $this->usage->refund($t, 'image', $weight, $cost);
+            $this->usage->refund($t, 'image', $weight, $cost, $debito);
 
             return response()->json(['ok' => false, 'error' => 'o processamento não retornou imagem — tente de novo'], 502);
         }
@@ -943,6 +1032,7 @@ class CharacterController extends Controller implements HasMiddleware
             $c->forceFill(['text_model' => $tm->slug])->save(); // persiste o usado (criação legada/troca)
         }
         $bibleCharged = $this->usage->tryConsume($this->tenant($r), 'text', 1, $tm?->cost_credits);
+        $debitoBiblia = $bibleCharged ? $this->usage->ultimoDebito() : null;
         try {
             $resp = $bibleCharged ? $this->engine()->timeout(150)->post('/v1/characterbible', [
                 'name' => $c->name, 'style' => $c->style, 'lang' => $lang, 'imageDataUrl' => $dataUrl,
@@ -953,11 +1043,11 @@ class CharacterController extends Controller implements HasMiddleware
                 $lock = (string) ($b['lock'] ?? '');
                 $bible = array_intersect_key($b, array_flip(['subject', 'palette', 'traits', 'accessories', 'expressions']));
             } elseif ($bibleCharged) {
-                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
             }
         } catch (\Throwable $e) {
             if ($bibleCharged) {
-                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits);
+                $this->usage->refund($this->tenant($r), 'text', 1, $tm?->cost_credits, $debitoBiblia);
             }
             // segue sem bíblia
         }
@@ -981,6 +1071,7 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($this->tenant($r), 'image', $perWeight * $n, $perCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoSheet = $this->usage->ultimoDebito();
 
         // 5) grava base + lock/bíblia + marca gerando; UM job orquestrador gera os shots e compõe.
         $upd = ['base_url' => $baseUrl, 'status' => 'sheet', 'sheet_pending' => $n, 'sheets' => []];
@@ -991,11 +1082,11 @@ class CharacterController extends Controller implements HasMiddleware
             $upd['bible'] = $bible;
         }
         if (! $this->claim($c, $upd)) {
-            $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost);
+            $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost, $debitoSheet);
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
-        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, $bible, $lang, null, $perWeight, $perCost);
+        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, $bible, $lang, null, $perWeight, $perCost, '', $debitoSheet);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -1034,15 +1125,16 @@ class CharacterController extends Controller implements HasMiddleware
         if ($n > 0 && ! $this->usage->tryConsume($this->tenant($r), 'image', $perWeight * $n, $perCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoSheet = $n > 0 ? $this->usage->ultimoDebito() : null; // paleta (0 shots) não debita
         // status='sheet' + sheet_pending marcador (≥1) SEM zerar sheets[] (as outras folhas ficam).
         if (! $this->claim($c, ['status' => 'sheet', 'sheet_pending' => max(1, $n)])) {
             if ($n > 0) {
-                $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost);
+                $this->usage->refund($this->tenant($r), 'image', $perWeight * $n, $perCost, $debitoSheet);
             }
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
-        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, is_array($c->bible) ? $c->bible : null, $lang, $kind, $perWeight, $perCost, $tweak);
+        GenerateModelSheetJob::dispatch($c->id, $this->tenant($r)->id, is_array($c->bible) ? $c->bible : null, $lang, $kind, $perWeight, $perCost, $tweak, $debitoSheet);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -1091,6 +1183,7 @@ class CharacterController extends Controller implements HasMiddleware
             return response()->json(['ok' => false, 'error' => 'Envie 1 prancha (file) ou várias vistas (files[]).'], 422);
         }
 
+        $vistas = [];
         if (count($multi) >= 2) {
             // N vistas → compose no template do kind (turnaround de 10, head, poses…).
             $ordered = $sheetsSvc->orderShotUploads($multi, $kind);
@@ -1104,6 +1197,7 @@ class CharacterController extends Controller implements HasMiddleware
             }
             $lang = (string) $r->input('lang', 'pt-BR');
             $url = $sheetsSvc->composeFromUrls($c, $kind, $urls, $lang);
+            $vistas = $sheetsSvc->viewsFromUrls($kind, $urls);
             if ($url === null || $url === '') {
                 return response()->json(['ok' => false, 'error' => 'Não foi possível montar a prancha com as imagens enviadas.'], 502);
             }
@@ -1143,7 +1237,13 @@ class CharacterController extends Controller implements HasMiddleware
                 break;
             }
         }
-        $c->update(['sheets' => array_values($sheets), 'sheet_url' => $primary ?? ($sheets[0]['url'] ?? $c->sheet_url)]);
+        $upd = ['sheets' => array_values($sheets), 'sheet_url' => $primary ?? ($sheets[0]['url'] ?? $c->sheet_url)];
+        // Turnaround enviado vista por vista → guarda as vistas; prancha pronta numa imagem só →
+        // as vistas antigas eram de outra prancha e saem (ver App\Support\VistaDaCena).
+        if ($kind === 'angles' || $kind === 'turnaround') {
+            $upd['views'] = $vistas ?: null;
+        }
+        $c->update($upd);
 
         return response()->json(['ok' => true, 'character' => $c->fresh(), 'composed' => count($multi) >= 2]);
     }
@@ -1179,14 +1279,15 @@ class CharacterController extends Controller implements HasMiddleware
         if (! $this->usage->tryConsume($this->tenant($r), 'image', $perWeight, $perCost)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debito = $this->usage->ultimoDebito();
         if (! $this->claim($c, ['status' => 'sheet', 'sheet_pending' => 1])) {
-            $this->usage->refund($this->tenant($r), 'image', $perWeight, $perCost);
+            $this->usage->refund($this->tenant($r), 'image', $perWeight, $perCost, $debito);
 
             return response()->json(['ok' => false, 'error' => 'Já existe uma geração em andamento para este personagem.'], 409);
         }
         GenerateCharacterJob::dispatch($c->id, $this->tenant($r)->id, 'sheet-panel',
             ['prompt' => $p['prompt'], 'aspect' => $p['aspect'], 'style' => $c->style, 'imageUrls' => [$c->base_url], 'anchorIdentity' => true],
-            $perWeight, $perCost, 'outfit', $panelId, $desc);
+            $perWeight, $perCost, 'outfit', $panelId, $desc, $debito);
 
         return response()->json(['ok' => true, 'character' => $c->fresh()]);
     }
@@ -1361,6 +1462,6 @@ class CharacterController extends Controller implements HasMiddleware
             return null;
         }
 
-        return [$weight, $costCredits];
+        return [$weight, $costCredits, $this->usage->ultimoDebito()];
     }
 }

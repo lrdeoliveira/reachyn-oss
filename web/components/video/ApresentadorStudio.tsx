@@ -6,6 +6,7 @@ import { sfetch } from "@/lib/api";
 import { GalleryPicker } from "@/components/GalleryPicker";
 import { Campo, Etapa, GRADE, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { Spinner } from "@/components/ui/Spinner";
+import { emSeguida } from "@/lib/navegador";
 
 export type AvatarItem = {
   id: string;
@@ -173,7 +174,7 @@ export function ApresentadorStudio() {
   }, []);
 
   useEffect(() => {
-    void carregarCatalogo();
+    void emSeguida(carregarCatalogo);
   }, [carregarCatalogo]);
 
   useEffect(() => {
@@ -194,9 +195,9 @@ export function ApresentadorStudio() {
     };
   }, [pararPolling, pararPrevia]);
 
-  useEffect(() => {
-    pararPrevia();
-  }, [voiceId, audioMode, pararPrevia]);
+  // Trocar a voz ou o modo para a prévia que estiver tocando (nos próprios cliques, sem efeito).
+  const trocarVoz = (v: string) => { pararPrevia(); setVoiceId(v); };
+  const trocarModo = (m: "script" | "audio") => { pararPrevia(); setAudioMode(m); };
 
   const avataresFiltrados = useMemo(() => {
     const q = buscaAvatar.trim().toLowerCase();
@@ -232,7 +233,7 @@ export function ApresentadorStudio() {
   function selecionarAvatar(a: AvatarItem) {
     setAvatarId(a.id);
     if (a.default_voice_id && voices.some((v) => v.voice_id === a.default_voice_id)) {
-      setVoiceId(a.default_voice_id);
+      trocarVoz(a.default_voice_id);
     }
     const compativel = escolherMotorCompativel(a.supported_api_engines, engine, engines);
     if (compativel) {
@@ -398,7 +399,6 @@ export function ApresentadorStudio() {
                             style={{ display: "flex", flexDirection: "column", textAlign: "left" }}
                           >
                             {a.preview_image_url ? (
-                              // eslint-disable-next-line @next/next/no-img-element -- miniatura externa do catálogo de apresentadores
                               <img src={a.preview_image_url} alt={a.name} loading="lazy" style={{ width: "100%", aspectRatio: "1 / 1", objectFit: "cover", display: "block" }} />
                             ) : (
                               <div style={{ width: "100%", aspectRatio: "1 / 1", display: "grid", placeItems: "center", color: "var(--muted)" }}>
@@ -432,7 +432,6 @@ export function ApresentadorStudio() {
                   </div>
                   {imageUrl.trim() && (
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      {/* eslint-disable-next-line @next/next/no-img-element -- prévia da foto escolhida */}
                       <img src={imageUrl.trim()} alt="Foto escolhida" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 10, border: "1px solid var(--line2)" }} />
                       <button type="button" className="btn no xs" disabled={emAndamento} onClick={() => setImageUrl("")}>
                         Limpar foto
@@ -445,10 +444,10 @@ export function ApresentadorStudio() {
 
             <Etapa n={2} icone={Mic} titulo="Fala e voz" ajuda="Roteiro falado ou áudio pronto">
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className={audioMode === "script" ? "chip on" : "chip"} disabled={emAndamento} onClick={() => setAudioMode("script")}>
+                <button type="button" className={audioMode === "script" ? "chip on" : "chip"} disabled={emAndamento} onClick={() => trocarModo("script")}>
                   <Mic size={14} /> Roteiro falado + Voz
                 </button>
-                <button type="button" className={audioMode === "audio" ? "chip on" : "chip"} disabled={emAndamento} onClick={() => setAudioMode("audio")}>
+                <button type="button" className={audioMode === "audio" ? "chip on" : "chip"} disabled={emAndamento} onClick={() => trocarModo("audio")}>
                   <Volume2 size={14} /> Áudio pronto
                 </button>
               </div>
@@ -467,7 +466,7 @@ export function ApresentadorStudio() {
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
                     <div style={{ flex: "1 1 200px", minWidth: 0, maxWidth: "100%" }}>
                       <Campo icone={Volume2} rotulo="Voz">
-                        <select aria-label="Voz" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} style={SEL} disabled={emAndamento}>
+                        <select aria-label="Voz" value={voiceId} onChange={(e) => trocarVoz(e.target.value)} style={SEL} disabled={emAndamento}>
                           {voices.length === 0 && <option value="">Padrão do apresentador</option>}
                           {voices.map((v) => (
                             <option key={v.voice_id} value={v.voice_id}>

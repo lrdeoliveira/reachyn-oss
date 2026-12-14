@@ -24,10 +24,13 @@ export function useModelosDeMidia() {
     }).catch(() => {});
   }, []);
   // v2: ao trocar de modelo, reseta a qualidade pra default do modelo (ou 1ª). Sem qualidades → "".
-  useEffect(() => {
+  // Trocou o modelo (ou o catálogo): a resolução volta à padrão dele. Comparado na renderização.
+  const [videoVisto, setVideoVisto] = useState({ videoModel, videoModels });
+  if (videoVisto.videoModel !== videoModel || videoVisto.videoModels !== videoModels) {
+    setVideoVisto({ videoModel, videoModels });
     const m = videoModels.find((x) => x.slug === videoModel);
     setVideoQuality(m?.qualities?.length ? (m.default_quality || m.qualities[0].key) : "");
-  }, [videoModel, videoModels]);
+  }
   // Catálogo de MODELOS de imagem (text-to-image). Cada um com custo próprio. Vazio = back-end default.
   const [imageModels, setImageModels] = useState<ImageModel[]>([]);
   const [imageModel, setImageModel] = useState("");
@@ -47,10 +50,12 @@ export function useModelosDeMidia() {
     }).catch(() => {});
   }, []);
   // Ao trocar de modelo de imagem, reseta a qualidade pra default (ou 1ª); sem qualidades → "".
-  useEffect(() => {
+  const [imagemVisto, setImagemVisto] = useState({ imageModel, imageModels });
+  if (imagemVisto.imageModel !== imageModel || imagemVisto.imageModels !== imageModels) {
+    setImagemVisto({ imageModel, imageModels });
     const m = imageModels.find((x) => x.slug === imageModel);
     setImageQuality(m?.qualities?.length ? (m.default_quality || m.qualities[0].key) : "");
-  }, [imageModel, imageModels]);
+  }
 
   return {
     videoModels, videoModel, setVideoModel, videoQuality, setVideoQuality, gifVideoModel, setGifVideoModel,

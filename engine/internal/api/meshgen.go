@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/redfoxcode/reachyn/engine/internal/gerr"
 )
 
 // mesh — POST /v1/mesh {imageUrl, lock?, style?, seed?} → {url}. Síncrono, como o resto do
@@ -140,7 +142,7 @@ func (s *Server) julgarMalha(ctx context.Context, meshURL, lock string) (bool, s
 // ?model=… reporta o alvo que o pedido usaria; sem parâmetro, o alvo padrão.
 func (s *Server) meshGenHealth(w http.ResponseWriter, r *http.Request) {
 	nos, err := s.svc().MeshNos(r.Context(), r.URL.Query().Get("model"))
-	resp := map[string]any{"ok": err == nil && len(nos) > 0, "nodes": nos}
+	resp := map[string]any{"ok": err == nil && len(nos) > 0, "nodes": nos, "motivo": motivoDaMalha(nos, err)}
 	if err != nil {
 		resp["erro"] = err.Error()
 	}
@@ -149,4 +151,20 @@ func (s *Server) meshGenHealth(w http.ResponseWriter, r *http.Request) {
 	// uma consulta barata de UI numa chamada de rede que pode pendurar.
 	resp["render"] = strings.TrimSpace(os.Getenv("BLENDER_BRIDGE_URL")) != ""
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// motivoDaMalha — por que o gerador NÃO está pronto, em campo estruturado (o console decidia lendo
+// o texto de `erro`). "config" = desligado por configuração (URL/chave ausente, erro gerr.Config):
+// a tela avisa e não insiste. "sem_gerador" = o servidor responde, mas sem o nó de malha instalado.
+// "falha" = configurado e não respondeu: a tela tenta de novo. Vazio = pronto.
+func motivoDaMalha(nos []string, err error) string {
+	switch {
+	case err != nil && gerr.KindOf(err) == gerr.Config:
+		return "config"
+	case err != nil:
+		return "falha"
+	case len(nos) == 0:
+		return "sem_gerador"
+	}
+	return ""
 }

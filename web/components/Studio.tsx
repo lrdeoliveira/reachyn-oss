@@ -14,6 +14,7 @@ import { GalleryPicker } from "@/components/GalleryPicker";
 import { PromptPicker } from "@/components/PromptPicker";
 import { Carrossel } from "@/components/Carrossel";
 import { sfetch } from "@/lib/api";
+import { esquecerEntradas, useParametroDeEntrada } from "@/lib/navegador";
 import { useDialogo } from "@/components/ui/Dialogo";
 import { useJobs } from "@/lib/jobs";
 import { useComfy } from "@/components/ComfyStatus";
@@ -23,6 +24,7 @@ import { useIntervalos } from "@/components/studio/useIntervalos";
 import { useModelosDeMidia } from "@/components/studio/useModelosDeMidia";
 import { useEstilosDeMidia } from "@/components/studio/useEstilosDeMidia";
 import { useReferencias } from "@/components/studio/useReferencias";
+import { isOwnMedia } from "@/lib/media";
 import { useFormImagem, useFormVideo } from "@/components/studio/useFormularios";
 import { usePublicacao } from "@/components/studio/usePublicacao";
 import { useAcoesDaGaleria } from "@/components/studio/useAcoesDaGaleria";
@@ -41,6 +43,16 @@ import { GradeDeMidia } from "@/components/studio/GradeDeMidia";
 import { ModalVestirMarca } from "@/components/studio/ModalVestirMarca";
 
 export type { SecaoMidia, GerarPeca };
+
+/** Redes marcadas em "🎯 Para quais redes é a próxima mídia?" para um post (vazio = todas). */
+function lerNetsDoPost(draftId: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(`reachyn.mediaNets.${draftId}`) || "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia; gerar?: GerarPeca }) {
   // Mostra o bloco? Sem `secao` mostra tudo (comportamento antigo).
@@ -66,7 +78,15 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
   const [refOpen, setRefOpen] = useState(false); // Mídia: referência colapsada por padrão (expansível)
   const [media, setMedia] = useState<Media[]>([]);
   // #2 mídia por rede: redes-alvo da PRÓXIMA mídia gerada (vazio = serve todas as redes).
-  const [mediaNets, setMediaNets] = useState<string[]>([]);
+  // Fica guardada POR POST no navegador: trocar de aba (Imagem → Carrossel → Vídeo) recarrega a
+  // tela, e a escolha sumia — o cliente marcava as redes de novo a cada aba (2026-12-12).
+  const [netsSalvas, setNetsSalvas] = useState<{ id: string | null; v: string[] }>({ id: null, v: [] });
+  const mediaNets = draftId && netsSalvas.id !== draftId ? lerNetsDoPost(draftId) : netsSalvas.v;
+  const setMediaNets = (v: string[] | ((a: string[]) => string[])) => {
+    const novo = typeof v === "function" ? v(mediaNets) : v;
+    if (draftId) localStorage.setItem(`reachyn.mediaNets.${draftId}`, JSON.stringify(novo));
+    setNetsSalvas({ id: draftId, v: novo });
+  };
   // Filtro da galeria por rede ("" = todas).
   const [galleryFilter, setGalleryFilter] = useState("");
   // 🟢 Luz do ComfyUI: conta se o servidor de geração está de pé ANTES de gastar o clique num
@@ -89,6 +109,19 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
   const modelos = useModelosDeMidia();
   const estilos = useEstilosDeMidia();
   const refs = useReferencias();
+  // ⏭️ Veio da Galeria por "Continuar a cena": o último quadro do vídeo já entra como imagem de
+  // partida do clipe. Só aceita mídia do nosso acervo (o servidor confere de novo ao gerar).
+  const quadroDeEntrada = useParametroDeEntrada("quadro");
+  const continuacao = secao === "video" && !!quadroDeEntrada && isOwnMedia(quadroDeEntrada);
+  useEffect(() => {
+    if (secao !== "video" || !quadroDeEntrada) return;
+    const u = new URL(window.location.href);
+    u.searchParams.delete("quadro");
+    window.history.replaceState(null, "", u);
+    if (isOwnMedia(quadroDeEntrada)) refs.escolherDaGaleria(quadroDeEntrada);
+    return () => esquecerEntradas("quadro");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só na entrada da tela
+  }, [secao, quadroDeEntrada]);
   const img = useFormImagem();
   const vid = useFormVideo();
   useEffect(() => { sfetch("/api/usage").then((r) => r.json()).then((j) => { if (j?.ok) { setMyVoice(j.voice_id || null); if (j.content_lang) setDefaultLang(j.content_lang); } }).catch(() => {}); }, []);
@@ -119,12 +152,15 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
   // todos os botões de execução ficam desabilitados — evita duplo-clique e execuções concorrentes.
   const anyBusy = busy !== null || !!galeria.enhancing || galeria.composing;
 
+  const { carregarDoRascunho } = pub;
   // Carrega o rascunho atual (localStorage) ao montar — estado compartilhado entre os itens da sidebar.
   useEffect(() => {
     const id = typeof window !== "undefined" ? localStorage.getItem(KEY) : null;
-    if (!id) { setLoaded(true); return; }
-    sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()).then((d) => {
-      if (d.ok) {
+    // Sem rascunho salvo, a cadeia resolve com null e marca "carregado" no mesmo lugar que a
+    // busca — nada de setState síncrono no efeito (revisão 6).
+    const busca = id ? sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()) : Promise.resolve(null);
+    busca.then((d) => {
+      if (d?.ok) {
         setDraftId(d.draft.id); setKeyword(d.draft.keyword || "");
         setResearch(d.draft.research || null); setTexts(d.draft.texts || {});
         if (d.draft.texts_meta && typeof d.draft.texts_meta === "object") {
@@ -135,11 +171,11 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
           if (Object.keys(langs).length) setTextLangs(langs);
         }
         setMedia(d.draft.media || []);
-        pub.carregarDoRascunho(d.draft);
-      } else localStorage.removeItem(KEY);
+        carregarDoRascunho(d.draft);
+      } else if (id) localStorage.removeItem(KEY);
       setLoaded(true);
     }).catch(() => setLoaded(true));
-  }, []);
+  }, [carregarDoRascunho]);
 
   // #2: alterna a rede-alvo da próxima mídia gerada (vazio = todas).
   const toggleMediaNet = (v: string) => setMediaNets((a) => (a.includes(v) ? a.filter((x) => x !== v) : [...a, v]));
@@ -368,8 +404,10 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
           {ver("post") && pubPlatforms.length > 0 && <TextosDasPublicacoes pubPlatforms={pubPlatforms} texts={texts} textMeta={textMeta} langOf={langOf} />}
 
           {/* 🎯 Destino da mídia — para quais redes a próxima geração se destina (vazio = todas).
-              Nas abas Criar só aparece com um post aberto (sem post, não há redes a escolher). */}
-          {(!secao || ((secao === "post" || secao === "imagem" || secao === "video" || secao === "carrossel") && (secao === "post" || pubPlatforms.length > 0))) &&
+              Só nas abas que GERAM (Imagem, Vídeo, Carrossel) e com um post aberto. Saiu da tela
+              Mídia do post (2026-12-12): lá nada é gerado, a escolha não valia pra nada e o
+              cliente marcava as redes ali e de novo ao chegar no Carrossel. */}
+          {(!secao || ((secao === "imagem" || secao === "video" || secao === "carrossel") && pubPlatforms.length > 0)) &&
             <DestinoDaMidia pubPlatforms={pubPlatforms} mediaNets={mediaNets} setMediaNets={setMediaNets} toggleMediaNet={toggleMediaNet} />}
 
           {/* 🖼️ IMAGEM — formato + prompt (sob demanda) + estilo + gerar */}
@@ -391,6 +429,11 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
               endpoints nunca foram removidos (só a UI), então isto é a restauração do painel, não
               uma feature nova: Mídia volta a gerar imagem, GIF, logo, música E vídeo do post. */}
 
+          {continuacao && refs.inputImageUrl && ver("video") && (
+            <p className="txt" role="status" style={{ margin: "0 0 12px", padding: "10px 12px", borderRadius: 10, border: "1px solid var(--line2)", fontSize: ".84rem" }}>
+              Continuando a cena: o último quadro do vídeo já é a imagem de partida. Descreva o que acontece em seguida e gere o clipe com um modelo que aceite imagem.
+            </p>
+          )}
           {/* 🎬 GERAR VÍDEO — painel unificado com opções combináveis */}
           {ver("video") && (
             <CardVideo secao={secao} modelos={modelos} estilos={estilos} refs={refs} vid={vid} grade={grade} setGrade={setGrade}
@@ -408,6 +451,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
               geração de texto e o render é uma fila de N imagens com a capa na frente. */}
           {ver("carrossel") && <Carrossel
             draftId={draftId}
+            platforms={mediaNets}
             card={card}
             onDraft={adotarDraft}
             onMedia={async () => {
@@ -429,7 +473,7 @@ export function Studio({ step, secao, gerar }: { step: Step; secao?: SecaoMidia;
           {anexarOpen && <GalleryPicker kind="all" onPick={anexarDaGaleria} onClose={() => setAnexarOpen(false)} />}
 
           <GradeDeMidia secao={secao} media={media} pubPlatforms={pubPlatforms} galleryFilter={galleryFilter} setGalleryFilter={setGalleryFilter}
-            personagens={personagens} acoes={galeria} busy={busy} anyBusy={anyBusy} />
+            personagens={personagens} acoes={galeria} busy={busy} anyBusy={anyBusy} draftId={draftId} />
           {ver("post") && <button className="btn ok" style={{ maxWidth: 150 }} onClick={() => go("/aprovar")}>Ir pra Aprovar →</button>}
 
           {refs.pickerOpen && <GalleryPicker onPick={refs.escolherDaGaleria} onClose={() => refs.setPickerOpen(false)} />}

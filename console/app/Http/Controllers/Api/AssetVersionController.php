@@ -9,6 +9,8 @@ use App\Models\Draft;
 use App\Services\UsageService;
 use App\Support\EngineClient;
 use App\Support\GaleriaMalha;
+use App\Support\MarcaAtiva;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -29,8 +31,7 @@ class AssetVersionController extends Controller
 
     private function tenantId(Request $r): int
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t->id;
     }
@@ -126,7 +127,7 @@ class AssetVersionController extends Controller
 
         // Malha SUBIDA à mão entra na galeria igual à gerada: pro acervo, a origem não muda o que
         // a peça é. Fazer só na geração deixaria metade das malhas invisível no acervo.
-        GaleriaMalha::publica((int) $r->user()->tenant->id, $d['tipo'], (int) $dono->id, $dono->name ?? null, (string) $dados['mesh_url']);
+        GaleriaMalha::publica(MarcaAtiva::idObrigatorio($r), $d['tipo'], (int) $dono->id, $dono->name ?? null, (string) $dados['mesh_url']);
 
         return response()->json(['ok' => true, 'asset' => $dono->fresh()]);
     }
@@ -202,18 +203,19 @@ class AssetVersionController extends Controller
         // sem fim (baseline de segurança: cota de consumo em runtime).
         // Nuvem custa dinheiro de verdade: debita o custo do provedor em créditos (estornado pelo
         // job se a malha não vier). Local continua 0, como a tela sempre prometeu.
-        $t = $r->user()->tenant;
+        $t = MarcaAtiva::obrigatoria($r);
         $weight = $usage->weightFor('image');
         $custo = $nuvem ? self::MALHA_NUVEM_CREDITOS[$qualidade] : 0;
         if (! $usage->tryConsume($t, 'image', $weight, $custo)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração.'], 402);
         }
+        $debitoJob = $usage->ultimoDebito();
 
         // A partir daqui a resposta é IMEDIATA: quem termina o trabalho é o worker.
         // `mesh_msg` zera junto: o motivo é da rodada, não do asset — deixá-lo mostraria o erro
         // antigo colado na geração nova enquanto ela ainda está rodando.
         $dono->update(['mesh_status' => 'gerando', 'mesh_msg' => null]);
-        GenerateMeshJob::dispatch($d['tipo'], (int) $dono->id, (int) $t->id, $payload, $weight, $custo);
+        GenerateMeshJob::dispatch($d['tipo'], (int) $dono->id, (int) $t->id, $payload, $weight, $custo, debitoId: $debitoJob);
 
         // Volta SEM `mesh_url` de propósito — é o sinal de "caiu no polling". O front acompanha
         // `mesh_status` ('gerando' → null com a malha | 'aviso' | 'erro') em /api/characters
@@ -259,30 +261,74 @@ class AssetVersionController extends Controller
 
         // Sai da galeria junto: card apontando pra malha excluída é exatamente a "mídia morta"
         // que a galeria tem um caminho inteiro (clean-broken) só pra varrer. Não sujar é melhor.
-        GaleriaMalha::retira((int) $r->user()->tenant->id, $tipo, (int) $dono->id, $dono->name ?? null);
+        GaleriaMalha::retira(MarcaAtiva::idObrigatorio($r), $tipo, (int) $dono->id, $dono->name ?? null);
 
         return response()->json(['ok' => true, 'asset' => $dono->fresh()]);
     }
 
-    /** GET /api/mesh-health — o gerador de malha está instalado no Estúdio? A aba 3D usa isto
-     *  pra só mostrar o botão quando ele existe, em vez de falhar depois de minutos. */
+    /** Timeout (s) do probe de /api/mesh-health: é consulta de UI, não pode pendurar a tela. */
+    public const MALHA_SAUDE_TIMEOUT = 5;
+
+    /**
+     * GET /api/mesh-health — o gerador de malha está instalado no Estúdio? A aba 3D usa isto
+     * pra só mostrar o botão quando ele existe, em vez de falhar depois de minutos.
+     *
+     * `estado` separa as duas razões de `ok:false`, que pedem reações opostas na tela:
+     *  - `pronto`        gerador respondeu e tem motor;
+     *  - `desligado`     o engine respondeu e diz que não há gerador (não configurado / sem
+     *                    modelo): decisão de ambiente, tentar de novo não muda nada;
+     *  - `indisponivel`  o engine não respondeu ou deu erro (rede, timeout, 5xx, erro do motor
+     *                    configurado): falha transitória, vale tentar de novo com recuo.
+     * `ok` continua (= estado pronto) por compatibilidade.
+     */
     public function meshHealth(Request $r): JsonResponse
     {
-        $res = EngineClient::make(30)->get('/v1/mesh/health');
+        $nuvem = [];
+        $out = ['ok' => false, 'render' => false];
 
-        // `ok` = GERADOR de malha (ComfyUI) · `render` = blender-bridge (turntable/direções).
-        // São capacidades independentes: o bridge roda em container e funciona em produção,
-        // o gerador exige COMFY_URL. Engine fora do ar = as duas desligadas.
-        $out = $res->successful() ? $res->json() : ['ok' => false, 'render' => false];
-        // `nuvem` = provedores pagos com chave configurada no engine (só config, sem chamar a API).
-        $out['nuvem'] = [];
-        foreach (array_keys(self::MALHA_NUVEM_CREDITOS) as $prov) {
-            if (EngineClient::make(15)->get('/v1/mesh/health', ['model' => $prov])->json('ok')) {
-                $out['nuvem'][] = $prov;
-            }
+        try {
+            $res = EngineClient::make(self::MALHA_SAUDE_TIMEOUT)->get('/v1/mesh/health');
+        } catch (ConnectionException) {
+            $res = null;
         }
 
+        if ($res === null || ! $res->successful()) {
+            $out['estado'] = 'indisponivel';
+        } else {
+            // `ok` = GERADOR de malha (ComfyUI) · `render` = blender-bridge (turntable/direções).
+            // São capacidades independentes: o bridge roda em container e funciona em produção,
+            // o gerador exige COMFY_URL.
+            $out = array_merge($out, (array) $res->json());
+            $out['ok'] = ($out['ok'] ?? false) === true;
+            $out['estado'] = $out['ok'] ? 'pronto' : self::estadoDoGeradorFora((string) ($out['erro'] ?? ''), (string) ($out['motivo'] ?? ''));
+            // `nuvem` = provedores pagos com chave configurada no engine (só config, sem chamar a API).
+            foreach (array_keys(self::MALHA_NUVEM_CREDITOS) as $prov) {
+                try {
+                    $ligado = EngineClient::make(self::MALHA_SAUDE_TIMEOUT)->get('/v1/mesh/health', ['model' => $prov])->json('ok');
+                } catch (ConnectionException) {
+                    $ligado = false;
+                }
+                if ($ligado === true) {
+                    $nuvem[] = $prov;
+                }
+            }
+        }
+        $out['nuvem'] = $nuvem;
+
         return response()->json($out);
+    }
+
+    /** Engine respondeu `ok:false`. O `motivo` estruturado do engine decide: config/sem_gerador =
+     *  desligado por decisão; falha = indisponível. Engine antigo (sem `motivo`): pelo texto do
+     *  erro — sem erro ou "não configurado" = desligado; qualquer outro = indisponível. */
+    private static function estadoDoGeradorFora(string $erro, string $motivo = ''): string
+    {
+        if ($motivo !== '') {
+            return $motivo === 'falha' ? 'indisponivel' : 'desligado';
+        }
+        $erro = mb_strtolower($erro);
+
+        return ($erro === '' || str_contains($erro, 'não configurad') || str_contains($erro, 'desligad')) ? 'desligado' : 'indisponivel';
     }
 
     /**
@@ -384,7 +430,7 @@ class AssetVersionController extends Controller
     /** Renders 3D persistidos → um Draft na Galeria (mesmo padrão do sprite). */
     private function meshToGallery(Request $r, object $dono, string $receita, array $files): void
     {
-        $t = $r->user()?->tenant;
+        $t = MarcaAtiva::de($r);
         if (! $t || $files === []) {
             return;
         }

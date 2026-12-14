@@ -1,6 +1,7 @@
 // Geração de mídia do Estúdio (imagem, GIF, logo e vídeo): monta o pedido, envia e acompanha a
 // galeria até a peça aparecer. Saiu do Studio.tsx em 2026-12-10 sem mudar o fluxo.
 
+import { volumeDaTrilhaSalvo } from "@/components/VolumeDaTrilha";
 import { sfetch } from "@/lib/api";
 import { comCameraLente } from "@/lib/cameraLente";
 import { resolverEstilo } from "@/lib/estilos";
@@ -193,6 +194,7 @@ export async function gerarMidia(
     narration: v.narration,
     subtitles: v.subtitles,
     music: v.music,
+    musicVolume: volumeDaTrilhaSalvo(),
     premium: v.premium,
     // modelo de vídeo escolhido (só no modo padrão; o premium roteia pro Veo via a flag acima).
     model: !v.premium && videoModel ? videoModel : undefined,

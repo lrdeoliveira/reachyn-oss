@@ -32,6 +32,8 @@ const AJUSTES_UI: [string, string][] = [
   ["mao", "🎥 câmera na mão"],
 ];
 import { sfetch } from "@/lib/api";
+import { useSaudeMalha } from "@/lib/hooks/useSaudeMalha";
+import { MALHA_DESLIGADA, MALHA_INDISPONIVEL } from "@/lib/saudeMalha";
 import { useToast } from "@/components/ui/Toast";
 import { ChevronUp, ChevronDown, Trash2, Plus, Clapperboard, Box } from "lucide-react";
 import { renderMalha } from "@/lib/renderMalha";
@@ -82,14 +84,12 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
   // "o motor local de pose não está ativo neste ambiente" em 100% dos cliques em produção.
   // A "âncora" NÃO entra aqui: ela é renderizada no navegador (WebGL) e só faz upload do PNG,
   // então funciona em qualquer ambiente. Mesmo sinal dos botões de render da aba /3d.
-  const [estudioLocal, setEstudioLocal] = useState(false);
-  useEffect(() => {
-    sfetch("/api/mesh-health")
-      .then((r) => r.json())
-      .then((d) => setEstudioLocal(!!d?.ok))
-      .catch(() => setEstudioLocal(false));
-  }, []);
-  const semEstudio = "Precisa do seu estúdio local ligado — é ele que renderiza a malha e desenha o quadro.";
+  const { gerador: estudioLocal, indisponivel: estudioIndisponivel, desligado: estudioDesligado } = useSaudeMalha();
+  const semEstudio = estudioIndisponivel
+    ? MALHA_INDISPONIVEL
+    : estudioDesligado
+    ? MALHA_DESLIGADA
+    : "Precisa do seu estúdio local ligado — é ele que renderiza a malha e desenha o quadro.";
   const [decupando, setDecupando] = useState(false);
 
   useEffect(() => {
@@ -279,7 +279,6 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
                 </button>
               )}
               {s.ancora_url && (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img src={s.ancora_url} alt="âncora do ângulo" title="Âncora renderizada da malha"
                   style={{ width: 30, height: 30, objectFit: "cover", borderRadius: 5, border: "1px solid var(--line2)" }} />
               )}
@@ -293,7 +292,6 @@ export function PlanosDaCena({ sceneId, shots, meshUrl, aspect = "16:9", onChang
               )}
               {s.quadro_url && (
                 <a href={s.quadro_url} target="_blank" rel="noreferrer" title="Quadro gerado obedecendo a âncora — clique pra ver inteiro">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={s.quadro_url} alt="quadro do plano"
                     style={{ width: 30, height: 30, objectFit: "cover", borderRadius: 5, border: "1px solid var(--peach)", display: "block" }} />
                 </a>

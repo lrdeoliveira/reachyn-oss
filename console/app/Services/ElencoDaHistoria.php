@@ -84,10 +84,10 @@ class ElencoDaHistoria
                 $out['cota'] = true;
                 break;
             }
-            [$weight, $custo] = $res;
+            [$weight, $custo, $debito] = $res;
             $payload = $this->payload(AssetPrompt::personagem($desc, $style), '3:4', $style, $gm);
             $c->update(['style' => $style, 'status' => 'base', 'image_model' => $gm?->slug]);
-            GenerateCharacterJob::dispatch($c->id, $tenant->id, 'base', $payload, $weight, $custo);
+            GenerateCharacterJob::dispatch($c->id, $tenant->id, 'base', $payload, $weight, $custo, debitoId: $debito);
             $out['personagens']++;
         }
 
@@ -108,10 +108,10 @@ class ElencoDaHistoria
                 $out['cota'] = true;
                 break;
             }
-            [$weight, $custo] = $res;
+            [$weight, $custo, $debito] = $res;
             $payload = $this->payload(AssetPrompt::cenario($desc), '16:9', $style, $gm);
             $s->update(['style' => $style, 'status' => 'base', 'image_model' => $gm?->slug]);
-            GenerateScenarioJob::dispatch($s->id, $tenant->id, $payload, $weight, $custo);
+            GenerateScenarioJob::dispatch($s->id, $tenant->id, $payload, $weight, $custo, $debito);
             $out['cenarios']++;
         }
 
@@ -132,10 +132,10 @@ class ElencoDaHistoria
                 $out['cota'] = true;
                 break;
             }
-            [$weight, $custo] = $res;
+            [$weight, $custo, $debito] = $res;
             $payload = $this->payload(AssetPrompt::elemento($desc), '1:1', $style, $gm);
             $e->update(['style' => $style, 'status' => 'base', 'image_model' => $gm?->slug]);
-            GenerateElementJob::dispatch($e->id, $tenant->id, $payload, $weight, $custo);
+            GenerateElementJob::dispatch($e->id, $tenant->id, $payload, $weight, $custo, $debito);
             $out['elementos']++;
         }
 
@@ -148,7 +148,7 @@ class ElencoDaHistoria
         $weight = $this->usage->weightFor('image');
 
         return $this->usage->tryConsume($tenant, 'image', $weight, $gm?->cost_credits)
-            ? [$weight, $gm?->cost_credits]
+            ? [$weight, $gm?->cost_credits, $this->usage->ultimoDebito()]
             : null;
     }
 

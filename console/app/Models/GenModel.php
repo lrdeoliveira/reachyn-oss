@@ -305,11 +305,15 @@ class GenModel extends Model
 
     /** Só o operador usa (2026-12-07): as máquinas dele e a HeyGen, que gasta o saldo pré-pago
      *  da conta dele (sem recarga automática). */
-    public const SO_OPERADOR = [...self::PROVEDORES_LOCAIS, 'heygen'];
+    public const SO_OPERADOR = [...self::PROVEDORES_LOCAIS, 'heygen', 'higgsfield'];
 
     /** Modelos de assinatura pessoal pela CLI (MiniMax `mmx`) que ficam só do operador desde que o H3
      *  passou a sair pela API (2026-12-07). O Grok, também pela ponte de CLIs, segue aberto. */
-    public const SLUGS_SO_OPERADOR = ['img-mmx-h3', 'img-referencia', 'vid-mmx-cli'];
+    public const SLUGS_SO_OPERADOR = ['img-mmx-h3', 'img-referencia', 'vid-mmx-cli', self::SLUG_ELEVEN_MUSIC];
+
+    /** Eleven Music v2.5 (2026-12-14): só do operador. A música cobra 1 crédito fixo; o tenant do
+     *  operador é `exempt` (só registra o custo). */
+    public const SLUG_ELEVEN_MUSIC = 'audio-eleven-music-25';
 
     /**
      * 🔒 MODELOS DE MÁQUINA LOCAL SÃO SÓ DO OPERADOR.

@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { Console, Engine, sfetch, type GenModelInfo } from "@/lib/api";
-import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
+import { rotuloModelo } from "@/lib/motor";
 import { useFecharComEsc } from "@/components/ui/Modal";
 
 const ASPECTS: [string, string][] = [

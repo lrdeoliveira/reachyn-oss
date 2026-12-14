@@ -1,6 +1,7 @@
 "use client";
 
-import { sfetch } from "@/lib/api";
+import { getActiveTenant, sfetch } from "@/lib/api";
+import { esquecerEntradas, useParametroDeEntrada } from "@/lib/navegador";
 import { useEffect, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
 import { CanalDoPerfil } from "@/components/CanalDoPerfil";
@@ -22,16 +23,24 @@ const GRATIS_MSG: Record<string, string> = {
 };
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
+// Navegação de página inteira não leva o header X-Tenant-Id: a marca ativa vai na query (__tenant).
+const marcaParam = () => (getActiveTenant() ? `&__tenant=${encodeURIComponent(getActiveTenant())}` : "");
+
+/** Falha de leitura NÃO é "nenhuma rede conectada": dizer isso levava a reconectar o que já estava ligado. */
+async function buscarConexoes() {
+  const r = await sfetch("/api/connections").catch(() => null);
+  return r?.ok ? await r.json().catch(() => null) : null;
+}
 
 export default function ConexoesPage() {
-  const [conns, setConns] = useState<Conn[]>([]);
+  const [, setConns] = useState<Conn[]>([]);
   const [networks, setNetworks] = useState<Network[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [propria, setPropria] = useState<ContaPropria | null>(null);
   const [loaded, setLoaded] = useState(false); // a lista leva 1-2 s (consulta as redes de cada perfil)
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [limitWarn, setLimitWarn] = useState<string | null>(null);
+  // undefined = ninguém mexeu ainda: vale o aviso que veio na URL (?gratis=…).
+  const [msgSt, setMsg] = useState<string | null | undefined>(undefined);
   // Adicionar perfil (novo ou registrar um já existente no conector social pelo id)
   const [addOpen, setAddOpen] = useState(false);
   const [addName, setAddName] = useState("");
@@ -40,10 +49,12 @@ export default function ConexoesPage() {
   const [addNet, setAddNet] = useState<string | null>(null);
   const [netSel, setNetSel] = useState("");
 
-  async function load() {
-    // Falha de leitura NÃO é "nenhuma rede conectada": dizer isso levava a reconectar o que já estava ligado.
-    const r = await sfetch("/api/connections").catch(() => null);
-    const d = r?.ok ? await r.json().catch(() => null) : null;
+  // Busca e aplicação separadas: o efeito de entrada só dispara a busca e o estado muda quando a
+  // resposta chega (sem setState síncrono no efeito — revisão 6).
+  function load() {
+    return buscarConexoes().then(aplicar);
+  }
+  function aplicar(d: Awaited<ReturnType<typeof buscarConexoes>>) {
     if (!d) { setMsg("❌ Não foi possível carregar suas conexões agora. Recarregue a página; nada foi alterado."); setLoaded(true); return; }
     setConns(d.connections ?? []);
     setNetworks(d.networks ?? []);
@@ -51,29 +62,21 @@ export default function ConexoesPage() {
     setPropria(d.conta_propria ?? null);
     setLoaded(true);
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void buscarConexoes().then(aplicar); }, []);
 
-  // Gate de teto de redes (backend redireciona pra cá com ?erro=limite_redes&limite=N)
+  // Gate de teto de redes (backend redireciona pra cá com ?erro=limite_redes&limite=N) e aviso
+  // do plano grátis (?gratis=…). Lidos na entrada e tirados do endereço: não reaparecem no refresh.
+  const erroUrl = useParametroDeEntrada("erro");
+  const limiteUrl = useParametroDeEntrada("limite");
+  const gratisUrl = useParametroDeEntrada("gratis");
+  const limitWarn = erroUrl !== "limite_redes" ? null : limiteUrl
+    ? `Você atingiu o limite de ${limiteUrl} rede(s) por perfil do seu plano. Remova uma rede ou aumente o limite.`
+    : "Você atingiu o limite de redes do seu plano.";
+  const msg = msgSt !== undefined ? msgSt : gratisUrl && GRATIS_MSG[gratisUrl] ? GRATIS_MSG[gratisUrl] : null;
   useEffect(() => {
-    const p = new URLSearchParams(window.location.search);
-    if (p.get("erro") === "limite_redes") {
-      const lim = p.get("limite");
-      setLimitWarn(
-        lim
-          ? `Você atingiu o limite de ${lim} rede(s) por perfil do seu plano. Remova uma rede ou aumente o limite.`
-          : "Você atingiu o limite de redes do seu plano."
-      );
-      window.history.replaceState({}, "", window.location.pathname); // não reaparece no refresh
-    }
-  }, []);
-
-  useEffect(() => {
-    const g = new URLSearchParams(window.location.search).get("gratis");
-    if (g && GRATIS_MSG[g]) {
-      setMsg(GRATIS_MSG[g]);
-      window.history.replaceState({}, "", window.location.pathname);
-    }
-  }, []);
+    if (limitWarn || (gratisUrl && GRATIS_MSG[gratisUrl])) window.history.replaceState({}, "", window.location.pathname);
+    return () => esquecerEntradas("erro", "limite", "gratis");
+  }, [limitWarn, gratisUrl]);
 
   async function desligarPropria() {
     if (!(await confirmar("Desligar sua conta? As redes conectadas nela deixam de publicar pelo Reachyn.", { perigo: true, confirmar: "Desligar" }))) return;
@@ -198,7 +201,7 @@ export default function ConexoesPage() {
               </select>
               {/* Navegação completa → 302 pro OAuth da rede (no PERFIL escolhido) → volta pro Reachyn. */}
               {netSel
-                ? <a className="btn ok" style={{ flex: "none" }} href={`${CONSOLE}/connect/${netSel}?profile=${prof.id}`}>Conectar</a>
+                ? <a className="btn ok" style={{ flex: "none" }} href={`${CONSOLE}/connect/${netSel}?profile=${prof.id}${marcaParam()}`}>Conectar</a>
                 : <span className="btn" style={{ flex: "none", opacity: 0.5, cursor: "not-allowed" }}>Conectar</span>}
               <button className="btn edit" style={{ flex: "none" }} onClick={() => { setAddNet(null); setNetSel(""); }}>cancelar</button>
             </div>

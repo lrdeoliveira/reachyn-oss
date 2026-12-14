@@ -302,6 +302,12 @@ func (s *Service) GenerateFilmClip(ctx context.Context, movePrompt, startURL, en
 			}
 			return s.media.Persist(ctx, url, "video", "mp4"), nil
 		}
+		// Grok pelo bridge (2026-12-12): o GenerateVideo aceita image_path + last_frame_path. O
+		// bridge devolve bytes e o cliBridgeClip já persiste — a URL sai durável daqui.
+		if provider == "cli-bridge" && grokNoBridge(model) {
+			final += filmTailDirective
+			return s.clipModelOrderedEnd(ctx, provider, model, fallback, []string{startURL}, endURL, final, duration, aspect, magSpec, kieSpec)
+		}
 		if provider == "kie" {
 			final += filmTailDirective
 			refs := []string{startURL, endURL}
@@ -467,4 +473,11 @@ func (s *Service) FilterImage(ctx context.Context, imageURL, grade string, stren
 		return "", err
 	}
 	return s.media.Persist(ctx, url, "image", "jpg"), nil
+}
+
+// grokNoBridge — o adapter do bridge é o grok (com ou sem o prefixo "mac:" do 2º sidecar). Só ele
+// sabe usar quadro final e referências sem quadro.
+func grokNoBridge(model string) bool {
+	m := strings.TrimPrefix(strings.TrimSpace(model), "mac:")
+	return m == "grok"
 }

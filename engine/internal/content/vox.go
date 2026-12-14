@@ -183,6 +183,9 @@ const voxMotionPromptBase = "Animated paper cut-out collage, stop-motion style, 
 // chegava ao serviço — o mapeamento fps_delay faltava no body do Shortform.)
 const voxFPSDelay = 12
 
+// voxLegendaTamanho — tamanho padrão da legenda do formato, na régua do estúdio (PlayRes 288).
+const voxLegendaTamanho = 12
+
 // voxShotSecs — tamanho-alvo de cada PLANO dentro da cena (ver shotSecs em longform.go).
 //
 // O preset manda a câmera ficar TRAVADA (voxMotionPrompt), e é isso que dá a colagem de papel —

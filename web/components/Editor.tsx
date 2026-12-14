@@ -37,9 +37,11 @@ export function Editor() {
 
   useEffect(() => {
     const id = typeof window !== "undefined" ? localStorage.getItem(KEY) : null;
-    if (!id) { setLoaded(true); return; }
-    sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()).then((d) => {
-      if (d.ok) {
+    // Sem rascunho salvo, a cadeia resolve com null e marca "carregado" no mesmo lugar que a
+    // busca — nada de setState síncrono no efeito (revisão 6).
+    const busca = id ? sfetch(`/api/studio/draft?id=${id}`).then((r) => r.json()) : Promise.resolve(null);
+    busca.then((d) => {
+      if (d?.ok) {
         setDraftId(d.draft.id); setKeyword(d.draft.keyword || "");
         setTexts(d.draft.texts || {});
         setMedia(d.draft.media || []);
@@ -52,7 +54,11 @@ export function Editor() {
         // Só redes válidas (em NET): descarta legado como "blog", já descontinuado.
         const ps = Object.keys(d.draft.texts || {}).filter((p) => NET[p]);
         if (ps.length) { setPlatforms(ps); setActiveNet(ps[0]); }
-      } else localStorage.removeItem(KEY);
+      } else if (id) localStorage.removeItem(KEY);
+      // Abre a aba de uma rede vinda do "✏️ Editar" da etapa Aprovar (?net=linkedin): ativa a
+      // aba dela (adicionando ao conjunto se ainda não estiver). Depois do rascunho, que define as redes.
+      const net = new URLSearchParams(window.location.search).get("net");
+      if (net && NET[net]) { setActiveNet(net); setPlatforms((a) => (a.includes(net) ? a : [...a, net])); }
       setLoaded(true);
     }).catch(() => setLoaded(true));
   }, []);
@@ -71,14 +77,6 @@ export function Editor() {
       }
     }).catch(() => {}).finally(() => setConnLoaded(true));
   }, []);
-
-  // Abre a aba de uma rede vinda do "✏️ Editar" da etapa Aprovar (?net=linkedin):
-  // ativa a aba dela (adicionando ao conjunto se ainda não estiver).
-  useEffect(() => {
-    if (!loaded) return;
-    const net = new URLSearchParams(window.location.search).get("net");
-    if (net && NET[net]) { setActiveNet(net); setPlatforms((a) => (a.includes(net) ? a : [...a, net])); }
-  }, [loaded]);
 
   // Aba ativa efetiva: se a selecionada saiu do conjunto, cai na primeira (derivado, sem effect).
   const curNet = platforms.includes(activeNet) ? activeNet : (platforms[0] || "");

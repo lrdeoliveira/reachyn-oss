@@ -8,7 +8,7 @@
 // Nada aqui muda o roteiro sozinho: as janelas mostram opções e quem aplica é o operador.
 
 import { Modelo, modeloEscolhido } from "@/components/Modelo";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Console, type Voice } from "@/lib/api";
 import { FALA_CPS } from "@/lib/roteiro";
 import { useFecharComEsc } from "@/components/ui/Modal";
@@ -79,7 +79,12 @@ export function PainelGanchos({ aberto, onFechar, ideia, abertura, resto, duraca
   };
 
   // Fechou a janela: as opções antigas não valem para o roteiro que pode ter mudado.
-  useEffect(() => { if (!aberto) { setGanchos([]); setErro(""); } }, [aberto]);
+  // (Ajuste na renderização: só age quando `aberto` muda para falso.)
+  const [abertoVisto, setAbertoVisto] = useState(aberto);
+  if (abertoVisto !== aberto) {
+    setAbertoVisto(aberto);
+    if (!aberto) { setGanchos([]); setErro(""); }
+  }
 
   if (!aberto) return null;
   return (
@@ -154,12 +159,14 @@ export function PainelVozes({ aberto, onFechar, vozes, texto, voiceId, audioMode
   const nomes = useMemo(() => new Map(vozes.map((v) => [v.id, v.name])), [vozes]);
 
   // Ao abrir: a voz atual já vem marcada, para comparar as outras com ela.
-  useEffect(() => {
+  const [aberturaVista, setAberturaVista] = useState<{ aberto: boolean; voiceId: string | undefined; vozes: typeof vozes } | null>(null);
+  if (aberturaVista === null || aberturaVista.aberto !== aberto || aberturaVista.voiceId !== voiceId || aberturaVista.vozes !== vozes) {
+    setAberturaVista({ aberto, voiceId, vozes });
     if (aberto) {
       setMarcadas(voiceId && vozes.some((v) => v.id === voiceId) ? [voiceId] : []);
       setAmostras([]); setFalharam([]); setErro(""); setFrase("");
     }
-  }, [aberto, voiceId, vozes]);
+  }
 
   const alternar = (id: string) => setMarcadas((m) =>
     m.includes(id) ? m.filter((x) => x !== id) : m.length >= MAX_VOZES_AMOSTRA ? m : [...m, id]);
@@ -224,7 +231,6 @@ export function PainelVozes({ aberto, onFechar, vozes, texto, voiceId, audioMode
           <div key={a.voice_id} style={cartao}>
             <strong style={{ fontSize: ".9rem" }}>{nomes.get(a.voice_id) ?? a.voice_id}</strong>
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
               <audio controls preload="none" src={a.url} style={{ height: 34, flex: "1 1 260px" }} />
               <button className="btn ok sm" onClick={() => { onEscolher(a.voice_id); onFechar(); }}>Usar esta voz</button>
             </div>

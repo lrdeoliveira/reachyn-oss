@@ -100,6 +100,7 @@ class CliBridgeImageModelTest extends TestCase
     {
         $this->mock(UsageService::class, function ($m) use ($consume, $refunds) {
             $m->shouldReceive('weightFor')->andReturn(1);
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturn($consume);
             $m->shouldReceive('refund')->times($refunds);
         });

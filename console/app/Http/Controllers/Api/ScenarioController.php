@@ -8,6 +8,7 @@ use App\Models\GenModel;
 use App\Models\Scenario;
 use App\Services\UsageService;
 use App\Support\AssetPrompt;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,8 +30,7 @@ class ScenarioController extends Controller
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -138,6 +138,7 @@ class ScenarioController extends Controller
         if (! $this->usage->tryConsume($this->tenant($r), 'image', $weight, $gm?->cost_credits)) {
             return response()->json(['ok' => false, 'error' => 'Limite do plano atingido para geração de imagem.'], 402);
         }
+        $debitoJob = $this->usage->ultimoDebito();
 
         // TÉCNICA: request explícito > a salva no cenário > o padrão do engine. O cenário gerava
         // SEM estilo nenhum até 2026-08-30 — o engine caía em 'realista' e o lugar saía foto
@@ -153,7 +154,7 @@ class ScenarioController extends Controller
         }
 
         $s->update(['description' => $desc, 'style' => $style, 'status' => 'base', 'image_model' => $gm?->slug]);
-        GenerateScenarioJob::dispatch($s->id, $this->tenant($r)->id, $payload, $weight, $gm?->cost_credits);
+        GenerateScenarioJob::dispatch($s->id, $this->tenant($r)->id, $payload, $weight, $gm?->cost_credits, debitoId: $debitoJob);
 
         return response()->json(['ok' => true, 'scenario' => $s->fresh()]);
     }

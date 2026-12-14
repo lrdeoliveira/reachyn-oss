@@ -23,7 +23,7 @@ class Tenant extends Model
     use HasFactory;
 
     protected $fillable = [
-        'organization_id', 'slug', 'name', 'zernio_profile_id', 'voice_id',
+        'organization_id', 'slug', 'name', 'zernio_profile_id', 'voice_id', 'heygen_voice_id',
         'search_keys', 'search_lines', 'content_lang',
         'brand_primary', 'brand_ink', 'brand_logo_url', 'brand_handle', 'visual_brief', 'visual_brief_at',
     ];

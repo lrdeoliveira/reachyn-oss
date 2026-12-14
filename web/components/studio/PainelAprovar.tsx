@@ -44,7 +44,6 @@ export function PainelAprovar({ pubPlatforms, texts, media, previewNet, setPrevi
                 <p style={{ fontSize: ".8rem", marginBottom: 8 }}>A mídia deste rascunho já está aqui — falta só a legenda:</p>
                 {m.kind === "video"
                   ? <video controls src={m.url} style={{ width: "100%", maxWidth: 320, maxHeight: "46vh", objectFit: "contain", background: "#000", borderRadius: 12, display: "block", margin: "0 auto" }} />
-                  /* eslint-disable-next-line @next/next/no-img-element */
                   : <img src={m.url} alt="" style={{ width: "100%", maxWidth: 320, borderRadius: 12, display: "block", margin: "0 auto" }} />}
               </div>
             );

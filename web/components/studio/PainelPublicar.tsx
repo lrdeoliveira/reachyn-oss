@@ -5,6 +5,7 @@
 
 import { NET, NetworkPreviewTabs } from "@/components/NetworkPreview";
 import { INP } from "@/components/ui/Etapas";
+import { getActiveTenant } from "@/lib/api";
 import { CARD as card, mediaNetsOf, type Media } from "./tipos";
 import type { Publicacao } from "./usePublicacao";
 
@@ -24,7 +25,7 @@ export function PainelPublicar({ pub, keyword, texts, media, pubPlatforms, previ
 }) {
   const {
     setPubSel, redditSubreddit, setRedditSubreddit, redditAlvo, setRedditAlvo, redditFormato, setRedditFormato,
-    redditTitulo, setRedditTitulo, jaPublicadas, republicar, setRepublicar, seloIa, setSeloIa,
+    redditTitulo, setRedditTitulo, atendidos, entregueNaRede, republicar, setRepublicar, seloIa, setSeloIa,
     youtubeTitulo, setYoutubeTitulo, tituloNota, agendadoPara, agendarEm, setAgendarEm, conns,
     publicar, agendar, desagendar, selectedProfiles, toggleProfile, isConnected, netMeta, selectedPubs, aEnviar, togglePub,
   } = pub;
@@ -115,13 +116,15 @@ export function PainelPublicar({ pub, keyword, texts, media, pubPlatforms, previ
               <span style={{ display: "flex", alignItems: "center", gap: 8, textTransform: "capitalize" }}>
                 <input type="checkbox" checked={on} onChange={() => togglePub(p)} style={{ accentColor: NET[p]?.color || "var(--red)", width: 16, height: 16, cursor: "pointer" }} />
                 {meta?.icon ? meta.icon + " " : ""}{meta?.label || p}
-                {jaPublicadas.includes(p) && (
-                  <span title="Esta rede já recebeu esta peça — não será enviada de novo" style={{ fontSize: ".66rem", fontWeight: 700, textTransform: "none", padding: "1px 7px", borderRadius: 999, background: "rgba(52,168,83,.16)", color: "#7bd18a" }}>já publicado</span>
+                {entregueNaRede(p).perfis.length > 0 && (
+                  <span title="Este destino já recebeu esta peça — não será enviado de novo" style={{ fontSize: ".66rem", fontWeight: 700, textTransform: "none", padding: "1px 7px", borderRadius: 999, background: "rgba(52,168,83,.16)", color: "#7bd18a" }}>
+                    {entregueNaRede(p).todos ? "já publicado" : `já publicado em ${entregueNaRede(p).perfis.join(", ")}`}
+                  </span>
                 )}
               </span>
               {ok
                 ? <span style={{ fontSize: ".78rem", color: "var(--green,#3fb950)" }}>✅ conectada</span>
-                : <a className="btn ok xs" href={p === "blog" ? "/conexoes" : `${CONSOLE}/connect/${p}`} onClick={(e) => e.stopPropagation()}>Conectar →</a>}
+                : <a className="btn ok xs" href={p === "blog" ? "/conexoes" : `${CONSOLE}/connect/${p}${getActiveTenant() ? `?__tenant=${encodeURIComponent(getActiveTenant())}` : ""}`} onClick={(e) => e.stopPropagation()}>Conectar →</a>}
             </label>
           );
         })}
@@ -211,12 +214,12 @@ export function PainelPublicar({ pub, keyword, texts, media, pubPlatforms, previ
           <span style={{ display: "block", color: "var(--muted)", fontSize: ".76rem" }}>YouTube, Instagram, Facebook, TikTok, X e Pinterest mostram o selo de conteúdo de IA. Desmarque só se a imagem ou o vídeo forem seus (foto ou gravação).</span>
         </span>
       </label>
-      {selectedPubs.some((p) => jaPublicadas.includes(p)) && (
+      {atendidos.length > 0 && (
         <label className="txt" style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: ".84rem", cursor: "pointer", maxWidth: 640 }}>
           <input type="checkbox" checked={republicar} onChange={(e) => setRepublicar(e.target.checked)} style={{ width: 16, height: 16, marginTop: 2, cursor: "pointer" }} />
           <span>
-            Publicar de novo em {selectedPubs.filter((p) => jaPublicadas.includes(p)).join(", ")}.
-            <span style={{ display: "block", color: "var(--muted)", fontSize: ".76rem" }}>Desmarcado, {selectedPubs.filter((p) => jaPublicadas.includes(p)).length > 1 ? "essas redes já receberam esta peça e ficam" : "essa rede já recebeu esta peça e fica"} de fora — só vai o que ainda não foi ao ar.</span>
+            Publicar de novo em {atendidos.map((d) => `${d.profile} · ${d.platform}`).join(", ")}.
+            <span style={{ display: "block", color: "var(--muted)", fontSize: ".76rem" }}>Desmarcado, {atendidos.length > 1 ? "esses destinos já receberam esta peça e ficam" : "esse destino já recebeu esta peça e fica"} de fora — só vai o que ainda não foi ao ar. Marcar vale só para {atendidos.length > 1 ? "eles" : "ele"}.</span>
           </span>
         </label>
       )}

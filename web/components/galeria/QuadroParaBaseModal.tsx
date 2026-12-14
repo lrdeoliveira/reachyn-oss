@@ -3,7 +3,7 @@
 // 🎞️→🧍 QUADRO DO VÍDEO VIRA BASE — congela um quadro de um vídeo do acervo e o usa como imagem
 // base de um PERSONAGEM ou de um CENÁRIO (ficha nova ou uma que já existe).
 //
-// O endpoint POST /api/studio/frame-to-base veio da fusão FoxAssets (2026-08-01) com rota e
+// O endpoint POST /api/media/frame-to-base veio da fusão FoxAssets (2026-08-01) com rota e
 // controller prontos e NENHUMA tela chamando — feature inalcançável, achada na auditoria de
 // 2026-08-07. Fica FORA do gate de plano de propósito: congelar quadro não consome crédito de IA.
 //
@@ -63,7 +63,7 @@ export function QuadroParaBaseModal({ url, onClose, onDone }: {
     setBusy(true);
     setMsg("");
     try {
-      const r = await sfetch("/api/studio/frame-to-base", {
+      const r = await sfetch("/api/media/frame-to-base", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

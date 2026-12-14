@@ -41,6 +41,7 @@ class GenerateApresentadorJob implements ShouldQueue
         public array $payload,
         public int $creditCost,
         public string $modelLabel = 'Avatar 6 Turbo',
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public static function cacheKey(string $jobId): string
@@ -141,7 +142,7 @@ class GenerateApresentadorJob implements ShouldQueue
         if (! $jaEstornado && $this->creditCost > 0) {
             $tenant = Tenant::find($this->tenantId);
             if ($tenant) {
-                $usage->refund($tenant, 'video', 1, $this->creditCost);
+                $usage->refund($tenant, 'video', 1, $this->creditCost, $this->debitoId);
             }
             $this->estornado = true;
         }

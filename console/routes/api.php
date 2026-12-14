@@ -15,13 +15,17 @@ use App\Http\Controllers\Api\GenLinesController;
 use App\Http\Controllers\Api\GenModelController;
 use App\Http\Controllers\Api\GeracaoController;
 use App\Http\Controllers\Api\HeygenStudioController;
+use App\Http\Controllers\Api\OnboardingController;
 use App\Http\Controllers\Api\PacoteController;
+use App\Http\Controllers\Api\PilotoController;
+use App\Http\Controllers\Api\PrevizController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\PromptController;
 use App\Http\Controllers\Api\PronunciaController;
 use App\Http\Controllers\Api\ProviderCreditController;
 use App\Http\Controllers\Api\PublicationController;
 use App\Http\Controllers\Api\PublishKeyController;
+use App\Http\Controllers\Api\RefazerAcabamentoController;
 use App\Http\Controllers\Api\ScenarioController;
 use App\Http\Controllers\Api\SceneController;
 use App\Http\Controllers\Api\ShotController;
@@ -32,13 +36,10 @@ use App\Http\Controllers\Api\StudioTemplateController;
 use App\Http\Controllers\Api\UsageController;
 use App\Http\Controllers\Api\ZernioKeyController;
 use App\Http\Middleware\SoTokenDoApp;
-use App\Models\AnimationProject;
-use App\Models\Connection;
 use App\Models\Draft;
 use App\Models\Organization;
-use App\Models\Publication;
 use App\Models\User;
-use App\Scopes\TenantScope;
+use App\Support\MarcaAtiva;
 use App\Support\Skills;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -74,7 +75,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::get('/me', function (Request $request) {
         $user = $request->user();
         $org = $user->organization;
-        $active = TenantScope::activeTenant() ?? $user->tenant;
+        $active = MarcaAtiva::de($request);
 
         return [
             'id' => $user->id,
@@ -120,31 +121,19 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
         return ['ok' => true];
     })->middleware('throttle:5,1,account-password');
 
-    // S3: estado do checklist de primeiro uso — DERIVADO ao vivo do banco (sem tabela nova).
-    // Connection/Draft/Publication têm global scope por tenant; AnimationProject NÃO tem o trait
-    // BelongsToTenant → escopo EXPLÍCITO aqui (sem isso, projeto de QUALQUER tenant marcava o
-    // passo "Estúdio" pra todo mundo — vazamento cross-tenant do booleano).
-    Route::get('/onboarding', function (Request $request) {
-        $t = TenantScope::activeTenant() ?? $request->user()->tenant;
-
-        return ['ok' => true, 'steps' => [
-            'connected' => Connection::query()->exists(),
-            'media' => Draft::query()->whereRaw("coalesce(media::text,'[]') <> '[]'")->exists(),
-            'studio' => $t !== null && AnimationProject::where('tenant_id', $t->id)->exists(),
-            'published' => Publication::query()->exists(),
-        ]];
-    });
+    // S3: estado do checklist de primeiro uso (derivado ao vivo; ver OnboardingController).
+    Route::get('/onboarding', [OnboardingController::class, 'show']);
 
     // S2: preferências de aviso por e-mail (opt-out). Chaves: generation_ready,
     // approvals_digest, credits_low, trial_ending (ausente = ligado).
     Route::get('/notify-prefs', function (Request $request) {
-        $keys = ['generation_ready', 'approvals_digest', 'credits_low', 'trial_ending'];
+        $keys = ['generation_ready', 'approvals_digest', 'credits_low', 'trial_ending', 'piloto_aprovar'];
         $prefs = (array) ($request->user()->notify_prefs ?? []);
 
         return ['ok' => true, 'prefs' => collect($keys)->mapWithKeys(fn ($k) => [$k => ($prefs[$k] ?? true) !== false])];
     });
     Route::patch('/notify-prefs', function (Request $request) {
-        $keys = ['generation_ready', 'approvals_digest', 'credits_low', 'trial_ending'];
+        $keys = ['generation_ready', 'approvals_digest', 'credits_low', 'trial_ending', 'piloto_aprovar'];
         $in = $request->validate(collect($keys)->mapWithKeys(fn ($k) => [$k => 'sometimes|boolean'])->all());
         $u = $request->user();
         $u->forceFill(['notify_prefs' => array_merge((array) ($u->notify_prefs ?? []), $in)])->save();
@@ -171,14 +160,21 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/publications/{publication}/repost', [PublicationController::class, 'repost'])->middleware('throttle:10,1,repost'); // ➕ publica nas redes ESCOLHIDAS (inclui novas)
     // Galeria de mídia do tenant logado (escopada por tenant_id no banco).
     Route::get('/media/list', [StudioController::class, 'mediaList']);
+    // Refaz SÓ o acabamento pendente sobre o original salvo (sem gerar nem cobrar de novo).
+    Route::post('/media/refazer-acabamento', RefazerAcabamentoController::class)->middleware('throttle:20,1,refazer-acabamento');
     // Refinadores de prompt disponíveis (CLIs vivas no host, via /health do cli-bridge).
     Route::get('/studio/refiners', [StudioController::class, 'refiners']);
     // Exclui um item da galeria por draft_id + id (item de qualquer rascunho do tenant).
     Route::delete('/media/item', [StudioController::class, 'mediaListDelete']);
+    // Lixeira da Galeria: o que foi apagado fica 30 dias e pode voltar.
+    Route::get('/media/lixeira', [StudioController::class, 'lixeira']);
+    Route::post('/media/lixeira/restaurar', [StudioController::class, 'lixeiraRestaurar']);
+    Route::delete('/media/lixeira', [StudioController::class, 'lixeiraApagar']);
     // Remove de uma vez todas as mídias mortas (URL fora do nosso storage) do tenant.
     Route::post('/media/clean-broken', [StudioController::class, 'mediaCleanBroken']);
     // Congela um quadro de um clipe do acervo e adota como base de personagem/cenário (fusão
     // FoxAssets, 2026-08-01). Não gasta crédito — só move mídia já gerada.
+    Route::post('/media/ultimo-quadro', [StudioController::class, 'ultimoQuadro'])->middleware('throttle:20,1,media-ultimo-quadro');
     Route::post('/media/frame-to-base', [StudioController::class, 'frameToBase'])->middleware('throttle:20,1,media-frame-to-base');
     // 🩹 Conserto por máscara / 🎨 Refino i2i — motor LOCAL (ComfyUI). Em ambiente sem esse motor
     // ativo no catálogo, a rota responde 422 de forma limpa (GenModel::resolveSelectable = null).
@@ -332,6 +328,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::post('/studio/adopt', [StudioController::class, 'adopt']);
     // ✂️ Acabamento: o vídeo é finalizado no navegador; o servidor só transcreve a fala (legenda).
     Route::post('/acabamento/transcrever', [AcabamentoController::class, 'transcrever'])->middleware('throttle:10,1,acabamento-transcrever');
+    Route::post('/acabamento/limpar-gravacao', [AcabamentoController::class, 'limparGravacao'])->middleware('throttle:6,1,acabamento-limpar');
     Route::post('/studio/submit', [StudioController::class, 'submit']);
     Route::post('/studio/schedule', [StudioController::class, 'schedule'])->middleware('throttle:30,1,studio-schedule'); // 🗓️ agenda a publicação
     // ⛔ Central de tarefas: cancela a geração em andamento de um rascunho (ou de todos os pedidos, nas máquinas locais).
@@ -340,6 +337,26 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // 🗓️ Lote: distribui N peças prontas nos horários do perfil (padrão 12h e 19h), sem repetir rede no mesmo horário.
     Route::post('/studio/schedule-batch', [StudioController::class, 'scheduleBatch'])->middleware('throttle:10,1,studio-schedule-batch');
     // 📦 Pacote de publicação (títulos, descrição, capítulos, créditos, tags) + checagem anti-estático. Sem IA, sem crédito.
+    // 🤖 Piloto automático do perfil (só operadores).
+    Route::get('/piloto', [PilotoController::class, 'index'])->middleware('throttle:60,1,piloto');
+    Route::post('/piloto', [PilotoController::class, 'store'])->middleware('throttle:20,1,piloto-salvar');
+    Route::post('/piloto/{id}/limpar', [PilotoController::class, 'limpar'])->whereNumber('id')->middleware('throttle:10,1,piloto-limpar');
+    Route::post('/piloto/{id}/aplicar-em-aprovadas', [PilotoController::class, 'aplicarEmAprovadas'])->whereNumber('id')->middleware('throttle:20,1,piloto-salvar');
+    Route::post('/piloto/{id}/ligar', [PilotoController::class, 'ligar'])->whereNumber('id')->middleware('throttle:20,1,piloto-ligar');
+    Route::get('/piloto/central', [PilotoController::class, 'central'])->middleware('throttle:60,1,piloto'); // Central de Tarefas (resumo)
+    Route::get('/piloto/trilhas', [PilotoController::class, 'trilhas'])->middleware('throttle:60,1,piloto');
+    Route::post('/piloto/trilha-amostra', [PilotoController::class, 'amostraDaTrilha'])->middleware('throttle:30,1,piloto-amostra');
+    Route::get('/piloto/aprovar', [PilotoController::class, 'fila'])->middleware('throttle:60,1,piloto-fila');
+    Route::post('/piloto/rodadas/{id}/aprovar-roteiro', [PilotoController::class, 'aprovarRoteiro'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::post('/piloto/rodadas/{id}/aprovar-pacote', [PilotoController::class, 'aprovarPacote'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::post('/piloto/rodadas/{id}/aprovar-quadros', [PilotoController::class, 'aprovarQuadros'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::match(['get', 'post'], '/canal/aprendizados', [PilotoController::class, 'aprendizadosDaMarca'])->middleware('throttle:60,1,canal-aprendizados');
+    Route::post('/piloto/{id}/aprendizados', [PilotoController::class, 'aprendizados'])->whereNumber('id')->middleware('throttle:60,1,piloto-aprendizados');
+    Route::post('/piloto/rodadas/{id}/recusar', [PilotoController::class, 'recusar'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::post('/piloto/rodadas/{id}/tentar-de-novo', [PilotoController::class, 'tentarDeNovo'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::post('/piloto/rodadas/{id}/republicar', [PilotoController::class, 'republicar'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
+    Route::get('/piloto/rodadas/{id}/historico', [PilotoController::class, 'historico'])->whereNumber('id')->middleware('throttle:60,1,piloto');
+    Route::post('/piloto/rodadas/{id}/cancelar', [PilotoController::class, 'cancelar'])->whereNumber('id')->middleware('throttle:30,1,piloto-decidir');
     Route::get('/studio/pacote', [PacoteController::class, 'show'])->middleware('throttle:60,1,studio-pacote');
     Route::patch('/studio/pacote', [PacoteController::class, 'update'])->middleware('throttle:30,1,studio-pacote-salvar');
     Route::get('/studio/anti-estatico', [PacoteController::class, 'antiEstatico'])->middleware('throttle:60,1,studio-anti-estatico');
@@ -434,6 +451,8 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::patch('/scenarios/{id}', [ScenarioController::class, 'update']);
     Route::delete('/scenarios/{id}', [ScenarioController::class, 'destroy']);
     Route::post('/scenarios/{id}/image', [ScenarioController::class, 'generateImage'])->middleware('throttle:20,1,scenarios-id-image');
+    Route::get('/characters/elenco', [CharacterController::class, 'elenco']);
+    Route::post('/characters/elenco/{chave}', [CharacterController::class, 'usarDoElenco'])->middleware('throttle:20,1,characters-elenco');
     Route::get('/characters', [CharacterController::class, 'index']);
     Route::post('/characters', [CharacterController::class, 'store']);
     Route::get('/characters/{id}', [CharacterController::class, 'show']);
@@ -448,6 +467,7 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     // round-trip inverso: subir de volta o que foi gerado fora (sem IA, sem cota).
     Route::get('/characters/{id}/prompts', [CharacterController::class, 'prompts']);
     Route::post('/characters/{id}/base-upload', [CharacterController::class, 'baseUpload'])->middleware('throttle:20,1,characters-id-base-upload');
+    Route::post('/characters/{id}/base-from-photos', [CharacterController::class, 'baseFromPhotos'])->middleware('throttle:10,1,characters-id-base-from-photos');
     Route::post('/characters/{id}/sheet', [CharacterController::class, 'generateSheet'])->middleware('throttle:20,1,characters-id-sheet');
     Route::post('/characters/{id}/from-image', [CharacterController::class, 'fromImage'])->middleware('throttle:20,1,id-from-image');
     Route::post('/characters/{id}/edit-base', [CharacterController::class, 'editBase'])->middleware('throttle:30,1,id-edit-base');
@@ -566,6 +586,10 @@ Route::middleware(['auth:sanctum', SoTokenDoApp::class, 'throttle:120,1,api-base
     Route::delete('/mesh/{tipo}/{id}', [AssetVersionController::class, 'meshDelete'])->middleware('throttle:20,1,mesh-delete');
     Route::get('/mesh-fbx/{tipo}/{id}', [AssetVersionController::class, 'meshFbx']);
     Route::post('/mesh/{tipo}/{id}/render', [AssetVersionController::class, 'meshRender'])->middleware('throttle:12,1,mesh-render');
+    Route::post('/previz', [PrevizController::class, 'render'])->middleware('throttle:6,1,previz'); // 🎬 prévia em blocos (CPU do servidor, sem crédito)
+    Route::get('/previz/final', [PrevizController::class, 'finalInfo'])->middleware('throttle:60,1,previz-final-info');
+    Route::post('/previz/final', [PrevizController::class, 'final'])->middleware('throttle:4,1,previz-final'); // 🎬 vídeo final guiado pela prévia (gasta crédito)
+    Route::get('/previz/final/{jobId}', [PrevizController::class, 'finalStatus'])->middleware('throttle:120,1,previz-final-status');
 
     // ELEMENTOS — catálogo de objetos/veículos/animais reutilizáveis (mesma mecânica de personagem/cenário).
     Route::get('/elements', [ElementController::class, 'index']);

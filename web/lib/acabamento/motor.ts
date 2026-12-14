@@ -10,10 +10,19 @@
 // estéreo e emendado na mesma ordem; cartela e clipe mudo entram como silêncio do MESMO tamanho
 // do vídeo, e é isso que mantém som e imagem alinhados de ponta a ponta.
 //
+// Trilha (opcional, aba Juntar): a música entra por baixo de cada trecho no mesmo relógio do
+// vídeo, casada pelo fim e no ritmo das trocas de trecho (lib/acabamento/ritmo.ts, a mesma regra
+// da montagem do servidor).
+//
 // A biblioteca (mediabunny) só é carregada quando alguém manda montar: ela não pesa no resto do
 // painel e nunca roda no servidor.
 
+import { envelopeDaTrilha, envelopeDeAtaques, paraOitoKhz, planoDaTrilha, posicaoNaFaixa, type PlanoDaTrilha } from "./ritmo";
+
 export type Encaixe = "preencher" | "caber";
+
+/** Música de fundo. `volume` 0..1 (linear) sobre o nível da faixa; `noRitmo` false desliga o encaixe. */
+export type Trilha = { arquivo: Blob; volume: number; noRitmo?: boolean };
 
 /** Desenha sobre o quadro já pronto. `t` = segundos desde o início do VÍDEO FINAL. */
 export type Camada = (ctx: Ctx2D, t: number, largura: number, altura: number) => void;
@@ -31,11 +40,12 @@ export type OpcoesMontagem = {
   /** Só vale em "caber": o que preenche as sobras. "desfocado" usa o próprio vídeo borrado. */
   fundo?: "desfocado" | string;
   camada?: Camada;
+  trilha?: Trilha;
   aoProgresso?: (fracao: number) => void;
   sinal?: AbortSignal;
 };
 
-export type Resultado = { arquivo: Blob; duracao: number; largura: number; altura: number; comAudio: boolean };
+export type Resultado = { arquivo: Blob; duracao: number; largura: number; altura: number; comAudio: boolean; trilha?: PlanoDaTrilha };
 
 export const FORMATOS = [
   { id: "9:16", rotulo: "Vertical 9:16", dica: "Reels, Shorts, TikTok", largura: 1080, altura: 1920 },
@@ -50,6 +60,8 @@ const TAXA_AUDIO = 48000;
 const QUADROS_CARTELA = 30;
 /** Limite de segurança: o áudio de cada trecho fica inteiro na memória enquanto é reamostrado. */
 export const DURACAO_MAXIMA = 10 * 60;
+/** A música inteira fica decodificada na memória (≈ 23 MB por minuto). */
+export const MUSICA_MAXIMA = 15 * 60;
 
 /** Erro com texto já pronto para a tela. O que não for `Aviso` vem da biblioteca, em inglês. */
 export class Aviso extends Error {}
@@ -178,7 +190,9 @@ export async function montar(trechos: Trecho[], op: OpcoesMontagem): Promise<Res
 
     const total = abertos.reduce((s, a) => s + a.duracao, 0);
     if (total > DURACAO_MAXIMA) throw new Aviso(`O vídeo final passaria de ${DURACAO_MAXIMA / 60} minutos. Monte em partes menores.`);
-    const comAudio = abertos.some((a) => a.tipo === "clipe" && a.audio);
+    const musica = op.trilha ? await prepararTrilha(op.trilha, abertos.map((a) => a.duracao)) : null;
+    parar();
+    const comAudio = !!musica || abertos.some((a) => a.tipo === "clipe" && a.audio);
 
     // 2) Saída: H.264 + AAC em MP4, que é o que todas as redes aceitam.
     const tela = novoCanvas(largura, altura);
@@ -218,7 +232,7 @@ export async function montar(trechos: Trecho[], op: OpcoesMontagem): Promise<Res
             await fonteVideo.add(base + t, a.duracao / n);
             avisar(base + t);
           }
-          if (fonteAudio) await fonteAudio.add(silencio(a.duracao));
+          if (fonteAudio) await fonteAudio.add(await comTrilha(silencio(a.duracao), musica, base, total, op.trilha?.volume));
         } else {
           const coletor = new mb.CanvasSink(a.video, { poolSize: 2 });
           let ultimoFim = 0;
@@ -256,7 +270,8 @@ export async function montar(trechos: Trecho[], op: OpcoesMontagem): Promise<Res
           if (a.duracao - ultimoFim > 1 / 120) await fonteVideo.add(base + ultimoFim, a.duracao - ultimoFim);
 
           if (fonteAudio) {
-            await fonteAudio.add(a.audio ? await audioDoTrecho(mb, a.audio, a.inicio, a.fim, parar) : silencio(a.duracao));
+            const som = a.audio ? await audioDoTrecho(mb, a.audio, a.inicio, a.fim, parar) : silencio(a.duracao);
+            await fonteAudio.add(await comTrilha(som, musica, base, total, op.trilha?.volume));
           }
         }
         base += a.duracao;
@@ -266,7 +281,7 @@ export async function montar(trechos: Trecho[], op: OpcoesMontagem): Promise<Res
       op.aoProgresso?.(1);
       const bytes = saida.target.buffer;
       if (!bytes) throw new Aviso("A gravação terminou sem arquivo.");
-      return { arquivo: new Blob([bytes], { type: "video/mp4" }), duracao: total, largura, altura, comAudio };
+      return { arquivo: new Blob([bytes], { type: "video/mp4" }), duracao: total, largura, altura, comAudio, ...(musica ? { trilha: musica.plano } : {}) };
     } catch (e) {
       await saida.cancel().catch(() => {});
       throw e;
@@ -274,6 +289,55 @@ export async function montar(trechos: Trecho[], op: OpcoesMontagem): Promise<Res
   } finally {
     fechar();
   }
+}
+
+type Musica = { buffer: AudioBuffer; plano: PlanoDaTrilha };
+
+/** Decodifica a música a 48 kHz e decide como ela casa com os trechos (e se entra no ritmo). */
+async function prepararTrilha(t: Trilha, duracoes: number[]): Promise<Musica> {
+  let buffer: AudioBuffer;
+  try {
+    buffer = await new OfflineAudioContext(2, 1, TAXA_AUDIO).decodeAudioData(await t.arquivo.arrayBuffer());
+  } catch {
+    throw new Aviso("Não consegui ler a música. Use um arquivo MP3, WAV ou M4A.");
+  }
+  if (buffer.duration < 1) throw new Aviso("A música é curta demais.");
+  if (buffer.duration > MUSICA_MAXIMA) throw new Aviso(`Use uma música de até ${MUSICA_MAXIMA / 60} minutos.`);
+  const total = duracoes.reduce((s, d) => s + d, 0);
+  let ataques: number[] = [];
+  if (t.noRitmo !== false && duracoes.length >= 3 && buffer.duration > total + 0.05) {
+    const canais = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+    const mono = new Float32Array(buffer.length);
+    for (const c of canais) for (let i = 0; i < mono.length; i++) mono[i] += c[i] / canais.length;
+    ataques = envelopeDeAtaques(paraOitoKhz(mono, buffer.sampleRate));
+  }
+  return { buffer, plano: planoDaTrilha(buffer.duration, duracoes, ataques) };
+}
+
+/** Som do trecho com a música por baixo, no trecho [base, base + duração] do vídeo final. */
+async function comTrilha(som: AudioBuffer, m: Musica | null, base: number, total: number, volume = 0.3): Promise<AudioBuffer> {
+  if (!m) return som;
+  const dur = som.duration;
+  const mesa = new OfflineAudioContext(2, som.length, TAXA_AUDIO);
+  // Limitador no fim: fala + música não passam de 0 dBFS (o AAC cortaria seco).
+  const teto = mesa.createDynamicsCompressor();
+  teto.threshold.value = -3; teto.knee.value = 0; teto.ratio.value = 20; teto.attack.value = 0.003; teto.release.value = 0.1;
+  teto.connect(mesa.destination);
+  const voz = mesa.createBufferSource();
+  voz.buffer = som;
+  voz.connect(teto);
+  voz.start(0);
+  const faixa = mesa.createBufferSource();
+  faixa.buffer = m.buffer;
+  faixa.loop = m.plano.modo === "repetir";
+  const ganho = mesa.createGain();
+  const pontos = Math.max(2, Math.ceil(dur * 50));
+  const curva = new Float32Array(pontos);
+  for (let i = 0; i < pontos; i++) curva[i] = Math.max(0, volume) * envelopeDaTrilha(base + (i * dur) / (pontos - 1), total, m.plano);
+  ganho.gain.setValueCurveAtTime(curva, 0, dur);
+  faixa.connect(ganho).connect(teto);
+  faixa.start(0, posicaoNaFaixa(base, m.buffer.duration, m.plano));
+  return mesa.startRendering();
 }
 
 function silencio(duracao: number): AudioBuffer {

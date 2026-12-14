@@ -23,10 +23,15 @@ const csp = [
   "default-src 'self'",
   ["img-src 'self'", MEDIA_ORIGIN, "data: blob:"].join(" "),
   // Amostras grátis das vozes do narrador (NarradorSeletor): eleven-public-prod (2026-12-10) e voice_preview
-  // da HeyGen Voice (2026-12-11). Só esses caminhos.
-  ["media-src 'self'", MEDIA_ORIGIN, "blob:", "https://storage.googleapis.com/eleven-public-prod/", "https://resource2.heygen.ai/voice_preview/"].join(" "),
+  // da HeyGen Voice (2026-12-11) + o caminho exato da prévia da voz Annie (text_to_speech). Só esses caminhos.
+  ["media-src 'self'", MEDIA_ORIGIN, "blob:", "https://storage.googleapis.com/eleven-public-prod/", "https://resource2.heygen.ai/voice_preview/", "https://resource2.heygen.ai/text_to_speech/561ac7e163fa4d42a9115b5db9beeaf6/330290724a1b470fb63153f34d4c0183/"].join(" "),
   "style-src 'self' 'unsafe-inline'",
-  ["script-src 'self' 'unsafe-inline'", ...devOnly("'unsafe-eval'")].join(" "),
+  // 'wasm-unsafe-eval': deixa compilar WebAssembly, e SÓ isso (eval de JavaScript continua barrado).
+  // O Acabamento usa o codificador AAC em WebAssembly (@mediabunny/aac-encoder, lib/acabamento/
+  // motor.ts) quando o navegador não codifica AAC sozinho (Chrome no Linux, por exemplo). Sem isto a
+  // CSP barrava o módulo e a gravação falhava com "Não consegui gravar este vídeo" — no navegador desktop não
+  // aparecia porque o codificador nativo existe (achado pelo e2e na VPS, 2026-12-13).
+  ["script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", ...devOnly("'unsafe-eval'")].join(" "),
   [
     "connect-src 'self'",
     MEDIA_ORIGIN,

@@ -10,12 +10,13 @@
 
 import { useEffect, useState } from "react";
 import { RichTextArea } from "@/components/RichTextArea";
-import { confirmar } from "@/components/ui/Dialogo";
+import { confirmar, pedirTexto } from "@/components/ui/Dialogo";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 import { SkeletonCards } from "@/components/ui/Spinner";
 import { INP } from "@/components/ui/Etapas";
 import { sfetch } from "@/lib/api";
+import { emSeguida } from "@/lib/navegador";
 
 export type Approval = {
   id: number;
@@ -49,7 +50,7 @@ export function FilaAprovacao() {
   }
 
   useEffect(() => {
-    load();
+    void emSeguida(load);
     const t = setInterval(load, 15000);
     return () => clearInterval(t);
   }, []);
@@ -65,13 +66,18 @@ export function FilaAprovacao() {
   async function act(it: Approval, action: "approve" | "reject") {
     if (agindo) return;
     const nome = it.keyword || "esta peça";
-    const ok = action === "approve"
-      ? await confirmar(`Aprovar "${nome}"?\n\nA peça é publicada AGORA nas redes conectadas. Publicação não tem desfazer.`, { confirmar: "Aprovar e publicar" })
-      : await confirmar(`Rejeitar "${nome}"?\n\nA peça sai da fila de aprovação.`, { perigo: true, confirmar: "Rejeitar" });
-    if (!ok) return;
+    let motivo = "";
+    if (action === "approve") {
+      if (!(await confirmar(`Aprovar "${nome}"?\n\nA peça é publicada AGORA nas redes conectadas. Publicação não tem desfazer.`, { confirmar: "Aprovar e publicar" }))) return;
+    } else {
+      // O motivo é opcional e vira nota em "O que o piloto aprendeu" (a marca decide se vira regra).
+      const m = await pedirTexto("Por quê? (opcional; o Reachyn aprende com isso)", { titulo: `Rejeitar "${nome}"? A peça sai da fila de aprovação.`, placeholder: "ex.: tom muito formal, assunto repetido", confirmar: "Rejeitar", obrigatorio: false });
+      if (m === null) return;
+      motivo = m.trim().slice(0, 300);
+    }
     setAgindo(it.id);
     try {
-      const r = await sfetch(`/api/approvals/${it.id}/${action}`, { method: "POST" });
+      const r = await sfetch(`/api/approvals/${it.id}/${action}`, { method: "POST", ...(motivo ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ motivo }) } : {}) });
       if (!r.ok) throw new Error(String(r.status));
       setItems((prev) => prev.filter((i) => i.id !== it.id));
       toast.ok(action === "approve" ? "Peça aprovada." : "Peça rejeitada.");
@@ -107,7 +113,6 @@ export function FilaAprovacao() {
         {items.map((it) => (
           <article key={it.id} className="card">
             {it.image_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
               <img className="media" src={it.image_url} alt={it.keyword} />
             ) : (
               <div className="media" />
@@ -170,7 +175,6 @@ function EditarPeca({ item, onClose, onSaved }: { item: Approval; onClose: () =>
         </div>
       </div>
 
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       {item.image_url && <img src={item.image_url} alt={keyword} style={{ width: "100%", borderRadius: 10, marginBottom: 14, display: "block" }} />}
       {item.video_url && <video src={item.video_url} controls style={{ width: "100%", borderRadius: 10, marginBottom: 14 }} />}
 

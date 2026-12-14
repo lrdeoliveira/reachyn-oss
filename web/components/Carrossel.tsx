@@ -14,6 +14,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRedeDeProtecao } from "@/lib/hooks/useRedeDeProtecao";
 import { sfetch } from "@/lib/api";
+import { lerJsonOk } from "@/lib/leituraJson";
+import {
+  acompanhamentoTerminou, acompanharRascunho, acompanhandoRascunho, listarSlides, mensagemDoCarrossel, resumirCarrossel,
+} from "@/lib/carrossel";
+import { ChipEstiloDoCanal, useEstiloDoCanal } from "@/components/studio/EstiloDoCanal";
 import { TextModelSelect } from "@/components/TextModelSelect";
 import { SeletorModeloImagem } from "@/components/SeletorModeloImagem";
 import { Campo, Etapa, GRADE, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
@@ -29,6 +34,7 @@ type Slide = {
   slide_url?: string;
   status?: string;
   error?: string;
+  cancelado?: boolean;
   enhanced?: boolean;
 };
 
@@ -61,10 +67,12 @@ const PAPEIS: Record<string, string> = {
 const sel = SEL;
 
 export function Carrossel({
-  draftId, card, onDraft, onMedia,
+  draftId, card, onDraft, onMedia, platforms,
 }: {
   draftId: string | null;
   card: React.CSSProperties;
+  /** Redes marcadas em "🎯 Para quais redes é a próxima mídia?" (vazio = todas). */
+  platforms?: string[];
   onDraft?: (id: string) => void;
   onMedia?: () => void;
 }) {
@@ -93,10 +101,13 @@ export function Carrossel({
   const [msg, setMsg] = useState("");
   useRedeDeProtecao((m) => { setBusy(""); setMsg("❌ " + m); });
   const [plano, setPlano] = useState<Plano | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // UMA leitura ativa por rascunho: `acompanharRascunho` (lib/carrossel) cancela a anterior ao
+  // começar outra e não agenda a próxima antes de a atual responder.
+  const pararRef = useRef<(() => void) | null>(null);
 
   const parar = useCallback(() => {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+    pararRef.current?.();
+    pararRef.current = null;
   }, []);
   useEffect(() => parar, [parar]);
 
@@ -115,33 +126,33 @@ export function Carrossel({
   }, []);
 
   // Polling do rascunho: o plano e o render são assíncronos (fila), então a tela lê o estado real
-  // em vez de adivinhar pelo tempo. Para sozinho quando não há mais nada em andamento.
+  // em vez de adivinhar pelo tempo. Termina quando não há plano sendo escrito nem slide
+  // renderizando — e a mensagem final sai dos SLIDES (quantos prontos, quais falharam), não do
+  // status geral do plano: um plano "concluído" com slide em erro não pode dizer "Pronto" (A5).
+  const lerRascunho = useCallback(async (did: string): Promise<Plano | null> => {
+    const r = await lerJsonOk(() => sfetch(`/api/studio/draft?id=${did}`));
+    if (!r.ok) return null;
+    const j = r.dados as { ok?: boolean; draft?: { carousel?: Plano | null } };
+    return j?.ok ? (j.draft?.carousel ?? null) : null;
+  }, []);
+
   const acompanhar = useCallback((did: string) => {
     parar();
-    let n = 0;
-    pollRef.current = setInterval(async () => {
-      n++;
-      const r = await sfetch(`/api/studio/draft?id=${did}`).then((x) => x.json()).catch(() => null);
-      const c: Plano | null = r?.ok ? (r.draft.carousel ?? null) : null;
-      if (c) {
+    pararRef.current = acompanharRascunho<Plano>({
+      draftId: did,
+      ler: () => lerRascunho(did),
+      aoLer: (c) => {
+        if (!c) return false;
         setPlano(c);
         onMedia?.();
-        const gerando = c.status === "generating";
-        const renderizando = (c.slides ?? []).some((s) => s.status === "rendering");
-        if (!gerando && !renderizando) {
-          parar(); setBusy("");
-          setMsg(c.status === "error" ? `❌ ${c.error || "falhou"}` : "✅ Pronto.");
-          return;
-        }
-        if (gerando) setMsg("✍️ Escrevendo o carrossel — headline, narrativa e direção de arte…");
-        else {
-          const prontos = (c.slides ?? []).filter((s) => s.slide_url).length;
-          setMsg(`🎨 Renderizando… ${prontos}/${(c.slides ?? []).length} slides prontos`);
-        }
-      }
-      if (n > 120) { parar(); setBusy(""); setMsg("⏳ Está demorando — a Central de Tarefas (🔔 no topo) avisa quando terminar, mesmo se você sair desta tela."); }
-    }, 4000);
-  }, [parar, onMedia]);
+        setMsg(mensagemDoCarrossel(c));
+        if (!acompanhamentoTerminou(c)) return false;
+        setBusy("");
+        return true;
+      },
+      aoEstourar: () => { setBusy(""); setMsg("⏳ Está demorando — a Central de Tarefas (🔔 no topo) avisa quando terminar, mesmo se você sair desta tela."); },
+    });
+  }, [parar, onMedia, lerRascunho]);
 
   // Reabrir a página (ou voltar para a aba) com um rascunho que JÁ tem carrossel: o plano e os
   // slides vivem no rascunho, mas a tela só os lia durante a geração. Depois de recarregar, os
@@ -153,27 +164,31 @@ export function Carrossel({
     carregadoRef.current = draftId;
     // Sem "cancelar no cleanup": o `acompanhar` muda de identidade a cada render do Estúdio, o
     // efeito reexecuta e um cleanup descartaria a resposta desta leitura. A trava é a ref.
-    sfetch(`/api/studio/draft?id=${draftId}`).then((x) => x.json()).then((r) => {
-      const c: Plano | null = r?.ok ? (r.draft.carousel ?? null) : null;
+    void lerRascunho(draftId).then((c) => {
       if (carregadoRef.current !== draftId || !c) return;
       setPlano((atual) => atual ?? c);
       if (c.format) setFormat(c.format);
       if (c.mode) setMode(c.mode);
       if (c.tone) setTone(c.tone);
       // Só retoma o acompanhamento se ninguém estiver acompanhando (quem acabou de pedir o plano já está).
-      if (!pollRef.current && (c.status === "generating" || (c.slides ?? []).some((sl) => sl.status === "rendering"))) {
+      if (!acompanhandoRascunho(draftId) && !acompanhamentoTerminou(c)) {
         setBusy(c.status === "generating" ? "plano" : "render");
         acompanhar(draftId);
+      } else if (resumirCarrossel(c).erros.length > 0) {
+        // Reabriu com slide em erro: a tela já mostra o que falhou e como retomar.
+        setMsg(mensagemDoCarrossel(c));
       }
-    }).catch(() => {});
-  }, [draftId, acompanhar]);
+    });
+  }, [draftId, acompanhar, lerRascunho]);
+
+  const [estiloDoCanal, alternarEstiloDoCanal] = useEstiloDoCanal();
 
   async function gerarPlano() {
     if (!topic.trim()) { setMsg("❌ Descreva o tema ou cole o conteúdo."); return; }
     setBusy("plano"); setMsg("✍️ Escrevendo o carrossel…");
     const r = await sfetch("/api/studio/carousel", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ draftId: draftId || undefined, topic: topic.trim(), slides, format, mode, textModel: textModel || undefined }),
+      body: JSON.stringify({ draftId: draftId || undefined, topic: topic.trim(), slides, format, mode, textModel: textModel || undefined, platforms: platforms?.length ? platforms : undefined, ...(estiloDoCanal ? { estilo_do_canal: true } : {}) }),
     });
     const d = await r.json();
     if (!d.ok) { setBusy(""); setMsg("❌ " + (d.message || d.error)); return; }
@@ -181,13 +196,13 @@ export function Carrossel({
     acompanhar(String(d.draftId));
   }
 
-  async function renderizar(only?: number) {
+  async function renderizar(only?: number, retomar?: boolean) {
     const did = draftId || "";
     if (!did) { setMsg("❌ Gere o plano primeiro."); return; }
     setBusy("render"); setMsg("🎨 Enfileirando o render…");
     const r = await sfetch("/api/studio/carousel-render", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ draftId: did, tone, ...(imageModel ? { model: imageModel } : {}), ...(only !== undefined ? { only } : {}) }),
+      body: JSON.stringify({ draftId: did, tone, ...(imageModel ? { model: imageModel } : {}), ...(only !== undefined ? { only } : {}), ...(retomar ? { retomar: true } : {}) }),
     });
     const d = await r.json();
     if (!d.ok) { setBusy(""); setMsg("❌ " + (d.message || d.error)); return; }
@@ -238,6 +253,7 @@ export function Carrossel({
   const lista = plano?.slides ?? [];
   const temPlano = lista.length > 0 && plano?.status !== "generating";
   const custo = lista.length;
+  const resumo = resumirCarrossel(plano);
 
   return (
     <div style={{ ...card, borderColor: "rgba(99,102,241,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
@@ -299,6 +315,7 @@ export function Carrossel({
       </Etapa>
 
       <div style={RODAPE}>
+        <ChipEstiloDoCanal ligado={estiloDoCanal} alternar={alternarEstiloDoCanal} disabled={busy !== ""} onde="a imagem de cada slide" />
         <button className="btn ok auto" disabled={busy !== ""} onClick={gerarPlano}>
           {busy === "plano" ? "✍️ Escrevendo…" : "✍️ Escrever o carrossel"}
         </button>
@@ -329,7 +346,21 @@ export function Carrossel({
         )}
       </div>
 
-      {msg && <p className="txt" style={{ fontSize: ".82rem", margin: 0, color: "var(--muted)" }}>{msg}</p>}
+      {msg && <p className="txt" role="status" style={{ fontSize: ".82rem", margin: 0, color: "var(--muted)" }}>{msg}</p>}
+
+      {/* Slide em erro: a ação de retomar fica aqui, com o custo — só o que falhou, sem repagar os prontos. */}
+      {temPlano && busy === "" && resumo.erros.length > 0 && (
+        <div>
+          <button className="btn edit auto" onClick={() => (resumo.erros.length === 1 ? renderizar(resumo.erros[0]) : renderizar(undefined, true))}
+            title="Gera de novo só o que falhou, com a capa pronta como referência. Os slides prontos não são refeitos nem cobrados.">
+            {resumo.erros.length === 1
+              ? `🔁 Tentar novamente o slide ${listarSlides(resumo.erros)} (1 imagem)`
+              : resumo.capaFalhou
+                ? `🔁 Retomar a capa e os dependentes (${resumo.custoRetomada} imagens)`
+                : `🔁 Tentar novamente os slides ${listarSlides(resumo.erros)} (${resumo.custoRetomada} imagens)`}
+          </button>
+        </div>
+      )}
 
       {temPlano && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
@@ -349,10 +380,9 @@ export function Carrossel({
                   </span>
                   {s.tag && <span className="txt" style={{ fontSize: ".62rem", color: "var(--muted)" }}>{s.tag}</span>}
                   {s.status === "rendering" && <span className="txt" style={{ marginLeft: "auto", fontSize: ".62rem", color: "var(--muted)" }}>⏳</span>}
-                  {s.status === "error" && <span title={s.error} style={{ marginLeft: "auto", fontSize: ".62rem", color: "#ef4444" }}>❌</span>}
+                  {s.status === "error" && <span title={s.error} style={{ marginLeft: "auto", fontSize: ".62rem", color: "#ef4444" }}>{s.cancelado ? "⛔ cancelado" : "❌ erro"}</span>}
                 </div>
                 {s.slide_url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={s.slide_url} alt="" style={{ width: "100%", borderRadius: 6, display: "block" }} />
                 ) : null}
                 {(s.blocks || []).map((b, j) => (
@@ -361,7 +391,7 @@ export function Carrossel({
                 {s.slide_url || s.status === "error" ? (
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: "auto" }}>
                     {/* Re-render POR SLIDE: consertar um slide fraco não deve custar o carrossel inteiro. */}
-                    <button className="btn edit xs" style={{ flex: 1 }} disabled={busy !== ""} onClick={() => renderizar(i)}
+                    <button className="btn edit xs" style={{ flex: 1 }} disabled={busy !== "" || (!!s.cancelado && resumo.capaFalhou)} onClick={() => renderizar(i)}
                       title="Gera de novo só este slide, usando a capa já pronta como referência (1 imagem).">
                       🔁 Refazer
                     </button>

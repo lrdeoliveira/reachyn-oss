@@ -4,7 +4,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/redfoxcode/reachyn/engine/internal/identity"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/redfoxcode/reachyn/engine/internal/genkeys"
 	"github.com/redfoxcode/reachyn/engine/internal/gerr"
 	"github.com/redfoxcode/reachyn/engine/internal/media"
+	"github.com/redfoxcode/reachyn/engine/internal/provider/higgsfield"
 	"github.com/redfoxcode/reachyn/engine/internal/provider/image"
 	"github.com/redfoxcode/reachyn/engine/internal/provider/motion"
 	"github.com/redfoxcode/reachyn/engine/internal/provider/scraper"
@@ -126,6 +129,8 @@ func (s *Server) Routes() http.Handler {
 	// corrigir antes de a peça virar dinheiro. Ver o campo Beats em content.VideoOptions.
 	// 💳 Saldo do provedor pra TELA: o cliente precisa saber ANTES de clicar em gerar, não no meio.
 	mux.HandleFunc("GET /v1/saldo", s.requireAdmin(s.saldo))
+	mux.HandleFunc("GET /v1/provedores/higgsfield", s.requireAdmin(s.higgsfieldEstado))    // carteira zerada? (a API não tem endpoint de saldo)
+	mux.HandleFunc("DELETE /v1/provedores/higgsfield", s.requireAdmin(s.higgsfieldLimpar)) // recarga registrada: zera o "sem saldo"
 	mux.HandleFunc("POST /v1/beats", s.requireAdmin(s.rateLimited(s.beats)))
 	// 📰 UMA cena do Vox (imagem + clipe do beat) — regeneração beat a beat do storyboard da aba /video (V2).
 	// A montagem final das cenas prontas é o /v1/filmassemble de sempre.
@@ -149,16 +154,20 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/filmquick", s.requireAdmin(s.rateLimited(s.filmquick))) // ⚡ Filme rápido (multi_shots)
 	mux.HandleFunc("POST /v1/filmassemble", s.requireAdmin(s.rateLimited(s.filmassemble)))
 	mux.HandleFunc("POST /v1/voxassemble", s.requireAdmin(s.rateLimited(s.voxassemble)))
+	mux.HandleFunc("POST /v1/motioncard", s.requireAdmin(s.rateLimited(s.motioncard)))
 	mux.HandleFunc("POST /v1/review-script", s.requireAdmin(s.reviewScript))
 	mux.HandleFunc("POST /v1/style/extract", s.requireAdmin(s.rateLimited(s.styleExtract)))
 	mux.HandleFunc("POST /v1/style/refine", s.requireAdmin(s.rateLimited(s.styleRefine)))
 	mux.HandleFunc("POST /v1/topics/suggest", s.requireAdmin(s.topicsSuggest))
+	mux.HandleFunc("POST /v1/topics/trend", s.requireAdmin(s.topicsTrend))
 	mux.HandleFunc("POST /v1/stock/search", s.requireAdmin(s.stockSearch))
 	mux.HandleFunc("POST /v1/lipsync", s.requireAdmin(s.rateLimited(s.lipsync))) // 🎬 lip sync: talking-head (imagem+áudio → boca sincronizada)
 	mux.HandleFunc("GET /v1/heygen/avatars", s.requireAdmin(s.heygenAvatars))
 	mux.HandleFunc("GET /v1/heygen/voices", s.requireAdmin(s.heygenVoices))
 	mux.HandleFunc("GET /v1/heygen/translation-languages", s.requireAdmin(s.heygenTranslationLanguages))
 	mux.HandleFunc("POST /v1/heygen/avatar", s.requireAdmin(s.rateLimited(s.heygenAvatar)))
+	// 🎬 vídeo guiado por vídeo de referência (prévia em blocos → filme). Ver content/referencia.go.
+	mux.HandleFunc("POST /v1/video/referencia", s.requireAdmin(s.rateLimited(s.videoReferencia)))
 	mux.HandleFunc("POST /v1/heygen/translate", s.requireAdmin(s.rateLimited(s.heygenTranslate)))
 	mux.HandleFunc("POST /v1/lastframe", s.requireAdmin(s.lastframe))
 	mux.HandleFunc("POST /v1/transition", s.requireAdmin(s.rateLimited(s.transition))) // 🎥 câmera do plano-sequência escrita a partir dos dois quadros
@@ -288,11 +297,12 @@ func (s *Server) text(w http.ResponseWriter, r *http.Request) {
 		Lang     string           `json:"lang"`      // idioma do post: "pt-BR" (default) ou "en-US"
 		Persona  string           `json:"persona"`   // 🎬 Roteirista do POST (craft; vazio = redator padrão)
 		GenLines content.GenLines `json:"gen_lines"` // principal/reserva por função de geração (ausente ⇒ defaults)
+		Rules    string           `json:"rules"`     // 📝 regras do canal (content.ComRegras)
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.svc().GenerateText(r.Context(), in.Keyword, in.Brief, in.Facts, in.Visual, in.Platform, in.Lang, in.Persona, in.GenLines)
+	out, err := s.svc().GenerateText(content.ComRegras(r.Context(), in.Rules), in.Keyword, in.Brief, in.Facts, in.Visual, in.Platform, in.Lang, in.Persona, in.GenLines)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -360,11 +370,12 @@ func (s *Server) story(w http.ResponseWriter, r *http.Request) {
 		Scenes    int                     `json:"scenes"`    // opcional: nº de cenas (clamp 3..50 no service; 0 = default 8)
 		Structure *content.StoryStructure `json:"structure"` // opcional (S2): espinha dramática aprovada (passo 1)
 		GenLines  content.GenLines        `json:"gen_lines"`
+		Rules     string                  `json:"rules"` // 📝 regras do canal (content.ComRegras)
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.svc().GenerateStory(r.Context(), in.Theme, in.Character, in.Scenario, in.Lang, in.Persona, in.Scenes, in.GenLines, in.Structure)
+	out, err := s.svc().GenerateStory(content.ComRegras(r.Context(), in.Rules), in.Theme, in.Character, in.Scenario, in.Lang, in.Persona, in.Scenes, in.GenLines, in.Structure)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -396,11 +407,14 @@ func (s *Server) storystructure(w http.ResponseWriter, r *http.Request) {
 // N slides + brief de imagem por slide. TEXTO PURO: não gera imagem nenhuma aqui. O console mostra
 // o plano pra revisão e só depois dispara o render, que é a parte que custa crédito.
 func (s *Server) carousel(w http.ResponseWriter, r *http.Request) {
-	var in content.CarouselInput
+	var in struct {
+		content.CarouselInput
+		Rules string `json:"rules"` // 📝 regras do canal (content.ComRegras)
+	}
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.svc().GenerateCarouselPlan(r.Context(), in)
+	out, err := s.svc().GenerateCarouselPlan(content.ComRegras(r.Context(), in.Rules), in.CarouselInput)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -820,13 +834,20 @@ func (s *Server) video(w http.ResponseWriter, r *http.Request) {
 		// (voxExtra) — validação do engine, independente da do console. Vazios = padrão Vox.
 		VoxStyleExtra     string `json:"vox_style_extra"`
 		VoxDirectionExtra string `json:"vox_direction_extra"`
+		// RefMode "reference" — as imagens são referências do clipe (personagem, vista,
+		// cenário), não o quadro inicial: o vídeo sai direto delas. Só o grok usa.
+		RefMode string `json:"refMode"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	ctx := r.Context()
+	if in.RefMode == "reference" {
+		ctx = content.ComRefsComoReferencia(ctx)
+	}
 	// Modelo de vídeo PRINCIPAL/FALLBACK da gen_lines.video (default seedance→kling).
 	vln := in.GenLines.WithDefaults().Video
-	out, err := s.svc().GenerateVideoUnified(r.Context(), content.VideoOptions{
+	out, err := s.svc().GenerateVideoUnified(ctx, content.VideoOptions{
 		Prompt:    in.Prompt,
 		Style:     in.Style,
 		ImageURL:  in.ImageURL,
@@ -926,6 +947,22 @@ func (s *Server) saldo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": ok, "credits": c})
 }
 
+// higgsfieldEstado — se a API da Higgsfield recusou o último envio por falta de saldo, e desde
+// quando. Estado em memória deste processo: some num restart, até o próximo envio recusado.
+func (s *Server) higgsfieldEstado(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"semSaldoDesde": nil}
+	if t := higgsfield.SemSaldoDesde(); !t.IsZero() {
+		out["semSaldoDesde"] = t.Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// higgsfieldLimpar — o operador registrou recarga no console: zera a marca de "sem saldo".
+func (s *Server) higgsfieldLimpar(w http.ResponseWriter, r *http.Request) {
+	higgsfield.LimparSemSaldo()
+	writeJSON(w, http.StatusOK, map[string]any{"semSaldoDesde": nil})
+}
+
 // beats — escreve SÓ o roteiro (segmentação em beats), sem gerar imagem nem clipe.
 //
 // É a metade barata do vídeo multi-cena: uma chamada de texto contra uma imagem + um clipe POR
@@ -967,7 +1004,7 @@ func (s *Server) beats(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.Material) != "" {
 		var fala []string
 		for _, b := range out {
-			fala = append(fala, b.Caption, b.Script)
+			fala = append(fala, b.Caption, b.Script, b.MotionDSL)
 		}
 		if f := content.FatosSemLastro(strings.Join(fala, "\n"), in.Material, in.Prompt); len(f) > 0 {
 			resp["fatos_sem_lastro"] = f
@@ -1043,8 +1080,8 @@ func (s *Server) voximage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": url, "url_b": urlB})
 }
 
-// music — gera UMA faixa (MiniMax) e persiste no S3. Body {prompt, lyrics?, instrumental?, model?}.
-// Resposta {"url": <mp3 durável>}. instrumental=true → sem vocais; lyrics vazio = letra auto do prompt.
+// music — gera UMA faixa e persiste no S3. Body {prompt, lyrics?, instrumental?, model?, seconds?}.
+// Resposta {"url": <mp3 durável>, "words"?: [{word,start,end}]} (words só no Eleven Music v2.5). instrumental=true → sem vocais; lyrics vazio = letra auto do prompt.
 func (s *Server) music(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Prompt       string `json:"prompt"`
@@ -1056,12 +1093,16 @@ func (s *Server) music(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	url, err := s.svc().GenerateMusic(r.Context(), in.Model, in.Prompt, in.Lyrics, in.Instrumental, in.Seconds)
+	url, palavras, err := s.svc().GenerateMusicPalavras(r.Context(), in.Model, in.Prompt, in.Lyrics, in.Instrumental, in.Seconds)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+	out := map[string]any{"url": url}
+	if len(palavras) > 0 {
+		out["words"] = palavras // [{word,start,end}] em segundos, só nos motores que informam
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // storyvideo — monta um Short a partir das cenas JÁ geradas (imagem + voiceover): slideshow
@@ -1332,6 +1373,32 @@ func (s *Server) filmassemble(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": url})
 }
 
+// motioncard — renderiza UM card animado (cena de card do roteiro genérico) e devolve o MP4 já
+// guardado no storage. Body {motion_dsl, caption?, aspect?, duration?, theme?}. Resposta {"url"}.
+// Diretiva inválida (ou cidade fora do globo) = 422 com o motivo, antes de chamar o renderer.
+func (s *Server) motioncard(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		MotionDSL string                `json:"motion_dsl"`
+		Caption   string                `json:"caption"`
+		Aspect    string                `json:"aspect"`
+		Duration  float64               `json:"duration"`
+		Theme     *content.StylePalette `json:"theme"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	url, err := s.svc().RenderCardDaCena(r.Context(), in.MotionDSL, in.Caption, in.Aspect, in.Duration, in.Theme)
+	if err != nil {
+		if errors.Is(err, content.ErrCardInvalido) {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
+			return
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url})
+}
+
 // voxassemble — monta as cenas aprovadas do Vídeo no preset Vox, com o mesmo acabamento do filme
 // completo (ver content.AssembleVox). Resposta {"url": <mp4 durável>}.
 func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
@@ -1345,6 +1412,18 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 		Subtitles   bool                    `json:"subtitles"`
 		Music       bool                    `json:"music"`
 		MusicPrompt string                  `json:"musicPrompt"`
+		// Estilo das letras da legenda (0/vazio = padrão do formato). A animação é sempre a do Vox.
+		SubtitleSize        int    `json:"subtitleSize"`
+		SubtitlePos         string `json:"subtitlePos"`
+		SubtitleColor       string `json:"subtitleColor"`
+		SubtitleBorder      int    `json:"subtitleBorder"`
+		SubtitleBorderColor string `json:"subtitleBorderColor"`
+		SubtitleFont        string `json:"subtitleFont"`
+		SubtitleOpacity     int    `json:"subtitleOpacity"`
+		SubtitleBg          bool   `json:"subtitleBg"`
+		SubtitleBgColor     string `json:"subtitleBgColor"`
+		SubtitleBgOpacity   int    `json:"subtitleBgOpacity"`
+		SubtitleAccentColor string `json:"subtitleAccentColor"`
 		// 🎵🖼️ faixa pronta casada com o fim + capa nos primeiros quadros (nil = padrão do formato)
 		MusicURL         string `json:"musicUrl"`
 		CoverURL         string `json:"coverUrl"`
@@ -1363,6 +1442,12 @@ func (s *Server) voxassemble(w http.ResponseWriter, r *http.Request) {
 	url, err := s.svc().AssembleVox(r.Context(), in.Cenas, in.MusicPrompt, content.VideoOptions{
 		Aspect: in.Aspect, Lang: in.Lang, Narration: in.Narration, VoiceID: in.VoiceID, TTSModel: in.TTSModel,
 		Subtitles: in.Subtitles, Music: in.Music,
+		Sub: media.SubtitleStyle{
+			Size: max(0, min(72, in.SubtitleSize)), Pos: in.SubtitlePos, Color: in.SubtitleColor,
+			Border: in.SubtitleBorder, BorderColor: in.SubtitleBorderColor, Font: in.SubtitleFont,
+			Opacity: in.SubtitleOpacity, Bg: in.SubtitleBg, BgColor: in.SubtitleBgColor,
+			BgOpacity: in.SubtitleBgOpacity, AccentColor: in.SubtitleAccentColor,
+		},
 		CoverMusic: media.CoverMusicOpts{MusicURL: in.MusicURL, CoverURL: in.CoverURL, CoverFirstFrames: in.CoverFirstFrames},
 	})
 	if err != nil {
@@ -1446,6 +1531,24 @@ func (s *Server) topicsSuggest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"topics": items})
+}
+
+// topicsTrend — notícias do último mês por tema (até 5), para a nota do tema do piloto.
+func (s *Server) topicsTrend(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Topics  []string          `json:"topics"`
+		Country string            `json:"country"`
+		Lang    string            `json:"lang"`
+		Keys    map[string]string `json:"keys"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Topics) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "informe ao menos um tema"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"trend": s.svc().TopicsTrend(r.Context(), in.Topics, in.Country, in.Lang, in.Keys)})
 }
 
 // stockSearch — busca B-roll de vídeo ou imagens: Pixabay (livre, padrão) ou Adobe Stock (prévia com marca d'água).
@@ -1539,12 +1642,19 @@ func (s *Server) tts(w http.ResponseWriter, r *http.Request) {
 		// ⏱️ true = devolve também o alinhamento por palavra ({words:[{word,start,end}], duration})
 		// — o mesmo relógio da legenda word-level da montagem, pra sincronização externa.
 		Timestamps bool `json:"timestamps"`
+		// 👂 false = não confere a fala no Whisper (amostra de voz, prévia de pronúncia). Ausente =
+		// confere: a narração de verdade é a que não pode sair errada.
+		Conferir *bool `json:"conferir"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	ctx := r.Context()
+	if in.Conferir != nil && !*in.Conferir {
+		ctx = content.SemConferencia(ctx)
+	}
 	if in.Timestamps {
-		url, words, err := s.svc().SynthesizeSpeechWords(r.Context(), in.Text, in.VoiceID, in.Lang, in.Model, in.Format, in.Style)
+		url, words, conf, err := s.svc().NarracaoConferidaWords(ctx, in.Text, in.VoiceID, in.Lang, in.Model, in.Format, in.Style)
 		if err != nil {
 			writeErr(w, err)
 			return
@@ -1553,15 +1663,15 @@ func (s *Server) tts(w http.ResponseWriter, r *http.Request) {
 		if len(words) > 0 {
 			dur = words[len(words)-1].End
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"url": url, "words": words, "duration": dur})
+		writeJSON(w, http.StatusOK, map[string]any{"url": url, "words": words, "duration": dur, "conferencia": conf})
 		return
 	}
-	url, err := s.svc().SynthesizeSpeech(r.Context(), in.Text, in.VoiceID, in.Lang, in.Model, in.Format, in.Style)
+	url, conf, err := s.svc().NarracaoConferida(ctx, in.Text, in.VoiceID, in.Lang, in.Model, in.Format, in.Style)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"url": url})
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "conferencia": conf})
 }
 
 // scriptparse — 🎬 Estúdio de Animação, passo 1: roteiro livre (ou ideia) → projeto estruturado
@@ -1660,13 +1770,14 @@ func (s *Server) veo(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) thumbnail(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		VideoURL string `json:"videoUrl"`
-		Title    string `json:"title"`
+		VideoURL string            `json:"videoUrl"`
+		Title    string            `json:"title"`
+		Cores    map[string]string `json:"cores"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	url, err := s.svc().GenerateThumbnail(r.Context(), in.VideoURL, in.Title)
+	url, err := s.svc().GenerateThumbnail(r.Context(), in.VideoURL, in.Title, in.Cores)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1711,9 +1822,22 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	// Limita o corpo lido (AUD-011): MaxBytesReader aborta o decode se passar do teto,
 	// evitando que um corpo gigante consuma memória do engine.
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(raw, v)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "json inválido: " + err.Error()})
 		return false
+	}
+	// 🎚️ Volume da trilha (0..100, 50 = padrão): vale para QUALQUER rota que acabe numa montagem
+	// com música. Vai pelo contexto da requisição para não passar por cada assinatura no caminho
+	// (mesmo desenho da linha de texto); media.Shortform e media.ConcatClips o leem.
+	var extra struct {
+		MusicVolume *int `json:"musicVolume"`
+	}
+	if json.Unmarshal(raw, &extra) == nil && extra.MusicVolume != nil {
+		*r = *r.WithContext(media.ComVolumeDaTrilha(r.Context(), *extra.MusicVolume))
 	}
 	return true
 }

@@ -3,6 +3,7 @@
 // 🗂️ Grade das peças desta sessão (passo Mídia): filtro por rede, barra de arquivar/atualizar/limpar
 // e as ações de cada peça (melhorar, fundo, ajustes, vestir com a marca, cor, thumbnail, dublar, Assets).
 
+import { AvisoAcabamento } from "@/components/AvisoAcabamento";
 import { NET } from "@/components/NetworkPreview";
 import { EASYAPPS, easyAppDe } from "@/lib/easyapps";
 import { GRADE_OPTIONS } from "@/lib/effects";
@@ -10,7 +11,8 @@ import { imageStyleLabel } from "@/lib/imageStyles";
 import { CARD as card, STYLE_LABELS, mediaNetsOf, tipoDaSecao, type Media, type Personagem, type SecaoMidia } from "./tipos";
 import type { AcoesDaGaleria } from "./useAcoesDaGaleria";
 
-export function GradeDeMidia({ secao, media, pubPlatforms, galleryFilter, setGalleryFilter, personagens, acoes, busy, anyBusy }: {
+export function GradeDeMidia({ secao, media, pubPlatforms, galleryFilter, setGalleryFilter, personagens, acoes, busy, anyBusy, draftId }: {
+  draftId?: string | number | null;
   secao?: SecaoMidia;
   media: Media[];
   pubPlatforms: string[];
@@ -33,7 +35,6 @@ export function GradeDeMidia({ secao, media, pubPlatforms, galleryFilter, setGal
           <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem", marginRight: 2 }}>Filtrar galeria:</span>
           {["", ...pubPlatforms].map((p) => {
             const on = galleryFilter === p;
-            const c = p ? (NET[p]?.color || "var(--red)") : "var(--red)";
             return (
               <button key={p || "all"} type="button" onClick={() => setGalleryFilter(p)} className={on ? "chip sm on" : "chip sm"}>
                 {p ? (NET[p]?.name || p) : "Todas"}
@@ -60,6 +61,7 @@ export function GradeDeMidia({ secao, media, pubPlatforms, galleryFilter, setGal
             <button className="sobre-midia" onClick={() => excluirMidia(m.id)} title="Excluir" style={{ position: "absolute", top: 6, right: 6, zIndex: 5 }}>✕</button>
             {m.kind === "image" ? <img src={m.url} alt="" style={{ width: "100%", borderRadius: 8, display: "block" }} /> : m.kind === "audio" ? <audio src={m.url} controls style={{ width: "100%", marginTop: 26 }} /> : <video src={m.url} controls preload="metadata" style={{ width: "100%", borderRadius: 8 }} />}
             {m.style && <div style={{ textAlign: "center", fontSize: ".72rem", color: "var(--muted)", marginTop: 5 }}>{STYLE_LABELS[m.style] || imageStyleLabel(m.style)}</div>}
+            <AvisoAcabamento item={m} draftId={draftId} aoAtualizar={() => void refreshMedia()} />
             {/* Badge de destino: redes a que esta mídia se destina (ou "todas") */}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 3, justifyContent: "center", marginTop: 5 }}>
               {mediaNetsOf(m).length === 0

@@ -29,7 +29,7 @@ class AnimationSceneJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, RetriesTransientEngineErrors, SerializesModels;
 
     // O lip-sync (OmniHuman ~2-3min) com retry no pico de concorrência do KIE passa fácil de 10min.
-    // Teto abaixo do queue:work --timeout=1300.
+    // Teto abaixo do queue:work --timeout=2400.
     public int $timeout = 1250; // dialogueaudio + lip-sync do keyframe, ou i2v + mux
 
     // Com tries=1, um restart de worker (deploy/crash/OOM) ou um blip de rede no meio do i2v jogava
@@ -71,6 +71,8 @@ class AnimationSceneJob implements ShouldQueue
         public string $ttsModel = '',
         public ?array $upscale = null, // ✨ "melhorar antes de animar": {payload /v1/enhance, weight, cost}
         public ?array $lipLine = null, // 🎬 gen_lines do modelo de LIP SYNC (talking-head) | null = i2v mudo + mux
+        public ?int $debitoId = null,     // débito do VÍDEO da cena (UsageService::ultimoDebito no despacho)
+        public ?int $debitoAudio = null,  // débito do ÁUDIO das falas (idem); o do upscale vai em $upscale['debito']
     ) {
         // Fila 'animation': o desenho despacha N cenas DE UMA VEZ (dispatchAllScenes), cada uma
         // segurando um worker por 8-14min. Na fila única isso empurrava TODO o resto pra trás —
@@ -145,7 +147,7 @@ class AnimationSceneJob implements ShouldQueue
                 Log::warning('AnimationSceneJob: upscale falhou — anima com a imagem original', ['project' => $this->projectId, 'i' => $this->index]);
                 $t = ($sc['upscale_refunded'] ?? false) ? null : Tenant::find($this->tenantId); // idem: marca, não tentativa
                 if ($t) {
-                    $usage->refund($t, 'image', (int) $this->upscale['weight'], $this->upscale['cost'] ?? null);
+                    $usage->refund($t, 'image', (int) $this->upscale['weight'], $this->upscale['cost'] ?? null, isset($this->upscale['debito']) ? (int) $this->upscale['debito'] : null);
                     $flow->patchScene($p, $this->index, ['upscale_refunded' => true]);
                 }
             }
@@ -307,7 +309,7 @@ class AnimationSceneJob implements ShouldQueue
         if (! $t) {
             return;
         }
-        $usage->refund($t, 'video', $this->weight, $this->costCredits);
+        $usage->refund($t, 'video', $this->weight, $this->costCredits, $this->debitoId);
 
         $p = AnimationProject::find($this->projectId);
         if ($p) {
@@ -329,7 +331,7 @@ class AnimationSceneJob implements ShouldQueue
         if (! $t) {
             return;
         }
-        $usage->refund($t, 'audio', $this->audioCount, 1);
+        $usage->refund($t, 'audio', $this->audioCount, 1, $this->debitoAudio);
         $flow->patchScene($p, $this->index, ['audio_refunded' => true]);
     }
 }

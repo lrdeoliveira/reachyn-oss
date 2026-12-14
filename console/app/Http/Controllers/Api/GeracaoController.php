@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Draft;
 use App\Support\CancelaGeracao;
 use App\Support\EngineClient;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -25,8 +26,7 @@ class GeracaoController extends Controller
             'draftIds' => 'required|array|min:1|max:30',
             'draftIds.*' => 'integer|min:1',
         ]);
-        $t = $r->user()?->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         // Só rascunhos DESTA marca: o id vem do navegador.
         $meus = Draft::where('tenant_id', $t->id)->whereIn('id', $in['draftIds'])->pluck('id');

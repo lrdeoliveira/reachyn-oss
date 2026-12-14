@@ -52,10 +52,13 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
   // não trazia o `spec`, a ambientação sumia da tela. Sincroniza quando MUDA DE CENÁRIO ou
   // quando o spec salvo chega depois; nunca por cima do que já existe na tela (não atropela
   // edição em andamento nem o resultado recém-gerado do Arquiteto, que ainda não foi salvo).
-  useEffect(() => {
+  // Ajuste de estado pela prop, na renderização (sem efeito): só preenche quando a tela está vazia.
+  const [specAntes, setSpecAntes] = useState(scenario.spec);
+  if (scenario.spec !== specAntes) {
+    setSpecAntes(scenario.spec);
     const vindo = (scenario.spec ?? {}) as Dict;
-    setSpec((atual) => (Object.keys(atual).length === 0 && Object.keys(vindo).length > 0 ? vindo : atual));
-  }, [scenario.id, scenario.spec]);
+    if (Object.keys(spec).length === 0 && Object.keys(vindo).length > 0) setSpec(vindo);
+  }
   // MESMAS opções da geração de personagem (modelo · qualidade · formato). O cenário gerava com
   // o motor cravado no código e sempre em 16:9 — sem escolha de qualidade e sem como pedir um
   // ambiente vertical pro filme 9:16, que é o formato primário do produto.
@@ -276,7 +279,6 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
           tela. Aqui a imagem manda na proporção e a caixa só limita o quanto ela ocupa. */}
       <div style={{ position: "relative", width: "100%", minHeight: imagem ? 0 : 140, padding: imagem ? 8 : 0, borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)", display: "grid", placeItems: "center", overflow: "hidden" }}>
         {imagem ? (
-          // eslint-disable-next-line @next/next/no-img-element
           // `contain`: o cover cortava topo e base do 16:9 — justo o enquadramento que se quer
           // julgar. Aqui a imagem aparece INTEIRA, com fundo preto no que sobra.
           <img src={imagem} alt={name} onClick={() => setZoom(true)} title="Clique pra ampliar"
@@ -304,7 +306,6 @@ export function CenarioForm({ scenario, onSaved }: { scenario: Scenario; onSaved
            imagem alta saía cortada sem scroll — mesmo fix dos elementos/galeria. */
         <div onClick={() => setZoom(false)}
           style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,.9)", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, cursor: "zoom-out" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={imagem} alt={name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
         </div>
       )}

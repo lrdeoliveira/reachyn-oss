@@ -51,6 +51,7 @@ class RenderSceneImageJob implements ShouldQueue
         public ?int $tenantId = null,
         public ?int $costCredits = null,
         public float $weight = 1,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(): void
@@ -106,7 +107,7 @@ class RenderSceneImageJob implements ShouldQueue
             return; // sem cota reservada (chamada antiga sem tenantId/cost) — nada a estornar
         }
         if ($t = Tenant::find($this->tenantId)) {
-            app(UsageService::class)->refund($t, 'image', $this->weight, $this->costCredits);
+            app(UsageService::class)->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

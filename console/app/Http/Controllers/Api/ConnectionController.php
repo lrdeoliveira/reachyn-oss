@@ -9,6 +9,7 @@ use App\Models\ZernioKey;
 use App\Services\ZernioOAuth;
 use App\Services\ZernioPool;
 use App\Services\ZernioService;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -28,8 +29,7 @@ class ConnectionController extends Controller
 {
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }

@@ -51,6 +51,10 @@ final class FormatVariant
         if (! function_exists('imagecreatefromstring') || $outW < 8 || $outH < 8) {
             return null;
         }
+        // Bytes que não são imagem: o GD avisa (warning) mesmo com @; sai antes, sem chamar o GD.
+        if (! EhImagem::bytes($raw)) {
+            return null;
+        }
         $src = @imagecreatefromstring($raw);
         if (! $src) {
             return null;

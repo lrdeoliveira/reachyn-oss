@@ -27,7 +27,7 @@ class MotionTransferJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 1290; // < worker-anim --timeout=1300; a chamada ao engine espera o poll (~13min)
+    public int $timeout = 1290; // < worker-anim --timeout=2400; a chamada ao engine espera o poll (~13min)
 
     public int $tries = 1;      // NUNCA auto-retentar: cada run custa ~96 coins
 
@@ -40,6 +40,7 @@ class MotionTransferJob implements ShouldQueue
         public string $instanceType,
         public int $weight,
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {
         $this->onQueue('animation');
     }
@@ -96,7 +97,7 @@ class MotionTransferJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'video', $this->weight, $this->costCredits);
+            $usage->refund($t, 'video', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

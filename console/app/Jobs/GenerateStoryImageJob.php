@@ -43,6 +43,7 @@ class GenerateStoryImageJob implements ShouldQueue
         public int $weight,
         public ?int $refIndex = null, // null = grava a IMAGEM da cena (+galeria); k = edita scenes[i].refs[k] no lugar
         public ?int $costCredits = null, // custo em créditos do modelo usado (null = custo fixo por tipo)
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -116,7 +117,7 @@ class GenerateStoryImageJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redfoxcode/reachyn/engine/internal/gerr"
@@ -180,7 +181,33 @@ func (c *Client) RunWithKey(ctx context.Context, path string, body map[string]an
 		return u, nil
 	}
 
-	return c.poll(ctx, sub)
+	return c.poll(ctx, sub, c.maxPollsPara(body))
+}
+
+// maxPollsPara dimensiona o teto de consultas pelo pedido: vídeo longo (≥ 10 s) ou em 1080p+
+// demora bem mais que o padrão (HappyWan chega a 45 s). Pedido longo ganha 2,5× o teto
+// (≈ 25 min com os valores de produção); o cancelamento por contexto segue valendo.
+func (c *Client) maxPollsPara(body map[string]any) int {
+	longo := false
+	switch d := body["duration"].(type) {
+	case int:
+		longo = d >= 10
+	case float64:
+		longo = d >= 10
+	}
+	for _, v := range body {
+		if sv, ok := v.(string); ok {
+			l := strings.ToLower(sv)
+			if l == "1080p" || l == "2k" || l == "4k" || l == "1440p" || l == "2160p" {
+				longo = true
+			}
+		}
+	}
+	if longo {
+		return c.maxPolls * 5 / 2
+	}
+
+	return c.maxPolls
 }
 
 func (c *Client) submit(ctx context.Context, path string, body map[string]any, idemKey string) (statusResp, error) {
@@ -210,6 +237,7 @@ func (c *Client) submit(ctx context.Context, path string, body map[string]any, i
 	if d.RequestID == "" {
 		return statusResp{}, fmt.Errorf("geração: envio sem identificador de tarefa")
 	}
+	semSaldo.Store(0) // envio aceito: tem saldo
 
 	return d, nil
 }
@@ -227,9 +255,14 @@ func (c *Client) statusURL(s statusResp) string {
 	return s.StatusURL
 }
 
-func (c *Client) poll(ctx context.Context, sub statusResp) (string, error) {
+// maxNaoEncontrado — consultas seguidas com 404/422 antes de desistir: status que a API não
+// reconhece não vai passar a existir; esperar até o teto só prende o job (~10 min) à toa.
+const maxNaoEncontrado = 3
+
+func (c *Client) poll(ctx context.Context, sub statusResp, maxPolls int) (string, error) {
 	target := c.statusURL(sub)
-	for i := 0; i < c.maxPolls; i++ {
+	naoEncontrado := 0
+	for i := 0; i < maxPolls; i++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return "", err
@@ -242,6 +275,19 @@ func (c *Client) poll(ctx context.Context, sub statusResp) (string, error) {
 
 				return "", e
 			}
+			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusUnprocessableEntity {
+				naoEncontrado++
+				code := resp.StatusCode
+				resp.Body.Close()
+				if naoEncontrado >= maxNaoEncontrado {
+					c.cancel(sub.RequestID)
+					log.Printf("higgsfield: request %s: status devolveu http %d %d vezes seguidas", sub.RequestID, code, naoEncontrado)
+
+					return "", gerr.Configf("geração: o provedor de mídia não reconhece a tarefa enviada (http %d)", code)
+				}
+				goto espera
+			}
+			naoEncontrado = 0
 			var d statusResp
 			dErr := json.NewDecoder(resp.Body).Decode(&d)
 			resp.Body.Close()
@@ -265,6 +311,7 @@ func (c *Client) poll(ctx context.Context, sub statusResp) (string, error) {
 				}
 			}
 		}
+	espera:
 		select {
 		case <-ctx.Done():
 			c.cancel(sub.RequestID)
@@ -275,7 +322,7 @@ func (c *Client) poll(ctx context.Context, sub statusResp) (string, error) {
 	}
 	c.cancel(sub.RequestID)
 
-	return "", fmt.Errorf("geração: tempo esgotado após %d verificações", c.maxPolls)
+	return "", fmt.Errorf("geração: tempo esgotado após %d verificações", maxPolls)
 }
 
 // cancel — parar de consultar NÃO cancela a geração na Higgsfield (ela segue e cobra). Por isso,
@@ -303,6 +350,20 @@ func (c *Client) cancel(requestID string) {
 	log.Printf("higgsfield: cancelar %s: http %d", requestID, resp.StatusCode)
 }
 
+// semSaldo — quando a API recusou um envio por falta de saldo (403), em Unix; 0 = o último envio
+// passou. A API não tem endpoint de saldo, então o card do operador no console só sabe que a
+// carteira zerou por aqui (GET /v1/provedores/higgsfield). Zera no primeiro envio aceito.
+var semSaldo atomic.Int64
+
+// SemSaldoDesde devolve quando a carteira foi recusada por falta de saldo (zero = não está).
+func SemSaldoDesde() time.Time {
+	if t := semSaldo.Load(); t > 0 {
+		return time.Unix(t, 0).UTC()
+	}
+
+	return time.Time{}
+}
+
 // httpError classifica o erro HTTP pela ação que cabe a quem chamou (ver gerr). O corpo vai só
 // pro log — pode citar o provedor; a mensagem pública não.
 func httpError(op string, resp *http.Response) error {
@@ -314,11 +375,42 @@ func httpError(op string, resp *http.Response) error {
 	case http.StatusUnauthorized:
 		return gerr.Configf("geração: credencial do provedor de mídia inválida")
 	case http.StatusForbidden:
-		return gerr.Quotaf("geração: saldo do provedor de mídia insuficiente")
+		// A doc da API diz que 403 = saldo insuficiente; só NÃO é saldo quando o corpo fala
+		// explicitamente de permissão/acesso (aí não zera o card à toa).
+		if !indicaPermissao(string(b)) {
+			if op == "envio" {
+				semSaldo.Store(time.Now().Unix())
+			}
+
+			return gerr.Quotaf("geração: saldo do provedor de mídia insuficiente")
+		}
+
+		return gerr.Configf("geração: o provedor de mídia negou a permissão para esta operação (http 403)")
 	default: // 409/423/429/5xx: transitório
 		return fmt.Errorf("geração: %s http %d", op, resp.StatusCode)
 	}
 }
+
+// indicaPermissao — o corpo do 403 ({"detail": ...}) fala de permissão/acesso, e não de saldo?
+// Na dúvida (corpo vazio ou desconhecido) vale a doc: 403 = falta de saldo.
+func indicaPermissao(corpo string) bool {
+	l := strings.ToLower(corpo)
+	for _, p := range []string{"credit", "balance", "insufficient", "not enough", "saldo", "top up", "top-up", "wallet", "funds"} {
+		if strings.Contains(l, p) {
+			return false
+		}
+	}
+	for _, p := range []string{"permission", "not allowed", "access denied", "not authorized", "forbidden model", "not available for", "disabled"} {
+		if strings.Contains(l, p) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// LimparSemSaldo zera a marca de carteira zerada (o operador registrou recarga no console).
+func LimparSemSaldo() { semSaldo.Store(0) }
 
 func newIdempotencyKey() string {
 	var b [16]byte

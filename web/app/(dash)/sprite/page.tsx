@@ -93,7 +93,7 @@ export default function SpritePage() {
   const [motor, setMotor] = useState<"local" | "nuvem" | "assets">("local");
 
   // ——— saldo + aviso de contrato (notice do serviço) ———
-  const [me, setMe] = useState<SpriteMe | null>(null);
+  const [, setMe] = useState<SpriteMe | null>(null);
   const [keyMissing, setKeyMissing] = useState(false);
   // Só o operador vê o detalhe do fornecedor (link da página viva do job, créditos).
   const [operador, setOperador] = useState(false);
@@ -133,9 +133,6 @@ export default function SpritePage() {
   const [varAcoes, setVarAcoes] = useState<string[]>([]);
   const [quickForm, setQuickForm] = useState<"" | "acao" | "variacao">("");
 
-  const saldo = me?.total ?? ((me?.planCredits ?? 0) + (me?.topupCredits ?? 0) || null);
-  const custoNovo = 90 + acoes.length * 100;
-
   const carregarMe = useCallback(() => {
     Sprite.me()
       .then((m) => {
@@ -146,7 +143,6 @@ export default function SpritePage() {
       .catch((e) => {
         if (e instanceof ApiError && e.status === 422) setKeyMissing(true);
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const carregarJobs = useCallback(() => {
@@ -538,14 +534,12 @@ export default function SpritePage() {
                   <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
                     {anchors.filter((a) => !a.name.includes("candidate")).map((a) => (
                       <figure key={a.name} style={{ margin: 0, textAlign: "center" }}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={a.url} alt={a.name} style={{ height: 130, imageRendering: "pixelated", borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
                         <figcaption style={{ ...capText, fontSize: ".72rem" }}>âncora</figcaption>
                       </figure>
                     ))}
                     {previews.map((a) => (
                       <figure key={a.name} style={{ margin: 0, textAlign: "center" }}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={a.url} alt={a.name} style={{ height: 130, imageRendering: "pixelated", borderRadius: 10, border: "1px solid var(--line2)", background: "var(--bg2)" }} />
                         <figcaption style={{ ...capText, fontSize: ".72rem" }}>{a.name.replace("/preview", "")}</figcaption>
                       </figure>

@@ -5,12 +5,17 @@ namespace App\Providers;
 use App\Http\Middleware\SetCurrentTenant;
 use App\Http\Responses\LoginResponse;
 use App\Support\Audit;
+use App\Support\DebitosDoContexto;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\JobFailed;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -30,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
             \Filament\Auth\Http\Responses\Contracts\LoginResponse::class,
             LoginResponse::class,
         );
+
+        // Débitos criados neste processo, para ligar cada estorno ao débito que ele desfaz (B5).
+        $this->app->singleton(DebitosDoContexto::class);
     }
 
     /**
@@ -39,7 +47,18 @@ class AppServiceProvider extends ServiceProvider
     {
         // Carimbo de envio em todo job: é o que deixa o cancelamento de geração atingir só o que foi
         // enviado ANTES do clique em cancelar (App\Support\CancelaGeracao).
-        Queue::createPayloadUsing(fn () => ['enviadoEm' => microtime(true)]);
+        // Também leva os ids dos débitos feitos até aqui: o job estorna citando o débito original.
+        Queue::createPayloadUsing(function () {
+            $debitos = app(DebitosDoContexto::class)->ids();
+
+            return ['enviadoEm' => microtime(true)] + ($debitos !== [] ? ['debitos' => $debitos] : []);
+        });
+        $chaveDoJob = fn ($job): string => (string) spl_object_id($job);
+        Event::listen(JobProcessing::class, fn ($e) => app(DebitosDoContexto::class)
+            ->iniciarJob($chaveDoJob($e->job), (array) ($e->job->payload()['debitos'] ?? [])));
+        foreach ([JobProcessed::class, JobFailed::class, JobExceptionOccurred::class] as $fim) {
+            Event::listen($fim, fn ($e) => app(DebitosDoContexto::class)->encerrarJob($chaveDoJob($e->job)));
+        }
 
         // Limite COMPARTILHADO das rotas de texto por IA (`throttle:texto-ia`), além do limite
         // próprio de cada rota: sem ele, somar 20 rotas a 30/min dava 600 chamadas pagas por minuto.

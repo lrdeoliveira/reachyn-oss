@@ -59,6 +59,7 @@ class GenerateModelSheetJob implements ShouldQueue
         public int $perWeight = 1,
         public ?int $perCost = null,
         public string $tweak = '',     // ajuste livre do usuário (só na regeneração de 1 grupo)
+        public ?int $debitoId = null,  // débito único da reserva dos shots (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(ModelSheetService $sheets, UsageService $usage): void
@@ -111,7 +112,7 @@ class GenerateModelSheetJob implements ShouldQueue
             // ⏱ Passa o bastão: o tempo deste job acabou e ainda há prancha por fazer.
             if ($feitas !== $this->done && microtime(true) - $inicio > self::BUDGET) {
                 $this->refundFailed($usage, $failedTotal);
-                $next = new self($this->characterId, $this->tenantId, $this->bible, $this->lang, $this->only, $this->perWeight, $this->perCost, $this->tweak);
+                $next = new self($this->characterId, $this->tenantId, $this->bible, $this->lang, $this->only, $this->perWeight, $this->perCost, $this->tweak, $this->debitoId);
                 $next->done = $feitas;
                 dispatch($next);
 
@@ -121,6 +122,10 @@ class GenerateModelSheetJob implements ShouldQueue
             $failedTotal += (int) $res['failed'];
             if ($res['url']) {
                 $existing[(string) $kind] = ['kind' => (string) $kind, 'url' => $res['url']];
+                // Turnaround novo = vistas novas: as antigas são de outra prancha e não valem mais.
+                if ((string) $kind === 'angles') {
+                    $c->views = ($res['views'] ?? []) ?: null;
+                }
             }
             // grava incremental: o front vê as folhas aparecendo uma a uma no polling.
             $c->update(['sheets' => $this->ordered($existing)]);
@@ -170,7 +175,8 @@ class GenerateModelSheetJob implements ShouldQueue
         if ($failedTotal > 0) {
             $t = Tenant::find($this->tenantId);
             if ($t) {
-                $usage->refund($t, 'image', $this->perWeight * $failedTotal, $this->perCost);
+                // Devolução PARCIAL (só os shots que falharam) do débito único da reserva: cita esse débito.
+                $usage->refund($t, 'image', $this->perWeight * $failedTotal, $this->perCost, $this->debitoId);
             }
         }
     }

@@ -177,7 +177,7 @@ export class ConsoleSimulado {
     return {
       id: r.id, keyword: r.keyword, research: null, texts: {}, texts_meta: {}, media: r.media,
       image_prompt: null, image_url: null, video_url: null, status: "draft", etapa: "midia",
-      published_platforms: [], youtube_title: "", scheduled_at: null, story: null, film: null, carousel: null,
+      published_platforms: [], published_deliveries: [], youtube_title: "", scheduled_at: null, story: null, film: null, carousel: null,
     };
   }
 
@@ -304,6 +304,12 @@ export class ConsoleSimulado {
       "/api/prompts": { ok: true, data: [], prompts: [] },
       "/api/pronuncias": { ok: true, pronuncias: [], perfis: [], velocidadePadrao: { curto: 1.05, longo: 0.95 }, limites: { min: 0.7, max: 1.3 } },
       "/api/approvals": [],
+      // Rotas que a tela usa e o simulador não conhecia (revisão de 2026-12-13): sem elas o menu e o
+      // celular caíam em erro na navegação.
+      "/api/piloto": { ok: true, ligado_no_servidor: false, pilotos: [], perfis: [] },
+      "/api/piloto/central": { ok: true, esperam: ["aguardando_roteiro", "aguardando_quadros", "aguardando_pacote"], trabalhando: ["tema", "fontes", "roteiro", "producao", "vitrine", "estoque"], rodadas: [] },
+      "/api/media/lixeira": { ok: true, items: [], dias: 30 },
+      "/api/canal/aprendizados": { ok: true, aprendizados: [] },
       "/api/studio/pacote": { ok: true, pacote: { titulos: [], titulo_escolhido: "", descricao: "", tags: [], hashtags: [], capitulos: [], creditos: [] }, editado: false, link_padrao: "", avisos: [], plano: { cenas: 0, duracao: 0 } },
       "/api/studio/anti-estatico": { ok: true, avisos: [], plano: { cenas: 0, duracao: 0 } },
       "/api/studio/brand-kit": { ok: true, brand_kit: this.usage().brand_kit },

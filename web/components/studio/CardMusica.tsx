@@ -9,7 +9,7 @@ import { CARD as card } from "./tipos";
 import type { Musica } from "./useMusica";
 
 export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: string | null; anyBusy: boolean }) {
-  const { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicSeconds, setMusicSeconds, musicModel, setMusicModel, musicasDisponiveis, gerarMusica } = musica;
+  const { musicPrompt, setMusicPrompt, musicInstrumental, setMusicInstrumental, musicLyrics, setMusicLyrics, elevenComLetra, musicSeconds, setMusicSeconds, musicModel, setMusicModel, musicasDisponiveis, gerarMusica } = musica;
   return (
     <div style={{ ...card, borderColor: "rgba(236,72,153,.4)", display: "flex", flexDirection: "column", gap: 18 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -31,6 +31,17 @@ export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: st
             </Campo>
           </div>
         )}
+        {!musicInstrumental && (
+          <Campo icone={PenLine} rotulo="Letra (opcional)">
+            <textarea value={musicLyrics} onChange={(e) => setMusicLyrics(e.target.value)} disabled={anyBusy} rows={4} style={{ ...INP, resize: "vertical" }}
+              placeholder={"Cole a letra. Marque as partes com [Verse], [Chorus]…\nSem letra, o modelo escolhe o que cantar."} />
+          </Campo>
+        )}
+        {elevenComLetra && (
+          <span className="txt" style={{ color: "var(--muted)", fontSize: ".78rem" }}>
+            Eleven Music v2.5 com letra: a faixa dura no máximo 2 minutos e a letra não é cortada no meio.
+          </span>
+        )}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button type="button" onClick={() => setMusicInstrumental(!musicInstrumental)} className={musicInstrumental ? "chip on" : "chip"} title="Sem vocais (só instrumental)">
             <Music size={14} /> Instrumental{musicInstrumental ? " ✓" : ""}
@@ -42,7 +53,7 @@ export function CardMusica({ musica, busy, anyBusy }: { musica: Musica; busy: st
             <option value={60}>1 minuto</option>
             <option value={90}>1 min 30 s</option>
             <option value={120}>2 minutos</option>
-            <option value={0}>Faixa inteira (~3 min)</option>
+            <option value={0} disabled={elevenComLetra}>Faixa inteira (~3 min)</option>
           </select>
         </div>
       </Etapa>

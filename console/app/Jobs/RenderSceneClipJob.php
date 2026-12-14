@@ -55,6 +55,7 @@ class RenderSceneClipJob implements ShouldQueue
         // definitiva (mesmo padrão de GenerateFilmClipJob).
         public ?int $tenantId = null,
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(): void
@@ -134,7 +135,7 @@ class RenderSceneClipJob implements ShouldQueue
             return; // sem cota reservada (chamada antiga sem tenantId/cost) — nada a estornar
         }
         if ($t = Tenant::find($this->tenantId)) {
-            app(UsageService::class)->refund($t, 'video', 1, $this->costCredits);
+            app(UsageService::class)->refund($t, 'video', 1, $this->costCredits, $this->debitoId);
         }
     }
 }

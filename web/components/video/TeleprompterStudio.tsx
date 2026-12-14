@@ -11,6 +11,7 @@ import {
   serializeRoteiroTeleprompter,
   type Enquadramento,
   type TeleprompterSlide,
+  extrairPreambuloRoteiro,
 } from "@/lib/teleprompter";
 
 type RestrictionTargetStatic = {
@@ -42,6 +43,12 @@ export function TeleprompterStudio() {
   const camStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  // Stream do getDisplayMedia (captura de palco) — guardado pra parar no erro/desmontagem.
+  const dispStreamRef = useRef<MediaStream | null>(null);
+  const downloadUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    downloadUrlRef.current = downloadUrl;
+  }, [downloadUrl]);
 
   const stopCamera = useCallback(() => {
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -78,8 +85,14 @@ export function TeleprompterStudio() {
   // Limpeza ao desmontar
   useEffect(() => {
     return () => {
-      recorderRef.current?.stop();
+      const rec = recorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        try { rec.stop(); } catch {}
+      }
+      dispStreamRef.current?.getTracks().forEach((t) => t.stop());
+      dispStreamRef.current = null;
       stopCamera();
+      if (downloadUrlRef.current) URL.revokeObjectURL(downloadUrlRef.current);
     };
   }, [stopCamera]);
 
@@ -115,6 +128,7 @@ export function TeleprompterStudio() {
       setDownloadUrl(null);
     }
 
+    let disp: MediaStream | null = null;
     try {
       let streamToRecord: MediaStream | null = null;
       let usedMode: "element-capture" | "webcam-only" = "webcam-only";
@@ -122,11 +136,12 @@ export function TeleprompterStudio() {
       const RT = (globalThis as unknown as { RestrictionTarget?: RestrictionTargetStatic }).RestrictionTarget;
       if (RT && typeof navigator.mediaDevices.getDisplayMedia === "function") {
         try {
-          const disp = await navigator.mediaDevices.getDisplayMedia({
+          disp = await navigator.mediaDevices.getDisplayMedia({
             video: { frameRate: 30 },
             audio: false,
             preferCurrentTab: true,
           } as DisplayMediaStreamOptions);
+          dispStreamRef.current = disp;
           const [vTrack] = disp.getVideoTracks();
           const target = await RT.fromElement(stageRef.current);
           const restrictable = vTrack as MediaStreamTrack & { restrictTo?: (t: unknown) => Promise<void> };
@@ -139,9 +154,15 @@ export function TeleprompterStudio() {
             usedMode = "element-capture";
           } else {
             disp.getTracks().forEach((t) => t.stop());
+            disp = null;
+            dispStreamRef.current = null;
           }
         } catch {
-          // Usuário cancelou ou browser bloqueou Element Capture → cai no fallback webcam
+          // Usuário cancelou ou browser bloqueou Element Capture → cai no fallback webcam.
+          // Para o stream de tela que ficou aberto (senão vaza e o indicador de captura fica ligado).
+          disp?.getTracks().forEach((t) => t.stop());
+          disp = null;
+          dispStreamRef.current = null;
         }
       }
 
@@ -181,6 +202,10 @@ export function TeleprompterStudio() {
       setRecording(true);
       setScrolling(true);
     } catch (e) {
+      // Falha após abrir a captura de tela (ex.: new MediaRecorder lançou): libera o stream.
+      disp?.getTracks().forEach((t) => t.stop());
+      dispStreamRef.current?.getTracks().forEach((t) => t.stop());
+      dispStreamRef.current = null;
       toast.err(e instanceof Error ? e.message : "Erro ao iniciar gravação.");
     }
   }, [downloadUrl, toast]);
@@ -188,8 +213,11 @@ export function TeleprompterStudio() {
   // Atalhos de estúdio: R gravar, L rolar teleprompter, +/- velocidade, setas trocam slide
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return;
+      // Não rouba Cmd/Ctrl+R (recarregar), Cmd+L (barra de endereço), Cmd+-/= (zoom) etc.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || el?.isContentEditable) return;
       const k = e.key.toLowerCase();
       if (k === "r") {
         e.preventDefault();
@@ -215,7 +243,7 @@ export function TeleprompterStudio() {
   function updateCurrentLayout(layout: Enquadramento) {
     if (!current) return;
     const next = slides.map((s, idx) => (idx === slideIdx ? { ...s, layout } : s));
-    setMarkdown(serializeRoteiroTeleprompter(next));
+    setMarkdown(serializeRoteiroTeleprompter(next, extrairPreambuloRoteiro(markdown)));
   }
 
   const parsedDir = parseDirectiveItems(current?.directive || "");

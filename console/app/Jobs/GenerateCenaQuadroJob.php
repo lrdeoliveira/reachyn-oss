@@ -68,6 +68,7 @@ class GenerateCenaQuadroJob implements ShouldQueue
         public int $imagens = 1,
         public array $depois = [],
         public bool $encadeado = false,    // o início desta cena é o final da anterior
+        public ?int $debitoQuadro = null,  // débito individual das imagens desta cena (C6); o do clipe vai em animar['debito']
     ) {}
 
     public function handle(): void
@@ -193,7 +194,7 @@ class GenerateCenaQuadroJob implements ShouldQueue
                 $p['imageUrl'] = $url;
                 $p['imageUrls'] = [$url];
             }
-            GenerateVoxSceneJob::dispatch($this->draftId, $this->tenantId, $this->index, $p, 'video', 1, $c['cost'] ?? null, (string) $c['endpoint'], (string) ($c['style'] ?? 'vox'));
+            GenerateVoxSceneJob::dispatch($this->draftId, $this->tenantId, $this->index, $p, 'video', 1, $c['cost'] ?? null, (string) $c['endpoint'], (string) ($c['style'] ?? 'vox'), isset($c['debito']) ? (int) $c['debito'] : null);
         }
 
         // 🔗 Próxima cena da cadeia: parte do final que esta acabou de gerar.
@@ -228,7 +229,7 @@ class GenerateCenaQuadroJob implements ShouldQueue
     /** Estorna as imagens reservadas (e o clipe reservado do lote), libera a cena e a fila que dependia dela. */
     private function refund(): void
     {
-        $this->estornar($this->imagens, $this->costCredits, $this->animar);
+        $this->estornar($this->imagens, $this->costCredits, $this->animar, $this->debitoQuadro);
         $this->liberar($this->index);
         $this->abandonarFila();
     }
@@ -237,18 +238,18 @@ class GenerateCenaQuadroJob implements ShouldQueue
     private function abandonarFila(): void
     {
         foreach ($this->depois as $item) {
-            $this->estornar((int) ($item['imagens'] ?? 1), $item['costCredits'] ?? null, $item['animar'] ?? null);
+            $this->estornar((int) ($item['imagens'] ?? 1), $item['costCredits'] ?? null, $item['animar'] ?? null, isset($item['debitoQuadro']) ? (int) $item['debitoQuadro'] : null);
             $this->liberar((int) $item['index']);
         }
     }
 
-    private function estornar(int $imagens, ?int $custo, ?array $animar): void
+    private function estornar(int $imagens, ?int $custo, ?array $animar, ?int $debitoQuadro = null): void
     {
         if ($t = Tenant::find($this->tenantId)) {
             $usage = app(UsageService::class);
-            $usage->refund($t, 'image', max(1, $imagens), $custo);
+            $usage->refund($t, 'image', max(1, $imagens), $custo, $debitoQuadro);
             if ($animar !== null) {
-                $usage->refund($t, 'video', 1, $animar['cost'] ?? null);
+                $usage->refund($t, 'video', 1, $animar['cost'] ?? null, isset($animar['debito']) ? (int) $animar['debito'] : null);
             }
         }
     }

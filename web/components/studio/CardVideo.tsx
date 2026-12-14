@@ -1,4 +1,5 @@
 "use client";
+import { VolumeDaTrilha } from "@/components/VolumeDaTrilha";
 import { usePremiumDisponivel } from "@/lib/premium";
 
 // 🎬 Card de VÍDEO do Estúdio: painel unificado com opções combináveis (ponto de partida, modelo,
@@ -273,6 +274,7 @@ export function CardVideo(props: {
             <button type="button" onClick={() => setNarration((v) => !v)} className={narration ? "chip on" : "chip"} title="Adiciona voz narrando o conteúdo"><Mic size={14} /> Narração{narration ? " ✓" : ""}</button>
             <button type="button" onClick={() => setSubtitles((v) => !v)} className={subtitles ? "chip on" : "chip"} title="Legenda na tela (permitida mesmo sem narração)"><Captions size={14} /> Legenda{subtitles ? " ✓" : ""}</button>
             <button type="button" onClick={() => setMusic((v) => !v)} className={music ? "chip on" : "chip"} title="Trilha musical de fundo"><Music size={14} /> Música{music ? " ✓" : ""}</button>
+            {music && <VolumeDaTrilha />}
           </div>
           {/* Voz + idioma — narração no modo Padrão OU "minha narração" no Veo */}
           {((narration && !premium) || (premium && veoNarration)) && narrador}

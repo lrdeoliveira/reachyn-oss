@@ -48,6 +48,8 @@ class GenModelResource extends JsonResource
             $out['film_tail'] = $this->resource->isTailCapable(); // regra única em GenModel::isTailCapable
             // Vídeo → Filme: o clipe de cada cena pode terminar no quadro final? (GenModel::aceitaQuadroFinal)
             $out['last_frame'] = $this->resource->aceitaQuadroFinal();
+            // Gera o clipe DIRETO das imagens do personagem, sem quadro (CenaController::semQuadro).
+            $out['ref_video'] = ($this->capabilities['ref_video'] ?? false) === true;
             // ⚡ Filme rápido (Sprint D): o modelo suporta multi_shots (vários cortes numa ÚNICA
             // geração — mais barato, sem keyframes intermediários). Flag pública derivada.
             // multi_shots (vários cortes numa geração só) saiu com o agregador: nenhum motor

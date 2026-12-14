@@ -1,6 +1,8 @@
 "use client";
 
+import { maisNovosPrimeiro, versoesAnteriores } from "@/lib/galeriaProntos";
 import { sfetch } from "@/lib/api";
+import { AvisoAcabamento } from "@/components/AvisoAcabamento";
 // Só o nosso storage carrega; o resto (fal.media expirado, storage antigo) costuma estar morto.
 // Marcamos esses como "indisponível" pra orientar a limpeza, mas mantemos o card com o excluir.
 import { isOwnMedia } from "@/lib/media";
@@ -15,9 +17,10 @@ import { InpaintModal } from "@/components/InpaintModal";
 import { RefinarModal } from "@/components/galeria/RefinarModal";
 import { EditarComTextoModal } from "@/components/galeria/EditarComTextoModal";
 import { QuadroParaBaseModal } from "@/components/galeria/QuadroParaBaseModal";
-import { Download, Trash2, Maximize2, X, Box, Wand2, Sparkles, UserSquare2, Pencil } from "lucide-react";
+import { Download, Trash2, Maximize2, X, Box, Wand2, Sparkles, UserSquare2, Pencil, StepForward, Scissors } from "lucide-react";
 import { useEffect, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
+import { LixeiraDaGaleria } from "@/components/LixeiraDaGaleria";
 
 // Item da galeria: o backend (GET /api/media/list) já devolve a URL completa da mídia
 // e a origem (keyword/draft). Multi-tenant: o endpoint filtra por tenant_id no banco
@@ -39,9 +42,12 @@ type Item = {
   bytes?: number | null;
   dur?: number | null;
   fps?: number | null;
+  pendente?: string[] | null; // acabamento que não terminou: a original está salva
+  aviso?: string | null;
   draft_id: number;
   keyword: string | null;
   date: string;
+  refazendo?: boolean | null;
 };
 
 /** Proporção legível a partir das dimensões — é o que o usuário reconhece ("16:9"), não 1.78.
@@ -118,8 +124,13 @@ const catOf = (it: Item) => {
 // GIF/Logo animam/renderizam como imagem; História é vídeo (Short final) → abrem no visualizador.
 const isImageLike = (it: Item) => catOf(it) === "image" || catOf(it) === "gif" || catOf(it) === "logo";
 const isVideoLike = (it: Item) => catOf(it) === "video" || catOf(it) === "story" || catOf(it) === "filme" || catOf(it) === "vox";
+// 🎬 Vídeo PRONTO = a peça montada (história, filme, Vox), não o clipe de cena nem o clipe solto.
+const ehPronto = (it: Item) => { const c = catOf(it); return c === "story" || c === "filme" || c === "vox"; };
+// O filtro ativo: "prontos" atravessa as categorias; os outros são uma categoria só.
+const passaNoFiltro = (it: Item, filtro: string) => (filtro === "" ? true : filtro === "prontos" ? ehPronto(it) : catOf(it) === filtro);
 const CATS: { k: string; lbl: string }[] = [
   { k: "", lbl: "Tudo" },
+  { k: "prontos", lbl: "Vídeos prontos" },
   { k: "image", lbl: "Imagens" },
   { k: "gif", lbl: "GIFs" },
   { k: "logo", lbl: "Logos" },
@@ -165,8 +176,18 @@ export default function GaleriaPage() {
   const [deleting, setDeleting] = useState<Set<string>>(new Set());
   // estado do "Limpar quebradas" em massa (desabilita o botão durante a chamada).
   const [cleaning, setCleaning] = useState(false);
+  // 🗑️ Lixeira: o que é apagado fica 30 dias e pode voltar. ?lixeira=1 já abre nela.
+  const [lixeiraAberta, setLixeiraAberta] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("lixeira") === "1");
+  const [naLixeira, setNaLixeira] = useState<number | null>(null);
+  useEffect(() => { sfetch("/api/media/lixeira").then((r) => r.json()).then((d) => { if (d?.ok) setNaLixeira((d.items ?? []).length); }).catch(() => {}); }, []);
   // filtro por TIPO de criação: "" (tudo) | image | gif | logo | story | video | audio.
-  const [kindFilter, setKindFilter] = useState("");
+  // /galeria?tipo=prontos abre direto nos vídeos prontos. Lido na criação do estado: o filtro só
+  // aparece depois que a lista carrega, então o HTML inicial não depende dele.
+  const [kindFilter, setKindFilter] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const tipo = new URLSearchParams(window.location.search).get("tipo") || "";
+    return CATS.some((c) => c.k === tipo) ? tipo : "";
+  });
   // item aberto no visualizador em tela cheia (clicar pra ver maior). null = fechado.
   const [viewer, setViewer] = useState<Item | null>(null);
   // custo (créditos) de cada operação de PÓS-PROCESSAMENTO, vindo do catálogo (kind='edit').
@@ -243,7 +264,12 @@ export default function GaleriaPage() {
   }, []);
 
   // Limpa a mensagem de erro do enhance ao trocar/abrir outro item no viewer.
-  useEffect(() => { setEnhanceMsg(""); }, [viewer?.id]);
+  // (Ajuste na renderização: guarda o id anterior e compara, sem efeito.)
+  const [viewerVisto, setViewerVisto] = useState(viewer?.id);
+  if (viewerVisto !== viewer?.id) {
+    setViewerVisto(viewer?.id);
+    setEnhanceMsg("");
+  }
 
   // Fecha o visualizador com Esc.
   useEffect(() => {
@@ -275,7 +301,7 @@ export default function GaleriaPage() {
   // trava as demais). Confirmação única com a contagem.
   async function removeSelected() {
     if (selected.size === 0 || cleaning) return;
-    if (!(await confirmar(`Excluir ${selected.size} mídia(s) selecionada(s)? Elas saem da galeria e do storage.`, { perigo: true, confirmar: "Excluir" }))) return;
+    if (!(await confirmar(`Excluir ${selected.size} mídia(s) selecionada(s)? Elas vão para a lixeira e podem ser restauradas por 30 dias.`, { perigo: true, confirmar: "Excluir" }))) return;
     setCleaning(true);
     try {
       const alvo = items.filter((x) => selected.has(key(x)));
@@ -289,14 +315,52 @@ export default function GaleriaPage() {
       setSelected((prev) => new Set([...prev].filter((k) => !apagadas.has(k))));
       const falhas = alvo.length - apagadas.size;
       if (falhas > 0) toast.err(`${falhas} mídia(s) não foram excluídas e continuam selecionadas. Tente de novo.`);
-      else toast.ok(`${apagadas.size} mídia(s) excluída(s).`);
+      else toast.ok(`${apagadas.size} mídia(s) na lixeira. Dá para restaurar por 30 dias.`);
+      setNaLixeira((n) => (n ?? 0) + apagadas.size);
     } finally {
       setCleaning(false);
     }
   }
 
+  // ⏭️ CONTINUAR A CENA: guarda o último quadro do vídeo na Galeria e abre o Clipe rápido já com
+  // ele como imagem de partida, para o clipe novo começar onde este parou. Extrair não gasta crédito.
+  const [continuando, setContinuando] = useState<string | null>(null);
+  async function continuar(it: Item) {
+    if (continuando) return;
+    setContinuando(key(it));
+    try {
+      const r = await sfetch("/api/media/ultimo-quadro", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: it.url, draft_id: it.draft_id }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.ok || !d.url) throw new Error(d?.error || "");
+      window.location.href = new URL(`/video?modo=rapido&quadro=${encodeURIComponent(d.url)}`, window.location.origin).href;
+    } catch (e) {
+      toast.err((e as Error).message || "Não foi possível pegar o último quadro deste vídeo.");
+      setContinuando(null);
+    }
+  }
+
+  // ✂️ LIMPAR GRAVAÇÃO: corte bruto pela fala. Tira pausas longas, "hã"/"hum" e a tomada que a
+  // pessoa recomeçou. O vídeo limpo entra na Galeria como item novo; o original fica.
+  const [limpando, setLimpando] = useState<string | null>(null);
+  async function limpar(it: Item) {
+    if (limpando) return;
+    if (!(await confirmar("Limpar esta gravação?\n\nA IA ouve a fala e tira as pausas longas, os \"hã\" e as tomadas que você recomeçou. O vídeo limpo aparece aqui como um item novo e o original fica intacto. Gasta uma transcrição.", { confirmar: "Limpar" }))) return;
+    setLimpando(key(it));
+    try {
+      const r = await sfetch("/api/acabamento/limpar-gravacao", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: it.url, draft_id: it.draft_id }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d?.ok) throw new Error(d?.error || d?.message || "");
+      const seg = Math.round(Number(d.removido) || 0);
+      toast.ok(`Cortando ${seg} s de pausas${d.retomadas ? ` e ${d.retomadas} ${d.retomadas === 1 ? "tomada repetida" : "tomadas repetidas"}` : ""}. O vídeo limpo aparece na Galeria em alguns minutos.`);
+    } catch (e) {
+      toast.err((e as Error).message || "Não foi possível limpar esta gravação.");
+    } finally {
+      setLimpando(null);
+    }
+  }
+
   async function remove(it: Item) {
-    if (!(await confirmar("Excluir esta mídia?", { perigo: true, confirmar: "Excluir" }))) return;
+    if (!(await confirmar("Excluir esta mídia? Ela vai para a lixeira e pode ser restaurada por 30 dias.", { perigo: true, confirmar: "Excluir" }))) return;
     const k = key(it);
     setDeleting((prev) => new Set(prev).add(k));
     try {
@@ -307,6 +371,8 @@ export default function GaleriaPage() {
       if (!r.ok) throw new Error("falha ao excluir");
       // Sucesso: remove o card do estado local (sem recarregar tudo).
       setItems((prev) => prev.filter((x) => key(x) !== k));
+      setNaLixeira((n) => (n ?? 0) + 1);
+      toast.ok("Foi para a lixeira. Dá para restaurar por 30 dias.");
     } catch {
       toast.err("Não foi possível excluir a mídia. Tente novamente.");
     } finally {
@@ -434,7 +500,12 @@ export default function GaleriaPage() {
 
   // Itens VISÍVEIS = os que a aba ativa mostra. "Selecionar todos" tem de seguir o filtro: marcar
   // o que está fora da vista seria seleção invisível — e o botão vizinho apaga de verdade.
-  const visiveis = items.filter((it) => (kindFilter ? catOf(it) === kindFilter : true));
+  // Em "Vídeos prontos" a ordem é a do próprio vídeo (o mais novo primeiro); nas outras abas
+  // segue a do rascunho, como sempre foi.
+  const filtrados = items.filter((it) => passaNoFiltro(it, kindFilter));
+  const visiveis = kindFilter === "prontos" ? maisNovosPrimeiro(filtrados) : filtrados;
+  // Remontou o vídeo? O anterior continua na galeria, mas leva o aviso de versão anterior.
+  const anteriores = versoesAnteriores(items.filter(ehPronto));
   const todosMarcados = visiveis.length > 0 && visiveis.every((it) => selected.has(key(it)));
   const toggleTodos = () =>
     setSelected((prev) => {
@@ -490,6 +561,10 @@ export default function GaleriaPage() {
               <button type="button" onClick={() => setSelected(new Set())} className="btn" style={{ flex: "0 0 auto" }}>Limpar seleção</button>
             </>
           )}
+          <button type="button" onClick={() => setLixeiraAberta((v) => !v)} className={lixeiraAberta ? "btn edit" : "btn"} aria-pressed={lixeiraAberta} style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <Trash2 size={15} strokeWidth={1.8} />
+            {lixeiraAberta ? "Fechar a lixeira" : `Lixeira${naLixeira ? ` (${naLixeira})` : ""}`}
+          </button>
           {brokenCount > 0 && (
             <button
               type="button"
@@ -506,11 +581,13 @@ export default function GaleriaPage() {
         </div>
       </div>
 
+      {lixeiraAberta && <LixeiraDaGaleria onMudou={recarregar} onQuantos={setNaLixeira} />}
+
       {/* Filtro por TIPO de criação — itens diferentes (imagens, vídeos, áudios) separados. */}
       {items.length > 0 && (
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16, marginBottom: 22 }}>
           {CATS.map(({ k, lbl }) => {
-            const n = k === "" ? items.length : items.filter((it) => catOf(it) === k).length;
+            const n = items.filter((it) => passaNoFiltro(it, k)).length;
             const on = kindFilter === k;
             return (
               <button key={k || "all"} type="button" onClick={() => setKindFilter(k)} className={on ? "chip on" : "chip"}>
@@ -538,7 +615,7 @@ export default function GaleriaPage() {
             gridTemplateColumns: "repeat(auto-fill, minmax(min(220px, 100%), 1fr))",
           }}
         >
-          {items.filter((it) => (kindFilter ? catOf(it) === kindFilter : true)).map((it) => {
+          {visiveis.map((it) => {
             const k = key(it);
             const isBroken = broken.has(k);
             const unavailable = !isOwnMedia(it.url); // provavelmente morta
@@ -554,6 +631,12 @@ export default function GaleriaPage() {
                     title="Selecionar pra exclusão em massa"
                     style={{ position: "absolute", top: 8, left: 8, zIndex: 4, width: 18, height: 18, cursor: "pointer", accentColor: "var(--red)" }}
                   />
+                  {anteriores.has(k) && (
+                    <span title="Este rascunho tem um vídeo mais novo no mesmo formato. Este é a montagem anterior."
+                      style={{ position: "absolute", bottom: 8, left: 8, zIndex: 3, background: "rgba(0,0,0,.72)", color: "#fff", fontSize: ".68rem", padding: "2px 8px", borderRadius: 999 }}>
+                      versão anterior
+                    </span>
+                  )}
                   {unavailable && !isBroken && (
                     <span
                       style={{
@@ -637,6 +720,7 @@ export default function GaleriaPage() {
                     </span>
                     {dataCurta(it.date) && <span className="txt" style={{ color: "var(--muted)", fontSize: ".7rem", flex: "none" }}>{dataCurta(it.date)}</span>}
                   </div>
+                  <AvisoAcabamento item={it} aoAtualizar={recarregar} />
                   {/* 2) detalhes em etiquetas: tipo/estilo · modelo · tamanho · proporção · peso. Só o
                       que o item tem (mídia antiga não tem ficha técnica — não inventa valor). */}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
@@ -706,6 +790,30 @@ export default function GaleriaPage() {
                           className="btn sm"
                         >
                           <UserSquare2 size={15} strokeWidth={1.8} />
+                        </button>
+                      )}
+                      {!isBroken && !unavailable && isVideo(it.kind) && (
+                        <button
+                          type="button"
+                          onClick={() => continuar(it)}
+                          disabled={continuando !== null}
+                          title="Continuar a cena: cria um clipe novo a partir do último quadro deste vídeo"
+                          aria-label="Continuar a cena a partir do último quadro"
+                          className={continuando === key(it) ? "btn sm ocupado" : "btn sm"}
+                        >
+                          <StepForward size={15} strokeWidth={1.8} />
+                        </button>
+                      )}
+                      {!isBroken && !unavailable && isVideo(it.kind) && (
+                        <button
+                          type="button"
+                          onClick={() => limpar(it)}
+                          disabled={limpando !== null}
+                          title="Limpar gravação: tira pausas longas, hesitações e tomadas repetidas"
+                          aria-label="Limpar gravação"
+                          className={limpando === key(it) ? "btn sm ocupado" : "btn sm"}
+                        >
+                          <Scissors size={15} strokeWidth={1.8} />
                         </button>
                       )}
                       {!isBroken && !unavailable && (
@@ -862,7 +970,7 @@ export default function GaleriaPage() {
             {/* PUBLICAR a partir da galeria: ativa o rascunho DESTA mídia e abre a aba Aprovar
                 (o fluxo de publicação opera por rascunho). Peças intermediárias de cena ficam fora. */}
             {viewer.scene == null && (
-              <button type="button" className="btn ok sm" onClick={() => { localStorage.setItem("reachyn_draft", String(viewer.draft_id)); window.location.href = "/aprovar"; }} title="Carrega o rascunho desta mídia na aba Aprovar para escolher redes, texto e publicar">
+              <button type="button" className="btn ok sm" onClick={() => { localStorage.setItem("reachyn_draft", String(viewer.draft_id)); window.location.href = new URL("/aprovar", window.location.origin).href; }} title="Carrega o rascunho desta mídia na aba Aprovar para escolher redes, texto e publicar">
                 📣 Publicar
               </button>
             )}

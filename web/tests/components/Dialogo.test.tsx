@@ -21,6 +21,16 @@ describe("Dialogo (confirmar e pedir texto)", () => {
     expect(onFechar).toHaveBeenLastCalledWith(null);
   });
 
+  it("caixa de marcar: o resultado leva 1 ou 0 depois dos campos", async () => {
+    const onFechar = vi.fn();
+    render(<Dialogo pedido={{ titulo: "Limpar?", confirmar: "Limpar", caixas: [{ label: "Também cancelar as 2 em andamento" }] }} onFechar={onFechar} />);
+    await userEvent.click(screen.getByRole("button", { name: "Limpar" }));
+    expect(onFechar).toHaveBeenLastCalledWith(["0"]);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Também cancelar as 2 em andamento" }));
+    await userEvent.click(screen.getByRole("button", { name: "Limpar" }));
+    expect(onFechar).toHaveBeenLastCalledWith(["1"]);
+  });
+
   it("ação destrutiva não tem o mesmo visual da ação de seguir adiante", () => {
     const { rerender } = render(<Dialogo pedido={{ titulo: "x", confirmar: "Apagar", perigo: true }} onFechar={() => {}} />);
     expect(screen.getByRole("button", { name: "Apagar" })).toHaveClass("btn", "perigo");

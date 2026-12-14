@@ -243,12 +243,15 @@ def plano_trilha(dur_musica, dur_video, cfg=None):
     return {"modo": "repetir", "inicio": 0.0, "copias": copias, "emenda": xf}
 
 
-def grafo_trilha_casada(entrada, saida, dur_musica, dur_video, cfg=None, prefixo="tc"):
+def grafo_trilha_casada(entrada, saida, dur_musica, dur_video, cfg=None, prefixo="tc", inicio=None):
     """Instruções de filter_complex que casam a faixa `entrada` com um vídeo de `dur_video` s.
 
     Faixa mais longa: corta o INÍCIO (o fim da música coincide com o fim do vídeo), fade-in
     curto e leve subida nos últimos segundos. Faixa mais curta: repete com emenda suave
-    (acrossfade) e fecha com fade-out exatamente no último instante do vídeo."""
+    (fade cruzado entre cópias somadas) e fecha com fade-out exatamente no último instante do vídeo.
+
+    `inicio` (opcional, só na faixa mais longa): quanto cortar do começo no lugar do padrão. Vem de
+    ritmo.inicio_no_ritmo, que recua o corte em até 1 s para as batidas caírem nas trocas de cena."""
     cfg = cfg or TRILHA_PADRAO
     p = plano_trilha(dur_musica, dur_video, cfg)
     D = dur_video
@@ -258,18 +261,37 @@ def grafo_trilha_casada(entrada, saida, dur_musica, dur_video, cfg=None, prefixo
                   % (_n(a), _n(cfg["subida_db"]), _n(a), _n(max(0.1, cfg["subida_seg"]))))
         fi = min(cfg["fade_in"], D / 4.0)
         return ["%satrim=start=%s,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=%s,%s,atrim=end=%s%s"
-                % (entrada, _n(p["inicio"]), _n(fi), subida, _n(D), saida)]
+                % (entrada, _n(p["inicio"] if inicio is None else max(0.0, inicio)), _n(fi), subida, _n(D), saida)]
+    # Emendas sem acrossfade: cada cópia ganha fade-in/fade-out (curva qsin, a mesma do
+    # acrossfade c1=qsin:c2=qsin), entra no seu instante com adelay e as cópias são SOMADAS (amix
+    # sem normalizar). Mesmo som e mesma duração (n·dm − (n−1)·xf). Motivo: no ffmpeg 7.1 da
+    # imagem de produção, acrossfade entre saídas do MESMO asplit corta o resultado (duas cópias de
+    # 2,5 s davam 2 s; quatro davam 0,001 s) e a trilha curta saía muda. No ffmpeg 9 funcionava,
+    # por isso só o CI na imagem pegou (2026-12-13).
     n, xf = p["copias"], p["emenda"]
+    dm = float(dur_musica)
     labs = ["[%s%d]" % (prefixo, k) for k in range(n)]
     fc = ["%sasplit=%d%s" % (entrada, n, "".join(labs))]
-    atual = labs[0]
-    for k in range(1, n):
-        prox = "[%sx%d]" % (prefixo, k)
-        fc.append("%s%sacrossfade=d=%s:c1=qsin:c2=qsin%s" % (atual, labs[k], _n(xf), prox))
-        atual = prox
+    partes = []
+    for k in range(n):
+        f = ["asetpts=PTS-STARTPTS"]
+        if k > 0:
+            f.append("afade=t=in:st=0:d=%s:curve=qsin" % _n(xf))
+        if k < n - 1:
+            f.append("afade=t=out:st=%s:d=%s:curve=qsin" % (_n(max(0.0, dm - xf)), _n(xf)))
+        atraso = int(round(k * (dm - xf) * 1000))
+        if atraso > 0:
+            f.append("adelay=%d:all=1" % atraso)
+        rot = "[%sp%d]" % (prefixo, k)
+        fc.append("%s%s%s" % (labs[k], ",".join(f), rot))
+        partes.append(rot)
+    soma = "[%ssoma]" % prefixo
+    fc.append("%samix=inputs=%d:duration=longest:normalize=0%s" % ("".join(partes), n, soma))
     fo = min(cfg["fade_out"], D / 3.0)
-    fc.append("%satrim=end=%s,asetpts=PTS-STARTPTS,afade=t=out:st=%s:d=%s%s"
-              % (atual, _n(D), _n(max(0.0, D - fo)), _n(fo), saida))
+    # asetpts=N/SR/TB: o amix entrega carimbos de tempo com que o afade final não acerta o
+    # instante (o fade-out não acontecia); recontados pelas amostras, o fade cai no fim exato.
+    fc.append("%sasetpts=N/SR/TB,atrim=end=%s,asetpts=PTS-STARTPTS,afade=t=out:st=%s:d=%s%s"
+              % (soma, _n(D), _n(max(0.0, D - fo)), _n(fo), saida))
     return fc
 
 
@@ -344,6 +366,49 @@ def mixar_duas_passagens(inputs, camadas, duracao, niveis=None, alvo=None, extra
             ganho = min(g0 + 9.0, ganho + (a["I"] - v[0]))
         final = cadeia_limitador(ganho, alvo) + "," + loudnorm_aplicar(med_lim or {}, alvo)
     return extras + grafo_mixagem(camadas, duracao, niveis, final), medidas
+
+
+def volume_da_trilha_db(valor, faixa=12.0):
+    """Ajuste da trilha pedido na tela: 0..100, com 50 = o nível padrão da mixagem.
+
+    Devolve o ganho extra em dB sobre o alvo da música (−faixa em 0, 0 em 50, +faixa em 100).
+    Valor ausente ou inválido = 0 dB (nada muda). O mix final continua normalizado, então subir
+    a trilha a aproxima da voz em vez de deixar a peça mais alta."""
+    try:
+        v = float(valor)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(v):
+        return 0.0
+    v = max(0.0, min(100.0, v))
+    return round((v - 50.0) / 50.0 * faixa, 2)
+
+
+def mixar_e_juntar(inputs, fc, saida, vf=None, venc=None):
+    """Roda a mixagem e grava `saida` com o vídeo de inputs[1] e o áudio mixado.
+
+    O áudio é mixado SOZINHO e só depois juntado ao vídeo. Num comando único, quando o vídeo
+    também passa por filtro (grade, grão, atraso de quadros do Vox), o ffmpeg entrega os
+    quadros de áudio fora de ordem ao codificador ("Queue input is backward in time") e o
+    arquivo sai com os tempos da faixa de áudio corrompidos: 30 s de som declarados como 3 s
+    (medido em produção, 2026-12-12). Em dois passos o defeito não aparece.
+
+    vf: cadeia de filtros de vídeo (string) ou None; venc: argumentos do codificador de vídeo
+    (padrão: cópia). Devolve o CompletedProcess do passo que falhou, ou o do último."""
+    tmp = saida + ".mix.m4a"
+    r = subprocess.run(["ffmpeg", "-y"] + list(inputs) + ["-filter_complex", ";".join(fc), "-map", "[a]",
+                        "-vn", "-c:a", "aac", "-ar", "44100", tmp], capture_output=True, text=True)
+    if r.returncode != 0:
+        return r
+    cmd = ["ffmpeg", "-y", "-i", inputs[1], "-i", tmp]
+    cmd += ["-filter_complex", "[0:v]" + vf + "[v]", "-map", "[v]"] if vf else ["-map", "0:v"]
+    cmd += ["-map", "1:a:0"] + list(venc or ["-c:v", "copy"]) + ["-c:a", "copy", saida]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return r
 
 
 def aplicar_capa(video, capa, saida, largura, altura, quadros=CAPA_QUADROS):

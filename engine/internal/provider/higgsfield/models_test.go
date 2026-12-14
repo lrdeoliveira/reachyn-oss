@@ -88,3 +88,31 @@ func TestBuildErros(t *testing.T) {
 		t.Error("tabela curada incompleta")
 	}
 }
+
+// MAGI-2 (doc lida em 2026-12-12): 1080p fixo, 4–30 s; o i2v aceita aspecto (ao contrário do
+// Seedance); referência com até 10 imagens e 5 vídeos.
+func TestMagi2(t *testing.T) {
+	f, ok := Lookup("sand/magi-2")
+	if !ok {
+		t.Fatal("lookup")
+	}
+	p, b, err := f.Build("cena", "9:16", "45", nil)
+	if err != nil || p != "sand/magi-2/text-to-video" || b["duration"] != 30 || b["aspect_ratio"] != "9:16" {
+		t.Fatalf("t2v: %q %v %v", p, b, err)
+	}
+	// resolução só vai quando escolhida no id do catálogo (padrão da API já é 1080p)
+	if v, _ := Lookup("sand/magi-2@1080p"); true {
+		_, vb, _ := v.Build("cena", "9:16", "5", nil)
+		if vb["resolution"] != "1080p" {
+			t.Errorf("variante @1080p: %v", vb)
+		}
+	}
+	p, b, err = f.Build("anima", "16:9", "2", []string{"https://x/a.png"})
+	if err != nil || p != "sand/magi-2/image-to-video" || b["image_url"] != "https://x/a.png" || b["duration"] != 4 || b["aspect_ratio"] != "16:9" {
+		t.Fatalf("i2v: %q %v %v", p, b, err)
+	}
+	p, b, err = f.BuildRef("ref", "9:16", "8", "", []string{"https://x/a.png", "https://x/b.png"}, nil)
+	if err != nil || p != "sand/magi-2/reference-to-video" {
+		t.Fatalf("ref: %q %v %v", p, b, err)
+	}
+}

@@ -30,10 +30,11 @@ type Resposta = { ok: boolean; provedores?: Item[] };
  * mais que isso só gastaria requisição sem trazer número novo).
  */
 export function ProviderCredit({ operador = false }: { operador?: boolean }) {
-  const [saldos, setSaldos] = useState<Item[]>([]);
+  const [saldosSt, setSaldos] = useState<Item[]>([]);
+  const saldos = operador ? saldosSt : []; // fora do operador não há saldo a mostrar
 
   useEffect(() => {
-    if (!operador) { setSaldos([]); return; }
+    if (!operador) return;
     let vivo = true;
     const load = () =>
       sfetch("/api/provider-credit")

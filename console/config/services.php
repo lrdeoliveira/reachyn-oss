@@ -104,6 +104,11 @@ return [
     ],
 
     // HeyGen — vídeo fotorrealista e avatar com lip sync (carteira USD)
+    // API pré-paga da Higgsfield: a chave do painel (Integrações) vence; esta é a reserva do .env.
+    'higgsfield' => [
+        'key' => env('HIGGSFIELD_API_KEY'),
+    ],
+
     'heygen' => [
         'key' => env('HEYGEN_API_KEY'),
     ],

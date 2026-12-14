@@ -248,3 +248,50 @@ func TestSemChaveNaoChamaRede(t *testing.T) {
 		t.Fatal("esperava erro")
 	}
 }
+
+func TestRun403ComSaldoEhQuota(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte(`{"detail":"Insufficient credits"}`))
+	}))
+	defer srv.Close()
+	_, err := novo(srv).Run(context.Background(), "x/y", map[string]any{})
+	if gerr.KindOf(err) != gerr.Quota {
+		t.Fatalf("kind=%v err=%v", gerr.KindOf(err), err)
+	}
+	LimparSemSaldo()
+}
+
+func TestPollSaiCedoComStatus404(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if r.URL.Path == "/requests/r/cancel" {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"queued","request_id":"r"}`))
+			return
+		}
+		polls.Add(1)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	_, err := New("a:b").WithBase(srv.URL).WithPolling(time.Millisecond, 100).Run(context.Background(), "x/y", map[string]any{})
+	if err == nil || gerr.KindOf(err) != gerr.Config || polls.Load() != 3 {
+		t.Fatalf("err=%v polls=%d (queria sair após 3)", err, polls.Load())
+	}
+}
+
+func TestMaxPollsPorPedido(t *testing.T) {
+	c := New("a:b").WithPolling(time.Second, 100)
+	if got := c.maxPollsPara(map[string]any{"duration": 5}); got != 100 {
+		t.Errorf("curto = %d", got)
+	}
+	if got := c.maxPollsPara(map[string]any{"duration": 12}); got != 250 {
+		t.Errorf("longo = %d", got)
+	}
+	if got := c.maxPollsPara(map[string]any{"duration": 5, "resolution": "1080p"}); got != 250 {
+		t.Errorf("1080p = %d", got)
+	}
+}

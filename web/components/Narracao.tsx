@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Cpu, Languages, Mic, PenLine } from "lucide-react";
 import { Console } from "@/lib/api";
-import { Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
+import { GravadorDeVoz, type ProvedorDeVoz } from "@/components/GravadorDeVoz";
+import { catalogo, Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
 import { NarradorSeletor } from "@/components/NarradorSeletor";
 import { Campo, Etapa, GRADE, ICONE_CARD, INP, RODAPE, SEL } from "@/components/ui/Etapas";
 import { useToast } from "@/components/ui/Toast";
@@ -26,11 +27,29 @@ export function Narracao() {
   const [voz, setVoz] = useState("");
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
+  // 🎙️ Gravar e clonar a própria voz. A HeyGen só entra para quem tem os modelos dela no catálogo.
+  const [clonarAberto, setClonarAberto] = useState(false);
+  const [versaoVozes, setVersaoVozes] = useState(0);
+  const [temHeygen, setTemHeygen] = useState(false);
+  useEffect(() => { catalogo("audio").then((l) => setTemHeygen(l.some((m) => m.slug.startsWith("audio-heygen")))).catch(() => {}); }, []);
+  function vozClonada(provedor: ProvedorDeVoz, id: string, pendente: boolean) {
+    setVersaoVozes((v) => v + 1);
+    const noHeygen = (modeloEscolhido("audio") || "").startsWith("audio-heygen");
+    if (provedor === "heygen") {
+      if (noHeygen) setVoz(id);
+      toast.ok(`Voz clonada na HeyGen${pendente ? " (ela termina de ficar pronta em instantes)" : ""}. ${noHeygen ? "Já está escolhida como narrador." : "Para usar, escolha um modelo HeyGen Voice em Modelo: ela aparece no topo dos narradores."}`);
+    } else {
+      if (!noHeygen) setVoz("");
+      toast.ok(`Voz clonada na ElevenLabs. Ela é agora a voz padrão da conta${noHeygen ? "; para usar, escolha um modelo da ElevenLabs em Modelo." : " e já está escolhida."}`);
+    }
+    setClonarAberto(false);
+  }
   // 🗣️ Conferência do texto falado (dicionário de pronúncia + números por extenso), ANTES de gerar.
-  const [previa, setPrevia] = useState<Previa | null>(null);
+  const [previaSt, setPrevia] = useState<Previa | null>(null);
+  const previa = texto.trim() ? previaSt : null; // texto vazio: nada a conferir
   useEffect(() => {
     const t = texto.trim();
-    if (!t) { setPrevia(null); return; }
+    if (!t) return;
     let vivo = true;
     const id = window.setTimeout(() => {
       Voz.previa(t, null, lang).then((p) => { if (vivo) setPrevia(p); }).catch(() => { if (vivo) setPrevia(null); });
@@ -47,7 +66,8 @@ export function Narracao() {
       if (!d.ok || !d.url) return toast.err(d.error || "Não foi possível gerar a narração.");
       setUrl(d.url);
       // O /studio/tts já anexa o áudio a um rascunho (= Galeria); salvar de novo duplicava.
-      toast.ok("Narração pronta. Está na Galeria.", { label: "Ver", href: "/galeria" });
+      if (d.avisos?.length) toast.err("⚠️ " + d.avisos.join(" "), { label: "Ver", href: "/galeria" });
+      else toast.ok("Narração pronta. Está na Galeria.", { label: "Ver", href: "/galeria" });
     } catch (e) {
       toast.err(e instanceof Error ? e.message : "Erro ao gerar a narração.");
     } finally {
@@ -70,14 +90,16 @@ export function Narracao() {
           <Link href="/pronuncia" prefetch={false} className="linkbtn" style={{ fontSize: ".76rem", alignSelf: "flex-start" }}>Dicionário de pronúncia e velocidade da voz</Link>
         </Etapa>
         <Etapa n={2} icone={Mic} titulo="Voz" ajuda="Ouça a amostra ou a primeira frase do seu texto antes de gerar">
-          <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={texto} disabled={busy} semModelo
+          <NarradorSeletor lang={lang} value={voz} onChange={setVoz} texto={texto} disabled={busy} semModelo versao={versaoVozes}
             antes={
               <Campo icone={Languages} rotulo="Idioma">
                 <select value={lang} onChange={(e) => setLang(e.target.value)} disabled={busy} style={SEL}>
                   {IDIOMAS.map(([v, r]) => <option key={v} value={v}>{r}</option>)}
                 </select>
               </Campo>
-            } />
+            }
+            acoes={<button type="button" className="btn edit sm" onClick={() => setClonarAberto((v) => !v)} disabled={busy}><Mic size={14} /> {clonarAberto ? "Fechar a gravação" : "Gravar e clonar a minha voz"}</button>} />
+          {clonarAberto && <GravadorDeVoz heygen={temHeygen} onClonada={vozClonada} />}
         </Etapa>
         <Etapa n={3} icone={Cpu} titulo="Modelo">
           <div style={GRADE}><Modelo kind="audio" filtro={soNarracao} cheio /></div>

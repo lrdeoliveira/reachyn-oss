@@ -39,6 +39,7 @@ class GenerateFilmElementJob implements ShouldQueue
         public array $payload, // body do /v1/image
         public int $weight,
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -101,7 +102,7 @@ class GenerateFilmElementJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

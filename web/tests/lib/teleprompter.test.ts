@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ROTEIRO_INICIAL,
+  extrairPreambuloRoteiro,
   parseDirectiveItems,
   parseRoteiroTeleprompter,
   serializeRoteiroTeleprompter,
@@ -22,5 +23,18 @@ describe("teleprompter markdown parser", () => {
   it("extrai itens das diretivas de animação", () => {
     expect(parseDirectiveItems("linha: A, B, C")).toEqual({ kind: "linha", items: ["A", "B", "C"] });
     expect(parseDirectiveItems("compara: Antes | Depois")).toEqual({ kind: "compara", items: ["Antes", "Depois"] });
+  });
+
+  it("preserva o preâmbulo antes do primeiro ## no roundtrip", () => {
+    const md = `Notas da aula: gravar em 1 take.\n\n${ROTEIRO_INICIAL}`;
+    const slides = parseRoteiroTeleprompter(md);
+    expect(slides).toHaveLength(3);
+    const pre = extrairPreambuloRoteiro(md);
+    expect(pre).toBe("Notas da aula: gravar em 1 take.");
+    const out = serializeRoteiroTeleprompter(slides, pre);
+    expect(out.startsWith("Notas da aula")).toBe(true);
+    expect(parseRoteiroTeleprompter(out)).toEqual(slides);
+    expect(extrairPreambuloRoteiro(out)).toBe(pre);
+    expect(extrairPreambuloRoteiro(ROTEIRO_INICIAL)).toBe("");
   });
 });

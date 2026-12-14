@@ -14,6 +14,7 @@ use App\Services\UsageService;
 use App\Support\GenPayload;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -74,9 +75,10 @@ class HeygenVozTest extends TestCase
 
         $en = $api->getJson('/api/studio/voices?lang=en-US&audioModel=audio-heygen-voice-1')->assertOk();
         $this->assertTrue($en->json('own'));
-        $this->assertCount(50, $en->json('voices'));
+        // Código completo primeiro: en-US traz só as vozes en-US (não as 36 de en-GB/AU/IN...).
+        $this->assertCount(14, $en->json('voices'));
         foreach ($en->json('voices') as $v) {
-            $this->assertStringStartsWith('en', $v['language']);
+            $this->assertSame('en-US', $v['language']);
         }
         $nomes = array_column($en->json('voices'), 'name');
         $ordenados = $nomes;
@@ -84,7 +86,7 @@ class HeygenVozTest extends TestCase
         $this->assertSame($ordenados, $nomes);
 
         $pt = $api->getJson('/api/studio/voices?lang=pt-BR&audioModel=audio-heygen-voice-1-turbo')->assertOk();
-        $this->assertCount(11, $pt->json('voices'));
+        $this->assertCount(9, $pt->json('voices')); // pt-BR; Matilde e Duarte (pt-PT) ficam de fora
 
         // Sem modelo (ou modelo sem vozes próprias): a lista da conta, como sempre.
         $conta = $api->getJson('/api/studio/voices?lang=pt-BR')->assertOk();
@@ -96,6 +98,7 @@ class HeygenVozTest extends TestCase
     {
         $cobrancas = [];
         $this->mock(UsageService::class, function ($m) use (&$cobrancas): void {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturnUsing(function ($t, $kind, $w, $cost = null) use (&$cobrancas): bool {
                 $cobrancas[] = [$kind, $cost];
 
@@ -129,6 +132,64 @@ class HeygenVozTest extends TestCase
         $api->postJson('/api/studio/tts', ['text' => 'Olá', 'audioModel' => 'audio-heygen-voice-1'])->assertOk();
         Http::assertSent(fn (HttpRequest $req) => str_ends_with($req->url(), '/v1/tts')
             && ($req->data()['ttsModel'] ?? '') !== 'heygen-voice-1');
+    }
+
+    public function test_operador_clona_a_voz_na_heygen_e_ela_passa_a_valer_nos_modelos_heygen(): void
+    {
+        config(['services.heygen.key' => 'chave-de-teste']);
+        $this->mock(UsageService::class, function ($m): void {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
+            $m->shouldReceive('tryConsume')->andReturn(true);
+            $m->shouldReceive('refund');
+        });
+        Http::fake([
+            'api.heygen.com/v3/models/audio/voices/vozClonadaHeygen01' => Http::response(['data' => ['voice_id' => 'vozClonadaHeygen01', 'status' => 'ACTIVE']]),
+            'api.heygen.com/v3/models/audio/voices' => Http::response(['data' => ['voice_id' => 'vozClonadaHeygen01']], 202),
+            '*/v1/tts' => Http::response(['url' => 'https://s3.example.com/public/a.mp3']),
+        ]);
+        $api = $this->actingAs($this->operador);
+
+        $api->post('/api/studio/voice-clone', ['provider' => 'heygen', 'file' => UploadedFile::fake()->create('voz.wav', 200, 'audio/wav')])
+            ->assertOk()->assertJson(['ok' => true, 'voice_id' => 'vozClonadaHeygen01', 'provider' => 'heygen', 'pendente' => false]);
+        $this->assertSame('vozClonadaHeygen01', $this->marca->refresh()->heygen_voice_id);
+        $this->assertSame('vozDaContaEleven01', $this->marca->voice_id); // a voz da conta (ElevenLabs) não muda
+        Http::assertSent(fn (HttpRequest $req) => $req->url() === 'https://api.heygen.com/v3/models/audio/voices'
+            && $req->hasHeader('x-api-key', 'chave-de-teste')
+            && $req->data()['mode'] === 'instant'
+            && $req->data()['audio'][0]['type'] === 'base64' && $req->data()['audio'][0]['media_type'] === 'audio/wav');
+
+        // Aparece no topo da lista do modelo, nos dois idiomas, e a narração a usa.
+        foreach (['pt-BR', 'en-US'] as $lang) {
+            $lista = $api->getJson("/api/studio/voices?lang={$lang}&audioModel=audio-heygen-voice-1")->assertOk();
+            $this->assertSame(['id' => 'vozClonadaHeygen01', 'name' => 'Minha voz (clonada)', 'language' => $lang], $lista->json('voices.0'));
+        }
+        $api->postJson('/api/studio/tts', ['text' => 'Olá mundo.', 'audioModel' => 'audio-heygen-voice-1', 'voice_id' => 'vozClonadaHeygen01'])->assertOk();
+        Http::assertSent(fn (HttpRequest $req) => str_ends_with($req->url(), '/v1/tts') && $req->data()['voiceId'] === 'vozClonadaHeygen01');
+    }
+
+    public function test_clonagem_na_heygen_recusa_cliente_formato_errado_e_voz_que_falhou(): void
+    {
+        config(['services.heygen.key' => 'chave-de-teste']);
+        Http::fake([
+            'api.heygen.com/v3/models/audio/voices/vozQueFalhou0001' => Http::response(['data' => ['status' => 'FAILED', 'failure_reason' => 'INVALID_AUDIO']]),
+            'api.heygen.com/v3/models/audio/voices' => Http::response(['data' => ['voice_id' => 'vozQueFalhou0001']], 202),
+        ]);
+        $wav = fn () => UploadedFile::fake()->create('voz.wav', 200, 'audio/wav');
+
+        $this->actingAs($this->cliente)->post('/api/studio/voice-clone', ['provider' => 'heygen', 'file' => $wav()])->assertStatus(403);
+        Http::assertNothingSent();
+
+        $api = $this->actingAs($this->operador);
+        $api->post('/api/studio/voice-clone', ['provider' => 'heygen', 'file' => UploadedFile::fake()->create('voz.ogg', 200, 'audio/ogg')])->assertStatus(422);
+        Http::assertNothingSent();
+
+        $api->post('/api/studio/voice-clone', ['provider' => 'heygen', 'file' => $wav()])->assertStatus(502)->assertJson(['ok' => false]);
+        $this->assertNull($this->marca->refresh()->heygen_voice_id);
+
+        // A tela só fica sabendo da voz clonada na HeyGen quando quem pergunta é o operador.
+        $this->marca->update(['heygen_voice_id' => 'vozClonadaHeygen01']);
+        $this->assertSame('vozClonadaHeygen01', $this->actingAs($this->operador)->getJson('/api/usage')->assertOk()->json('heygen_voice_id'));
+        $this->assertNull($this->actingAs($this->cliente)->getJson('/api/usage')->assertOk()->json('heygen_voice_id'));
     }
 
     public function test_voz_para_modelo_mantem_a_escolhida_e_nao_mexe_em_modelo_sem_lista(): void

@@ -342,7 +342,7 @@ func (s *Service) GenerateCarouselPlan(ctx context.Context, in CarouselInput) (C
 	// modelo demora mais de 90s, e o timeout curto matava a chamada logo depois de ela parar de
 	// voltar vazia (2026-08-02, segundo smoke em produção). O job do console espera 400s.
 	hctx, hcancel := context.WithTimeout(ctx, 200*time.Second)
-	sys := role(defaultCarouselHeadlineRole) + "\n\n" + carouselHeadlineSystem + "\n\n" + brandBlock + "\n" + carouselAntiSlop + "\n" + langRule + " " + antiInjectionRule + whiteLabelRule
+	sys := role(defaultCarouselHeadlineRole) + "\n\n" + carouselHeadlineSystem + "\n\n" + brandBlock + "\n" + carouselAntiSlop + "\n" + langRule + " " + antiInjectionRule + whiteLabelRule + blocoDeRegras(ctx)
 	// Orçamento de tokens GENEROSO, não o tamanho da resposta. O modelo de texto é de raciocínio:
 	// ele pensa antes de responder, e o pensamento consome o mesmo orçamento. Com teto apertado
 	// ele gasta tudo raciocinando e devolve resposta VAZIA — foi exatamente o que aconteceu no
@@ -373,7 +373,7 @@ func (s *Service) GenerateCarouselPlan(ctx context.Context, in CarouselInput) (C
 
 	// 2 · arquitetura narrativa.
 	nctx, ncancel := context.WithTimeout(ctx, 200*time.Second)
-	sys = role(defaultCarouselNarrativeRole) + "\n\n" + carouselNarrativeSystem(n, in.Brand) + "\n\n" + brandBlock + "\n" + carouselQuality + "\n" + carouselAntiSlop + "\n" + langRule + " " + antiInjectionRule + whiteLabelRule
+	sys = role(defaultCarouselNarrativeRole) + "\n\n" + carouselNarrativeSystem(n, in.Brand) + "\n\n" + brandBlock + "\n" + carouselQuality + "\n" + carouselAntiSlop + "\n" + langRule + " " + antiInjectionRule + whiteLabelRule + blocoDeRegras(ctx)
 	user := "Winning headline: " + head.Headline + "\nCover version of the headline (use it verbatim as the cover's second block): " + head.Cover + "\n\n" + userTopic
 	raw, err = s.genTextOrdered(nctx, gl.Text, sys, user, carouselMaxTokens(n), true, carouselMinimaxModel)
 	ncancel()

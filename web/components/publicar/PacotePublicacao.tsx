@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { sfetch } from "@/lib/api";
 import { type AvisoAntiEstatico, type Pacote, type ResumoPlano, ROTULO_REGRA, motivoSemCapitulos, partirLista } from "@/lib/pacote";
+import { emSeguida } from "@/lib/navegador";
 
 const KEY = "reachyn_draft";
 
@@ -57,7 +58,7 @@ export function PacotePublicacao({ draftId: idProp }: { draftId?: string }) {
     if (regerar) setMsg("Pacote refeito a partir do rascunho. Salve para guardar.");
   }, [idProp]);
 
-  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { void emSeguida(carregar); }, [carregar]);
 
   async function salvar(aplicarYoutube = false) {
     if (!pacote || !draftId) return;

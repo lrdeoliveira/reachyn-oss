@@ -34,13 +34,16 @@ final class SinalDeUso
             return;
         }
         try {
-            DB::table('sinais_de_uso')->insert([
+            // Savepoint: se o banco recusar (ex.: RLS com a marca ativa diferente da peça), o erro
+            // não pode abortar a transação em que a publicação/geração está (no Postgres, depois
+            // de um erro tudo na transação falha com "current transaction is aborted").
+            DB::transaction(fn () => DB::table('sinais_de_uso')->insert([
                 'tenant_id' => $tenantId,
                 'draft_id' => $draftId,
                 'evento' => $evento,
                 'dados' => $dados === [] ? null : json_encode($dados, JSON_UNESCAPED_UNICODE),
                 'created_at' => now(),
-            ]);
+            ]));
         } catch (\Throwable $e) {
             Log::warning('sinal de uso não registrado', ['evento' => $evento, 'erro' => $e->getMessage()]);
         }

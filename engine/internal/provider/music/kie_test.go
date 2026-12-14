@@ -69,3 +69,33 @@ func TestKieMusicFalhaSemCitarOProvedor(t *testing.T) {
 		t.Fatal("sem chave não devia ligar")
 	}
 }
+
+// Letra do cliente vai no modo personalizado: no automático o serviço ignora `lyrics`.
+func TestKieMusicComLetraUsaModoPersonalizado(t *testing.T) {
+	var pedido map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/createTask" {
+			_ = json.NewDecoder(r.Body).Decode(&pedido)
+			_, _ = w.Write([]byte(`{"code":200,"data":{"taskId":"t3"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":200,"data":{"state":"success","resultJson":"{\"data\":[{\"audio_url\":\"https://x.test/c.mp3\"}]}"}}`))
+	}))
+	defer srv.Close()
+	c := New("", "").WithKie("chave")
+	c.kieBase, c.kieIntervalo = srv.URL, 1
+	letra := "[Verse]\nO mel que o tempo não leva"
+	if _, err := c.KieMusic(context.Background(), "V6", "Pop brasileiro animado, voz feminina\nviolão e percussão", letra, false); err != nil {
+		t.Fatal(err)
+	}
+	in := pedido["input"].(map[string]any)
+	if in["custom_mode"] != true || in["lyrics"] != letra || in["instrumental"] != false {
+		t.Fatalf("pedido com letra errado: %v", in)
+	}
+	if in["style"] != "Pop brasileiro animado, voz feminina\nviolão e percussão" || in["title"] != "Pop brasileiro animado, voz feminina" {
+		t.Fatalf("style/title errados: %v", in)
+	}
+	if _, tem := in["prompt"]; tem {
+		t.Fatal("no modo personalizado a descrição vai em style, não em prompt")
+	}
+}

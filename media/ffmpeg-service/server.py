@@ -14,7 +14,10 @@ from PIL import Image, ImageDraw, ImageFont  # composição do model sheet (grid
 from pronuncia import texto_para_voz, com_velocidade, legenda_original  # voz do canal (2026-12-10)
 import legendas_ass as lass  # legendas dinâmicas word-level em ASS nativo (Sprint 1)
 import cenas_cortes as ccut  # detecção determinística de cortes de cena (StyleSpec v2)
+import corte_bruto  # corte bruto de gravação: mantém os trechos pedidos e junta
+import ritmo  # cortes no ritmo: alinha as trocas de cena com as batidas da trilha
 import voz_heygen as voz_hg  # 🎙️ narração pela voz da HeyGen em qualquer ponto (2026-12-11)
+import som_local  # efeito e ambiência grátis, gerados aqui (2026-12-13)
 
 MEDIA_BASE = "/srv/reachyn-media"
 PUBLIC_BASE = "https://media.example.com/media"
@@ -877,6 +880,30 @@ def scene_offsets(seg_durs, cuts, tr_dur):
     return offs
 
 
+def inicio_da_trilha_no_ritmo(body, mpath, segs, tr_cuts, tr_dur, dur_total):
+    """Quanto cortar do começo da trilha para as batidas caírem nas trocas de cena, ou None.
+
+    Só na faixa mais longa que o vídeo (a que é casada pelo fim) e com 3 cenas ou mais. Ligado por
+    padrão; `music_beat_sync: false` no corpo desliga. Best-effort: qualquer erro = trilha como
+    sempre foi."""
+    if body.get("music_beat_sync") is False or not mpath or len(segs) < 3:
+        return None
+    try:
+        dm = _dur_of(mpath)
+        if dm <= dur_total + 0.05:
+            return None
+        cortes = scene_offsets([_dur_of(sg) for sg in segs], tr_cuts, tr_dur)[1:]
+        padrao = dm - dur_total
+        o = ritmo.inicio_no_ritmo(mpath, cortes, padrao)
+        if o == padrao:
+            return None
+        print("[ritmo] trilha recuada %.2fs para casar %d trocas de cena" % (padrao - o, len(cortes)), flush=True)
+        return o
+    except Exception as e:
+        print("[ritmo] ignorado: %s" % str(e)[:120], flush=True)
+        return None
+
+
 def film_scene_scripts(body, n):
     """Normaliza body['scripts'] (locução POR CENA) pra EXATAMENTE n itens, ou None.
 
@@ -1232,7 +1259,6 @@ def apply_vfx(seg, kind, dur, fps, out_w, out_h, overlay_path=None):
     except Exception:
         pass
 
-# ───────── 🔊 SFX por cena (F4) — ElevenLabs sound-generation ─────────
 # ── Legenda ANIMADA (caption-service / Remotion) ─────────────────────────────────────────
 # O caption-service renderiza SÓ a camada de legenda (WebM VP8 com canal alpha) e o composite
 # acontece aqui, DEPOIS do segmento pronto. Sem CAPTION_TOKEN configurado o recurso fica
@@ -1270,9 +1296,13 @@ def caption_overlay(seg_path, words, dur, fps, out_w, out_h, preset, style, tag)
     except Exception:
         return False
 
+# ───────── 🔊 Efeito por cena e ambiência: primeiro o som local grátis (som_local), o pago só
+# quando o local não tem o som (chute) e há chave. Best-effort: None = cena segue sem o som.
 def gen_sfx(prompt, dur, el_key, ts, i):
-    """Gera um efeito sonoro curto (porta rangendo, passos, trovão...) via ElevenLabs
-    sound-generation. Retorna o caminho do mp3 ou None (best-effort)."""
+    """Efeito sonoro curto (porta rangendo, passos, papel). Caminho do arquivo ou None."""
+    p = som_local.efeito(prompt, dur, "/tmp/sfx_%d_%d.wav" % (ts, i))
+    if p or not el_key:
+        return p
     try:
         import urllib.request as _u
         payload = {"text": str(prompt)[:300], "duration_seconds": max(0.5, min(11.0, float(dur or 3.0)))}
@@ -1281,6 +1311,25 @@ def gen_sfx(prompt, dur, el_key, ts, i):
                          headers={"xi-api-key": el_key, "Content-Type": "application/json"}, method="POST")
         p = "/tmp/sfx_%d_%d.mp3" % (ts, i)
         with _u.urlopen(req, timeout=120) as r, open(p, "wb") as f:
+            f.write(r.read())
+        return p if os.path.getsize(p) > 0 else None
+    except Exception:
+        return None
+
+def gen_ambiencia(prompt, dur, el_key, ts, tag):
+    """Cama de ambiente (chuva, rua, sala) para o vídeo inteiro. Caminho do arquivo ou None."""
+    p = som_local.ambiencia(prompt, dur, "/tmp/%s_%d.wav" % (tag, ts))
+    if p or not el_key:
+        return p
+    try:
+        import urllib.request as _u
+        ms = max(10000, min(300000, int(float(dur) * 1000) + 3000))
+        sp = "ambient background sound and room tone (no music, no melody, no beat): " + str(prompt)[:400]
+        req = _u.Request("https://api.elevenlabs.io/v1/music",
+                         data=json.dumps({"prompt": sp, "music_length_ms": ms, "model_id": "music_v1"}).encode(),
+                         headers={"xi-api-key": el_key, "Content-Type": "application/json"}, method="POST")
+        p = "/tmp/%s_%d.mp3" % (tag, ts)
+        with _u.urlopen(req, timeout=180) as r, open(p, "wb") as f:
             f.write(r.read())
         return p if os.path.getsize(p) > 0 else None
     except Exception:
@@ -1685,6 +1734,21 @@ def _voice_key_loop():
             print("sonda da chave de voz falhou:", repr(e)[:200], flush=True)
         time.sleep(_VOICE_KEY_TTL)
 
+
+
+_HEX_COR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def cores_da_capa(cores):
+    """Cores do título da capa. Só aceita #RRGGBB (vai direto para o filtro do ffmpeg); o que
+    faltar ou vier inválido fica no padrão branco com contorno e caixa pretos."""
+    out = {"texto": "white", "borda": "black", "caixa": "black"}
+    if isinstance(cores, dict):
+        for k in out:
+            v = cores.get(k)
+            if isinstance(v, str) and _HEX_COR.match(v.strip()):
+                out[k] = "0x" + v.strip()[1:].upper()
+    return out
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -2529,17 +2593,7 @@ class Handler(BaseHTTPRequestHandler):
                         # 🔉 AMBIENCE (F2, best-effort): camada de som-ambiente sob tudo (chuva, rua...).
                         apath = None
                         if ambience_prompt:
-                            try:
-                                durj = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", out_path], capture_output=True, text=True)
-                                dur = float(json.loads(durj.stdout)["format"]["duration"])
-                                ams = max(10000, min(300000, int(dur * 1000)))
-                                sp = "ambient background sound and room tone (no music, no melody, no beat): " + ambience_prompt
-                                sreq = _u.Request("https://api.elevenlabs.io/v1/music", data=json.dumps({"prompt": sp, "music_length_ms": ams, "model_id": "music_v1"}).encode(), headers={"xi-api-key": el_key, "Content-Type": "application/json"}, method="POST")
-                                apath = "/tmp/sfamb_%d.mp3" % ts
-                                with _u.urlopen(sreq, timeout=180) as sr, open(apath, "wb") as sf:
-                                    sf.write(sr.read())
-                            except Exception:
-                                apath = None
+                            apath = gen_ambiencia(ambience_prompt, _dur_of(out_path), el_key, ts, "sfamb")
                         # 🔊 SFX por cena (F4, best-effort): um mp3 curto por cena com SFX pedido.
                         sfx_ready = []  # (offset_s, path, gain)
                         for k, (off, prompt, sdur, gain) in enumerate(sfx_jobs):
@@ -2564,9 +2618,11 @@ class Handler(BaseHTTPRequestHandler):
                                 # 0 — cortar o início desalinharia a letra das cenas.
                                 camadas.append({"papel": "voz", "rotulo": "[%d:a]" % mi, "medido": mx.medir_lufs(mpath)})
                             else:
-                                extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm")
+                                extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm",
+                                                                 inicio=inicio_da_trilha_no_ritmo(body, mpath, segs, tr_cuts, tr_dur, dur_total))
                                 camadas.append({"papel": "musica", "rotulo": "[mcasada]", "medido": mx.medir_lufs(mpath),
-                                                "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4"})
+                                                "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4",
+                                                "extra_db": mx.volume_da_trilha_db(body.get("music_volume"))})
                         if apath:
                             inputs += ["-i", apath]
                             ai = len(inputs) // 2 - 1
@@ -2580,13 +2636,11 @@ class Handler(BaseHTTPRequestHandler):
                             camadas.append({"papel": "efeito", "rotulo": "[%d:a]" % si, "medido": mx.medir_lufs(p),
                                             "atraso": off, "extra_db": 20 * math.log10(gain / 0.9)})
                         fc, _med = mx.mixar_duas_passagens(inputs, camadas, dur_total, niveis, extras=extras)
-                        vmap, venc = "0:v", ["-c:v", "copy"]
-                        if finish_vf:
-                            fc.insert(0, "[0:v]" + ",".join(finish_vf) + "[v]")
-                            vmap, venc = "[v]", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS)]
                         mixed_fn = "shortform_%d_m.mp4" % ts
                         mixed = "%s/videos/%s" % (MEDIA_BASE, mixed_fn)
-                        rm = subprocess.run(["ffmpeg", "-y"] + inputs + ["-filter_complex", ";".join(fc), "-map", vmap, "-map", "[a]"] + venc + ["-c:a", "aac", "-ar", "44100", mixed], capture_output=True, text=True)
+                        # Áudio mixado sozinho e depois juntado ao vídeo (ver mx.mixar_e_juntar).
+                        rm = mx.mixar_e_juntar(inputs, fc, mixed, vf=",".join(finish_vf) if finish_vf else None,
+                                               venc=["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS)] if finish_vf else None)
                         if rm.returncode == 0 and os.path.exists(mixed) and os.path.getsize(mixed) > 0:
                             out_filename = mixed_fn
                     except Exception:
@@ -3043,21 +3097,11 @@ class Handler(BaseHTTPRequestHandler):
 
                 # ── 🔉 SFX/AMBIENCE (Sprint D, best-effort): camada de efeitos/ambiente BEM baixa
                 # (0.10) sob a trilha/narração — chuva, tráfego, multidão etc. Opcional; texto livre
-                # do operador (ambience_prompt). Usa o mesmo Eleven Music (loop instrumental de ambiente).
+                # do operador (ambience_prompt). Primeiro o som local grátis; o pago só se faltar.
                 spath = None
                 ambience_prompt = (body.get("ambience_prompt") or "").strip()
                 if ambience_prompt:
-                    try:
-                        dur = film_dur
-                        ms = max(10000, min(300000, int(dur * 1000) + 3000))  # mesma folga da trilha
-                        sp = "ambient background sound and room tone (no music, no melody, no beat): " + ambience_prompt
-                        spayload = {"prompt": sp, "music_length_ms": ms, "model_id": "music_v1"}
-                        sreq = _u.Request("https://api.elevenlabs.io/v1/music", data=json.dumps(spayload).encode(), headers={"xi-api-key": el_key, "Content-Type": "application/json"}, method="POST")
-                        spath = "/tmp/fcsfx_%d.mp3" % ts
-                        with _u.urlopen(sreq, timeout=180) as sr, open(spath, "wb") as sf:
-                            sf.write(sr.read())
-                    except Exception:
-                        spath = None
+                    spath = gen_ambiencia(ambience_prompt, film_dur, el_key, ts, "fcsfx")
 
                 # ── MIX FINAL num passo só: [voz] + [trilha] + [ambiente] sobre o filme +
                 # grade/letterbox/grain (Sprint B) + legenda queimada — qualquer um destes força
@@ -3099,9 +3143,11 @@ class Handler(BaseHTTPRequestHandler):
                     if mpath:
                         inputs += ["-i", mpath]
                         mi = len(inputs) // 2 - 1
-                        extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm")
+                        extras += mx.grafo_trilha_casada("[%d:a]" % mi, "[mcasada]", _dur_of(mpath), dur_total, prefixo="tm",
+                                                         inicio=inicio_da_trilha_no_ritmo(body, mpath, segs, tr_cuts, tr_dur, dur_total))
                         camadas.append({"papel": "musica", "rotulo": "[mcasada]", "medido": mx.medir_lufs(mpath),
-                                        "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4"})
+                                        "pre": "aformat=channel_layouts=stereo,extrastereo=m=1.4",
+                                        "extra_db": mx.volume_da_trilha_db(body.get("music_volume"))})
                     if spath:
                         inputs += ["-i", spath]
                         si = len(inputs) // 2 - 1
@@ -3126,7 +3172,6 @@ class Handler(BaseHTTPRequestHandler):
                             camadas.append({"papel": "efeito", "rotulo": "[%d:a]" % si, "medido": mx.medir_lufs(p),
                                             "atraso": max(0.0, off)})
                     fc, _med = mx.mixar_duas_passagens(inputs, camadas, dur_total, niveis, extras=extras)
-                    vmap = "0:v"; venc = ["-c:v", "copy"]
                     vf_chain = list(finish_vf)
                     if srt_path and not (sub_anim and anim_words):
                         # Estilo COMPLETO da legenda (posição/fonte/cor/borda/caixa) — mesmo construtor
@@ -3137,14 +3182,11 @@ class Handler(BaseHTTPRequestHandler):
                         # palavras com timing (alignment vazio) o overlay nem é tentado — então a
                         # legenda queima aqui mesmo, como sempre: o modo animado NUNCA tira legenda.
                         vf_chain.append("subtitles=%s:force_style='%s'" % (srt_path, build_sub_style(body)))
-                    if vf_chain:
-                        fc.insert(0, "[0:v]" + ",".join(vf_chain) + "[v]")
-                        vmap = "[v]"; venc = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS)]
                     mixed_fn = "film_%d_m.mp4" % ts
                     mixed = "%s/videos/%s" % (MEDIA_BASE, mixed_fn)
-                    rm = subprocess.run(["ffmpeg", "-y"] + inputs + ["-filter_complex", ";".join(fc),
-                                        "-map", vmap, "-map", "[a]"] + venc + ["-c:a", "aac", "-ar", "44100", mixed],
-                                       capture_output=True, text=True)
+                    # Áudio mixado sozinho e depois juntado ao vídeo (ver mx.mixar_e_juntar).
+                    rm = mx.mixar_e_juntar(inputs, fc, mixed, vf=",".join(vf_chain) if vf_chain else None,
+                                           venc=["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS)] if vf_chain else None)
                     if rm.returncode != 0:
                         if narration:
                             self._respond(500, {"error": "mix da narração: " + rm.stderr[-300:]}); return
@@ -3258,6 +3300,41 @@ class Handler(BaseHTTPRequestHandler):
                 self._respond(200, {"url": persist_to_s3(fpath, "image", "jpg")})
             except Exception as e:
                 self._respond(500, {"error": str(e)[:200]})
+
+        elif self.path == "/keep-segments":
+            # Corte bruto: mantém só os trechos pedidos (o console decide, pela transcrição) e
+            # junta num MP4 durável. Recodifica uma vez; áudio com fade curto em cada emenda.
+            ts = int(time.time() * 1000)
+            src = "/tmp/ks_%d.mp4" % ts
+            out = "/tmp/ks_%d_out.mp4" % ts
+            try:
+                video_url = body.get("video_url") or ""
+                if not video_url:
+                    self._respond(400, {"error": "video_url obrigatório"}); return
+                safe_fetch(video_url, src)  # AUD-004 + AUD-007 (só storage interno)
+                dur = _dur_of(src)
+                try:
+                    trechos = corte_bruto.validar_trechos(body.get("segments"), dur)
+                except ValueError as e:
+                    self._respond(400, {"error": str(e)}); return
+                pa = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", src], capture_output=True, text=True)
+                com_audio = "audio" in (pa.stdout or "")
+                cmd = ["ffmpeg", "-y", "-i", src, "-filter_complex", corte_bruto.filtro(trechos, com_audio), "-map", "[v]"]
+                if com_audio:
+                    cmd += ["-map", "[a]", "-c:a", "aac", "-b:a", "160k"]
+                cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+                if r.returncode != 0 or not os.path.exists(out):
+                    self._respond(500, {"error": "corte falhou: " + r.stderr[-200:]}); return
+                self._respond(200, {"url": persist_to_s3(out, "video", "mp4"), "duration": round(_dur_of(out), 2), "original": round(dur, 2)})
+            except Exception as e:
+                self._respond(500, {"error": str(e)[:200]})
+            finally:
+                for f in (src, out):
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
 
         elif self.path == "/frames-at":
             # Extrai frames em VÁRIAS posições (frações 0.0-1.0 da duração) de um vídeo → URLs
@@ -3579,7 +3656,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._respond(500, {"error": str(e)})
 
         elif self.path == "/thumbnail":
-            # Frame do vídeo + título queimado → thumbnail 9:16. body: {video_url, title}
+            # Frame do vídeo + título queimado → thumbnail 9:16. body: {video_url, title, cores?}
+            # cores (opcional, paleta do canal): {texto, borda, caixa} em #RRGGBB; inválida = padrão.
             try:
                 import urllib.request as _u, textwrap
                 video_url = body["video_url"]
@@ -3598,9 +3676,10 @@ class Handler(BaseHTTPRequestHandler):
                     wrapped = "\n".join(textwrap.wrap(title, 16)) or title
                     tf = "/tmp/thtxt_%d.txt" % ts; open(tf, "w").write(wrapped)
                     font = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
-                    vf += (",drawtext=fontfile=%s:textfile=%s:fontcolor=white:fontsize=84:line_spacing=12:"
-                           "borderw=8:bordercolor=black:box=1:boxcolor=black@0.45:boxborderw=30:"
-                           "x=(w-text_w)/2:y=150") % (font, tf)
+                    cores = cores_da_capa(body.get("cores"))
+                    vf += (",drawtext=fontfile=%s:textfile=%s:fontcolor=%s:fontsize=84:line_spacing=12:"
+                           "borderw=8:bordercolor=%s:box=1:boxcolor=%s@0.45:boxborderw=30:"
+                           "x=(w-text_w)/2:y=150") % (font, tf, cores["texto"], cores["borda"], cores["caixa"])
                 r = subprocess.run(["ffmpeg", "-y", "-ss", "%.2f" % t, "-i", src, "-frames:v", "1", "-vf", vf, "-q:v", "3", out_path], capture_output=True, text=True)
                 if r.returncode != 0 or not os.path.exists(out_path):
                     self._respond(500, {"error": "thumb: " + r.stderr[-300:]}); return

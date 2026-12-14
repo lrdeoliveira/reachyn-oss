@@ -13,6 +13,7 @@ use App\Models\Scene;
 use App\Services\ElencoDaHistoria;
 use App\Support\AssetPrompt;
 use App\Support\EngineClient;
+use App\Support\MarcaAtiva;
 use App\Support\Screenplay;
 use App\Support\ScriptDoctor;
 use Illuminate\Http\JsonResponse;
@@ -30,8 +31,7 @@ class ProjectController extends Controller
 
     private function tenant(Request $r)
     {
-        $t = $r->user()->tenant;
-        abort_unless($t, 404, 'Usuário sem tenant.');
+        $t = MarcaAtiva::obrigatoria($r);
 
         return $t;
     }
@@ -276,7 +276,7 @@ class ProjectController extends Controller
         // Cobra o modelo de texto (reserva antes, estorna se a escaleta não vier utilizável).
         $tm = $this->textModelFor($r, $t->plan ?? null);
         $custo = $this->custoDeTexto('padrao', $tm);
-        if ($negado = $this->reservaTexto($t, $custo)) {
+        if ($negado = $this->reservaTexto($t, $custo, $debito)) {
             return $negado;
         }
         try {
@@ -288,12 +288,12 @@ class ProjectController extends Controller
                 'gen_lines' => $this->textGenLines($tm),
             ]);
         } catch (\Throwable $e) {
-            $this->estornaTexto($t, $custo);
+            $this->estornaTexto($t, $custo, $debito);
             throw $e;
         }
         $cenas = $this->cenasDoJson((string) $res->json('text'));
         if ($cenas === []) {
-            $this->estornaTexto($t, $custo);
+            $this->estornaTexto($t, $custo, $debito);
 
             return response()->json(['ok' => false, 'error' => 'A IA não devolveu uma escaleta utilizável. Tente de novo.'], 502);
         }

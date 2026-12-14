@@ -26,9 +26,11 @@ type Client struct {
 	bridgeToken  string
 	kieKey       string // KIE.ai: música na nuvem (ver kie.go)
 	kieBase      string
-	kieIntervalo int // ms entre consultas; 0 = padrão (testes encurtam)
+	kieIntervalo int    // ms entre consultas; 0 = padrão (testes encurtam)
 	googleKey    string // Lyria (Google): música na nuvem, o padrão desde 2026-12-11 (ver lyria.go)
 	googleBase   string
+	elevenKey    string // Eleven Music (ElevenLabs): música com a letra do cliente (ver eleven.go)
+	elevenBase   string
 	http         *http.Client
 }
 

@@ -44,7 +44,11 @@ func (c *Client) WithCliBridgeMac(baseURL, token string) *Client {
 // ninguém ser avisado, o modo de falha mais caro (parece que funcionou). Valor 0/"" continua
 // significando "usa o default do adapter"; quem valida a faixa aceita pelo MODELO é o bridge
 // (min/max do `model get`), então mandar um número torto degrada pro default em vez de explodir.
-func (c *Client) CliVideo(ctx context.Context, model, prompt, aspect string, refURL string, durationSec int, resolution string) ([]byte, string, error) {
+//
+// refs/lastFrame (2026-12-12, só o grok no bridge): `refs` = referências que condicionam o clipe
+// SEM virar quadro (personagem, vista, cenário — o prompt cita <IMAGE_n>); `lastFrame` = quadro
+// final. Os dois vazios = comportamento de sempre.
+func (c *Client) CliVideo(ctx context.Context, model, prompt, aspect string, refURL string, durationSec int, resolution string, refs []string, lastFrame string) ([]byte, string, error) {
 	alvo, model := bridgealvo.Resolve(model,
 		bridgealvo.Alvo{URL: c.bridgeURL, Token: c.bridgeToken}, c.bridgeMac)
 	if !alvo.Configurado() {
@@ -53,6 +57,12 @@ func (c *Client) CliVideo(ctx context.Context, model, prompt, aspect string, ref
 	payload := map[string]any{"provider": model, "prompt": prompt, "aspect": aspect}
 	if refURL != "" {
 		payload["ref_urls"] = []string{refURL}
+	}
+	if len(refs) > 0 {
+		payload["reference_urls"] = refs
+	}
+	if lastFrame != "" {
+		payload["last_frame_url"] = lastFrame
 	}
 	if durationSec > 0 {
 		payload["duration_sec"] = durationSec

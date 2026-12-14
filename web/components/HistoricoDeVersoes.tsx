@@ -12,6 +12,7 @@ import { sfetch } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { History, RotateCcw, X } from "lucide-react";
 import { confirmar } from "@/components/ui/Dialogo";
+import { emSeguida } from "@/lib/navegador";
 
 type Versao = { id: number; url: string; campo: string; model?: string | null; created_at?: string };
 
@@ -34,7 +35,7 @@ export function HistoricoDeVersoes({ tipo, id, campo, onRestaurado }: {
     } catch { setVersoes([]); }
   }, [tipo, id, campo]);
 
-  useEffect(() => { void carregar(); }, [carregar]);
+  useEffect(() => { void emSeguida(carregar); }, [carregar]);
 
   async function restaurar(v: Versao) {
     setBusy(true);
@@ -69,7 +70,6 @@ export function HistoricoDeVersoes({ tipo, id, campo, onRestaurado }: {
       </span>
       {versoes.map((v) => (
         <span key={v.id} style={{ position: "relative", display: "inline-block" }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={v.url} alt="versão anterior" onClick={() => !busy && restaurar(v)}
             title={`Voltar pra esta versão${v.model ? ` (${v.model})` : ""}`}
             style={{ width: 46, height: 46, objectFit: "cover", borderRadius: 6, cursor: busy ? "wait" : "pointer", border: "1px solid var(--line2)", display: "block" }} />

@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Scope;
+use Illuminate\Http\Request;
 
 /**
  * AUD-020 — Defesa em profundidade do isolamento multi-tenant.
@@ -85,24 +86,28 @@ class TenantScope implements Scope
      * ninguém troca pra marca de outra org). Sem header/ inválido → tenant default do usuário.
      * Memoizado por request (php-fpm reseta entre requests) — roda a validação 1× só.
      */
-    public static function activeTenantId(?User $user = null): ?int
+    public static function activeTenantId(?User $user = null, ?Request $request = null): ?int
     {
         $user ??= auth()->user() instanceof User ? auth()->user() : null;
         if (! $user) {
             return null;
         }
 
-        $uid = $user->getKey();
-        if (array_key_exists($uid, self::$activeTenantCache)) {
-            return self::$activeTenantCache[$uid];
+        // A marca pedida vem do request EXPLÍCITO (controllers, EstudioInterno, MCP) ou, na falta
+        // dele, do request global (TenantScope/RLS, que rodam sem receber o request).
+        $req = $request ?? (function_exists('request') ? request() : null);
+        $requested = $req ? ($req->header('X-Tenant-Id') ?: $req->input('__tenant')) : null;
+        $requested = $requested ? (string) $requested : '';
+
+        $key = $user->getKey().':'.$user->tenant_id.':'.$user->organization_id.':'.$requested;
+        if (array_key_exists($key, self::$activeTenantCache)) {
+            return self::$activeTenantCache[$key];
         }
 
         $default = $user->tenant_id ? (int) $user->tenant_id : null;
         $resolved = $default;
 
-        $req = function_exists('request') ? request() : null;
-        $requested = $req ? ($req->header('X-Tenant-Id') ?: $req->input('__tenant')) : null;
-        if ($requested && $user->organization_id) {
+        if ($requested !== '' && $user->organization_id) {
             // Validação: a marca pedida tem que ser da MESMA org do usuário (sem o global scope p/ não recursar).
             $ok = Tenant::withoutGlobalScope(self::class)
                 ->where('organization_id', $user->organization_id)
@@ -113,7 +118,7 @@ class TenantScope implements Scope
             }
         }
 
-        return self::$activeTenantCache[$uid] = $resolved;
+        return self::$activeTenantCache[$key] = $resolved;
     }
 
     /**
@@ -131,9 +136,9 @@ class TenantScope implements Scope
     }
 
     /** Modelo da marca ATIVA (sem o global scope, p/ não recursar). */
-    public static function activeTenant(?User $user = null): ?Tenant
+    public static function activeTenant(?User $user = null, ?Request $request = null): ?Tenant
     {
-        $id = self::activeTenantId($user);
+        $id = self::activeTenantId($user, $request);
 
         return $id ? Tenant::withoutGlobalScope(self::class)->find($id) : null;
     }

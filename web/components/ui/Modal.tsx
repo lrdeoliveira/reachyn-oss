@@ -4,7 +4,7 @@
 // + scroll da página travado. Substitui os overlays caseiros (EditModal, lightbox) que cada tela
 // reinventava sem Esc/foco. Conteúdo estiliza por conta própria (card etc.); aqui é só o chassi.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 type Props = {
   onClose: () => void;
@@ -19,8 +19,8 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   // `onClose` costuma chegar como função nova a cada render do pai. Com ele nas dependências o
   // efeito refazia tudo a cada atualização da tela de trás e ROUBAVA o foco de quem digitava.
-  const fechar = useRef(onClose);
-  fechar.current = onClose;
+  // `useEffectEvent` dá ao efeito sempre o `onClose` mais recente sem entrar nas dependências.
+  const fechar = useEffectEvent(onClose);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -28,7 +28,7 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
     const prevFocus = document.activeElement as HTMLElement | null;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); fechar.current(); }
+      if (e.key === "Escape") { e.stopPropagation(); fechar(); }
       if (e.key === "Tab" && boxRef.current) {
         // foco preso: Tab circula só dentro do modal
         const focusables = boxRef.current.querySelectorAll<HTMLElement>(
@@ -79,11 +79,10 @@ export function Modal({ onClose, children, label, maxWidth = 560 }: Props) {
  * sobre a imagem): `aberto` liga e desliga a escuta, e o `onClose` mais recente é sempre o usado.
  */
 export function useFecharComEsc(onClose: () => void, aberto: boolean = true) {
-  const fechar = useRef(onClose);
-  fechar.current = onClose;
+  const fechar = useEffectEvent(onClose);
   useEffect(() => {
     if (!aberto) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") fechar.current(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") fechar(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [aberto]);

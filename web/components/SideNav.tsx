@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Gamepad2, Box, Palette, ChevronDown, Workflow, Sparkles, Music, PersonStanding, Table, Scissors, SpellCheck } from "lucide-react";
+import { Search, ScrollText, FileText, Image as ImageIcon, Video, CheckCircle2, Send, Plug, CreditCard, ShieldCheck, KeyRound, GalleryHorizontalEnd, Newspaper, UserRound, BookOpen, Gamepad2, Box, Palette, ChevronDown, Workflow, Sparkles, Music, PersonStanding, Table, Scissors, SpellCheck, Bot } from "lucide-react";
 import { sfetch } from "@/lib/api";
 
 const CONSOLE = process.env.NEXT_PUBLIC_CONSOLE_URL ?? "";
 
-type NavItem = { href: string; label: string; icon: typeof Search; badge?: string; section?: string };
+type NavItem = { href: string; label: string; icon: typeof Search; badge?: string; section?: string; soOperador?: boolean };
 type Group = { title: string; items: NavItem[] };
 
 // Sidebar por FLUXO: CONTEÚDO (o post) → CRIAR (uma aba por tipo de peça) → ACERVO (galeria)
@@ -26,6 +26,9 @@ const GROUPS: Group[] = [
     title: "Conteúdo",
     items: [
       { href: "/esteira", label: "Esteira", icon: Workflow },
+      // Piloto automático: o mesmo caminho da Esteira, andando sozinho (a Esteira é o manual).
+      // Só operador até a Fase 5.
+      { href: "/piloto", label: "Piloto automático", icon: Bot, soOperador: true },
       { href: "/", label: "Pesquisar", icon: Search },
       { href: "/resumo", label: "Resumo", icon: ScrollText },
       { href: "/editar", label: "Texto e legendas", icon: FileText },
@@ -119,7 +122,11 @@ export function SideNav() {
   const [aberto, setAberto] = useState<Set<string>>(() => new Set([padrao]));
   // Ao trocar de grupo pela navegação, recolhe os anteriores para a barra não acumular grupos
   // abertos sem fim; cliques manuais em toggle() continuam livres (a lista rola internamente).
-  useEffect(() => { setAberto(new Set([padrao])); }, [padrao]);
+  const [padraoVisto, setPadraoVisto] = useState(padrao);
+  if (padraoVisto !== padrao) {
+    setPadraoVisto(padrao);
+    setAberto(new Set([padrao]));
+  }
   const toggle = (title: string) => setAberto((s) => {
     const n = new Set(s);
     if (n.has(title)) n.delete(title); else n.add(title);
@@ -151,8 +158,8 @@ export function SideNav() {
             </button>
             {open && (
               <nav className="nav">
-                {g.items.map((item, idx) => {
-                  const prevSection = idx > 0 ? g.items[idx - 1].section : undefined;
+                {g.items.filter((i) => !i.soOperador || operator).map((item, idx, lista) => {
+                  const prevSection = idx > 0 ? lista[idx - 1].section : undefined;
                   const enteringSection = item.section && item.section !== prevSection;
                   return (
                     <div key={item.href}>

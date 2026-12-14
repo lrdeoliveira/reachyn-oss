@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Jobs\PublishDraftJob;
 use App\Models\Draft;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Dispara as publicações AGENDADAS que já venceram.
@@ -13,9 +15,9 @@ use Illuminate\Console\Command;
  * quem publica continua sendo o mesmo PublishDraftJob do "publicar agora" — este comando é só o
  * gatilho que faltava.
  *
- * A transição scheduled → running usa o MESMO UPDATE condicional do submit (AUD-004): quem vence
- * a corrida é quem conseguir mudar o state, então duas execuções sobrepostas (ou dois workers)
- * nunca publicam o mesmo rascunho duas vezes. É o que torna seguro rodar de minuto em minuto.
+ * A transição scheduled → running relê a linha com trava dentro de uma transação que também cria
+ * o job: duas execuções sobrepostas nunca publicam o mesmo rascunho duas vezes, um reagendamento
+ * feito no meio do caminho é respeitado, e não sobra rascunho "publicando" sem job na fila.
  */
 class PublishDue extends Command
 {
@@ -49,20 +51,31 @@ class PublishDue extends Command
                 continue;
             }
 
-            $payload['state'] = 'running';
-            $payload['started_at'] = now()->toIso8601String();
+            // A leitura acima é só a lista de candidatos. O que vale é o que está na linha AGORA,
+            // relido com trava dentro da transação: se o cliente reagendou ou trocou as redes
+            // entre a leitura e este ponto, publica-se a escolha nova (ou nada, se o horário novo
+            // ainda não chegou), nunca a cópia antiga. A troca de estado e a criação do job entram
+            // na mesma transação (a fila é a `database`, na mesma conexão): se o processo cair no
+            // meio, o rascunho continua agendado e a próxima varredura o pega de novo.
+            $disparou = DB::transaction(function () use ($d): bool {
+                $atual = Draft::withoutGlobalScopes()->lockForUpdate()->find($d->id);
+                $payload = is_array($atual?->publish) ? $atual->publish : [];
+                if (! $atual || ($payload['state'] ?? null) !== 'scheduled'
+                    || $atual->scheduled_at === null || $atual->scheduled_at->isFuture()) {
+                    return false; // outra execução pegou, foi cancelado ou reagendado para depois
+                }
+                $payload['state'] = 'running';
+                $payload['started_at'] = now()->toIso8601String();
+                Draft::withoutGlobalScopes()->where('id', $atual->id)
+                    ->update(['publish' => json_encode($payload), 'scheduled_at' => null]);
+                Bus::dispatch(new PublishDraftJob($atual->id));
 
-            // Mesmo claim do submit: só dispara quem conseguiu virar o state de 'scheduled'.
-            $claimed = Draft::withoutGlobalScopes()
-                ->where('id', $d->id)
-                ->whereRaw("publish->>'state' = 'scheduled'")
-                ->update(['publish' => json_encode($payload), 'scheduled_at' => null]);
-
-            if ($claimed !== 1) {
-                continue; // outra execução pegou primeiro
+                return true;
+            });
+            if (! $disparou) {
+                continue;
             }
 
-            PublishDraftJob::dispatch($d->id);
             $disparados++;
         }
 

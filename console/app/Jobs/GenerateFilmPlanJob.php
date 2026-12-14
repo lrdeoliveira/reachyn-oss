@@ -36,6 +36,7 @@ class GenerateFilmPlanJob implements ShouldQueue
         public int $tenantId,
         public array $payload, // body do /v1/filmplan {brief, style, masterDesc, lang, clipDuration, beats, gen_lines?}
         public ?int $textCost = null, // custo do roteiro cobrado no controller (estornado se o plano falhar)
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(): void
@@ -53,7 +54,7 @@ class GenerateFilmPlanJob implements ShouldQueue
         if ($beats === []) {
             // Estorna o roteiro cobrado no controller (falha nossa não cobra).
             if ($t = Tenant::find($this->tenantId)) {
-                app(UsageService::class)->refund($t, 'text', 1, $this->textCost);
+                app(UsageService::class)->refund($t, 'text', 1, $this->textCost, $this->debitoId);
             }
             Log::warning('GenerateFilmPlanJob: plano sem beats', [
                 'draft' => $this->draftId,

@@ -5,6 +5,7 @@ import { SkeletonCards } from "@/components/ui/Spinner";
 import { useEffect, useRef, useState } from "react";
 import { confirmar } from "@/components/ui/Dialogo";
 import { INP } from "@/components/ui/Etapas";
+import { emSeguida } from "@/lib/navegador";
 
 type Prompt = { id: number; title: string; kind?: string | null; content: string; updated_at?: string };
 
@@ -69,7 +70,7 @@ export default function PromptsPage() {
     } catch { setItems([]); }
     setLoading(false);
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void emSeguida(load); }, []);
   useEffect(() => {
     sfetch("/api/studio/brand-voice").then((r) => r.json()).then((d) => {
       if (d?.ok) { setBrandVoice(d.brand_voice || ""); setBvSaved(!!(d.brand_voice || "").trim()); }

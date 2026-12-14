@@ -85,13 +85,14 @@ trait BuildsShortMontage
     private function buildShortMontage(Request $r, Tenant $t, array $beats, string $lang, ?string $aspectDefault = null, string $voiceFallback = ''): array
     {
         // 💳 Estúdio de Efeitos (B0 — tudo cobrado, bucket effect; estorno único no job se falhar):
-        // transição 1/corte · filtro 2 · VFX 2/cena · SFX 3/cena · ambience 3. 'natural'/vazio = 0.
+        // transição 1/corte · filtro 2 · VFX 2/cena · SFX e ambience (StudioController::CUSTO_SFX /
+        // CUSTO_AMBIENCIA, 1 cada desde 2026-12-13). 'natural'/vazio = 0.
         [$transPayload, $fxCount] = StudioController::transitionParams($r, max(0, count($beats) - 1));
         $grade = StudioController::gradeFrom($r);
         $ambience = mb_substr(trim((string) $r->input('ambiencePrompt', '')), 0, 300);
-        $fxCount += ($grade !== 'natural' ? 2 : 0) + ($ambience !== '' ? 3 : 0);
+        $fxCount += ($grade !== 'natural' ? 2 : 0) + ($ambience !== '' ? StudioController::CUSTO_AMBIENCIA : 0);
         foreach ($beats as $b) {
-            $fxCount += (($b['vfx'] ?? '') !== '' ? 2 : 0) + (($b['sfx'] ?? '') !== '' ? 3 : 0);
+            $fxCount += (($b['vfx'] ?? '') !== '' ? 2 : 0) + (($b['sfx'] ?? '') !== '' ? StudioController::CUSTO_SFX : 0);
         }
         foreach ($beats as $i => $b) { // transição de saída viaja NO beat (engine repassa ao serviço)
             $beats[$i]['transition'] = $transPayload['transitionCuts'][$i] ?? '';
@@ -107,7 +108,7 @@ trait BuildsShortMontage
         $aq = $this->videoQuality($am, $r, 'audioQuality');
         $payload = array_merge([
             'beats' => $beats,
-            'voiceId' => GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: ($voiceFallback !== '' ? $voiceFallback : $t->voice_id)), $lang),
+            'voiceId' => GenPayload::vozParaModelo($am, (string) ($r->input('voice_id') ?: ($voiceFallback !== '' ? $voiceFallback : $t->voice_id)), $lang, (string) ($t->heygen_voice_id ?? '')),
             'lang' => $lang,
             'music' => filter_var($r->input('music', true), FILTER_VALIDATE_BOOLEAN),
             'musicPrompt' => mb_substr((string) $r->input('musicPrompt', ''), 0, 300), // estilo da trilha (vazio = default)

@@ -40,7 +40,7 @@ class SaldoHiggsfield extends Command
             'erro' => $erro === '' ? null : mb_substr($erro, 0, 200),
             'em' => now()->toIso8601String(),
         ]);
-        Cache::forget('provider:balances:v2');
+        Cache::forget('provider:balances:v3');
 
         $this->info($erro === '' ? "Saldo Higgsfield gravado: {$creditos}" : "Erro gravado: {$erro}");
 

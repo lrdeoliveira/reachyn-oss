@@ -76,6 +76,18 @@ it("rejeitar pede confirmação e manda para o servidor", async () => {
   expect(chamadas(f, "/api/approvals/9/reject", "POST")).toHaveLength(1);
 });
 
+it("rejeitar com motivo manda o motivo junto", async () => {
+  const f = servidor([peca(7)]);
+  render(<Tela />);
+  await userEvent.click(await screen.findByRole("button", { name: "Rejeitar" }));
+  const dialogo = await screen.findByRole("dialog");
+  await userEvent.type(within(dialogo).getByRole("textbox"), "Tom muito formal");
+  await userEvent.click(within(dialogo).getByRole("button", { name: "Rejeitar" }));
+  await waitFor(() => expect(screen.queryByText("Tema 7")).not.toBeInTheDocument());
+  const [, init] = chamadas(f, "/api/approvals/7/reject", "POST")[0];
+  expect(JSON.parse(String(init?.body))).toEqual({ motivo: "Tom muito formal" });
+});
+
 it("visualizar/editar salva tema e texto pelo PATCH e atualiza o card", async () => {
   const f = servidor([peca(4)], (u, i) => (i?.method === "PATCH"
     ? json({ ok: true, approval: { ...peca(4), ...JSON.parse(String(i.body)) } })

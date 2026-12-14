@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
-use App\Support\SinalDeUso;
 use App\Http\Controllers\Api\StudioController;
 use App\Models\Approval;
 use App\Models\Draft;
+use App\Support\SinalDeUso;
 use App\Support\TituloScore;
+use App\Support\ValidaPublicacao;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -522,17 +523,21 @@ class PublishService
     }
 
     /**
-     * ♻️ REGISTRO DO QUE JÁ FOI AO AR — `publish.done`, chave "perfil|rede".
+     * ♻️ REGISTRO DO QUE JÁ FOI AO AR — `publish.done`, uma entrada por DESTINO (perfil + rede).
      *
      * POR QUE EXISTE: publicar de novo um rascunho repetia o post em TODAS as redes, inclusive
      * nas que já tinham dado certo. O caso comum é o desfecho parcial: Instagram ok, LinkedIn
      * falhou, o cliente clica em publicar de novo pra recuperar o LinkedIn — e o Instagram
      * ganhava um post duplicado, que não dá pra despublicar da cabeça de quem viu.
      *
+     * CHAVE (2026-12-13): `id:<id do perfil>|<rede>`. Até então era `<nome do perfil>|<rede>`, e
+     * renomear o perfil fazia a nova tentativa não reconhecer a publicação anterior (post em
+     * duplicata). O id não muda. Registro ANTIGO (chave por nome) continua valendo: ver `acharFeito`.
+     *
      * Rascunho publicado ANTES deste registro existir não tem `done`; aí ele é reconstruído dos
      * resultados da última rodada (rede ok com id de post), que é a única memória disponível.
      *
-     * @return array<string,array{id?:string|null,url?:string|null,at?:string|null}>
+     * @return array<string,array{id?:string|null,url?:string|null,at?:string|null,profile_id?:int|null,profile?:string|null,platform?:string}>
      */
     public static function feitos(Draft $d): array
     {
@@ -545,20 +550,82 @@ class PublishService
             if (empty($r['ok']) || empty($r['id']) || empty($r['platform'])) {
                 continue;
             }
-            $feitos[self::chaveFeito((string) ($r['profile'] ?? 'perfil'), (string) $r['platform'])] = [
+            $perfilId = isset($r['profile_id']) ? (int) $r['profile_id'] : null;
+            $nome = (string) ($r['profile'] ?? 'perfil');
+            $feitos[self::chaveFeito($perfilId, $nome, (string) $r['platform'])] = [
                 'id' => (string) $r['id'],
                 'url' => $r['url'] ?? null,
                 'at' => $publish['finished_at'] ?? null,
+                'profile_id' => $perfilId,
+                'profile' => $nome,
+                'platform' => (string) $r['platform'],
             ];
         }
 
         return $feitos;
     }
 
-    /** Chave do registro: o mesmo post em dois perfis são duas publicações diferentes. */
-    public static function chaveFeito(string $perfil, string $rede): string
+    /**
+     * Chave do registro: o mesmo post em dois perfis são duas publicações diferentes. Com o perfil
+     * cadastrado, a chave é o ID dele (estável); sem perfil (marca só com o Zernio do tenant), cai
+     * no nome, como sempre foi.
+     */
+    /**
+     * Pares (perfil + rede) a partir das chaves `id:N|rede` de um envio com destinos exatos.
+     * Chave antiga por nome de perfil não tem id e fica de fora.
+     *
+     * @param  array<int,string>  $chaves
+     * @return list<array{profile_id:int,platform:string}>
+     */
+    public static function paresDasChaves(array $chaves): array
     {
-        return $perfil.'|'.$rede;
+        $pares = [];
+        foreach ($chaves as $chave) {
+            if (preg_match('/^id:(\d+)\|(.+)$/', (string) $chave, $m)) {
+                $pares[] = ['profile_id' => (int) $m[1], 'platform' => $m[2]];
+            }
+        }
+
+        return $pares;
+    }
+
+    public static function chaveFeito(?int $perfilId, string $perfilNome, string $rede): string
+    {
+        return ($perfilId !== null ? 'id:'.$perfilId : $perfilNome).'|'.$rede;
+    }
+
+    /**
+     * O payload com o registro de entregas (`done`) relido da linha AGORA, com trava. Chamar dentro
+     * da transação que grava o payload.
+     *
+     * POR QUE: o payload é montado de uma leitura anterior. Se um disparo agendado publicou nesse
+     * intervalo, gravar o `done` antigo apagava a entrega nova, e a próxima tentativa repetia o post
+     * naquela rede.
+     *
+     * @param  array<string,mixed>  $payload
+     * @return array<string,mixed>
+     */
+    public static function comFeitosAtuais(int $draftId, array $payload): array
+    {
+        $atual = Draft::withoutGlobalScopes()->lockForUpdate()->find($draftId);
+        if ($atual) {
+            $payload['done'] = self::feitos($atual);
+        }
+
+        return $payload;
+    }
+
+    /**
+     * A entrada de "já publicado" deste destino, ou null. Procura pela chave nova (id) e, se não
+     * houver, pela antiga (nome do perfil) — registro de antes da mudança segue reconhecido.
+     *
+     * @param  array<string,array<string,mixed>>  $feitos
+     * @return array<string,mixed>|null
+     */
+    public static function acharFeito(array $feitos, ?int $perfilId, string $perfilNome, string $rede): ?array
+    {
+        return $feitos[self::chaveFeito($perfilId, $perfilNome, $rede)]
+            ?? ($perfilId !== null ? ($feitos[self::chaveFeito(null, $perfilNome, $rede)] ?? null) : null);
     }
 
     /**
@@ -577,6 +644,42 @@ class PublishService
     }
 
     /**
+     * Entregas por DESTINO (perfil + rede): é o que a tela precisa pra saber o que falta enviar.
+     * "Instagram já publicado" não diz em qual perfil — publicar no perfil A não pode bloquear o
+     * primeiro envio ao perfil B (e a autorização de repetir não pode alcançar o A por tabela).
+     *
+     * Registro antigo (só o nome do perfil) é traduzido pro id do perfil que HOJE tem esse nome;
+     * se o perfil foi renomeado ou apagado antes desta mudança, o vínculo se perdeu e a entrada
+     * sai com `profile_id` nulo.
+     *
+     * @return array<int,array{profile_id:int|null,profile:string|null,platform:string}>
+     */
+    public static function entregas(Draft $d): array
+    {
+        $porNome = null;
+        $out = [];
+        foreach (self::feitos($d) as $chave => $f) {
+            $chave = (string) $chave;
+            $pos = (int) strrpos($chave, '|');
+            $rede = (string) ($f['platform'] ?? substr($chave, $pos + 1));
+            $quem = substr($chave, 0, $pos);
+            if (isset($f['profile_id']) && $f['profile_id'] !== null) {
+                $out[] = ['profile_id' => (int) $f['profile_id'], 'profile' => $f['profile'] ?? null, 'platform' => $rede];
+            } elseif (str_starts_with($quem, 'id:')) {
+                $out[] = ['profile_id' => (int) substr($quem, 3), 'profile' => $f['profile'] ?? null, 'platform' => $rede];
+            } else {
+                $porNome ??= ($d->tenant?->profiles()->get(['id', 'name']) ?? collect())->groupBy('name');
+                $ids = $porNome->get($quem)?->pluck('id')->all() ?? [];
+                foreach ($ids === [] ? [null] : $ids as $id) {
+                    $out[] = ['profile_id' => $id !== null ? (int) $id : null, 'profile' => $quem, 'platform' => $rede];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Grava a rede publicada NA HORA, uma a uma — e não só no fim do job.
      *
      * Se o worker morrer no meio do lote (timeout, deploy, OOM), o que já foi ao ar continua
@@ -586,13 +689,13 @@ class PublishService
      *
      * @param  array<string,mixed>  $res
      */
-    private function marcaFeito(Draft $d, string $chave, array $res): void
+    public static function marcaFeito(Draft $d, string $chave, array $res, ?int $perfilId = null, string $perfil = '', string $rede = ''): void
     {
         if (! $d->exists) {
             return;
         }
         try {
-            DB::transaction(function () use ($d, $chave, $res) {
+            DB::transaction(function () use ($d, $chave, $res, $perfilId, $perfil, $rede) {
                 $locked = Draft::withoutGlobalScopes()->lockForUpdate()->find($d->id);
                 if (! $locked) {
                     return;
@@ -603,6 +706,9 @@ class PublishService
                     'id' => isset($res['id']) ? (string) $res['id'] : null,
                     'url' => $res['url'] ?? null,
                     'at' => now()->toIso8601String(),
+                    'profile_id' => $perfilId,
+                    'profile' => $perfil,
+                    'platform' => $rede,
                 ];
                 $publish['done'] = $feitos;
                 $locked->update(['publish' => $publish]);
@@ -614,31 +720,95 @@ class PublishService
 
     /**
      * Publica um rascunho nos PERFIS selecionados (publish.profile_ids) — 1..N profiles do Zernio.
-     * Vazio = perfil padrão do tenant (retrocompat). Faz fan-out: cada perfil posta nas suas contas;
-     * o resultado de cada rede vem anotado com o perfil (`profile`) p/ a UI distinguir.
+     * Fan-out: cada perfil posta nas suas contas; o resultado de cada rede vem anotado com o perfil
+     * (`profile`, `profile_id`) p/ a UI distinguir.
+     *
+     * DESTINO EXPLÍCITO NUNCA CAI NO PADRÃO (2026-12-13): o perfil padrão só entra quando o cliente
+     * OMITIU o destino (`profile_ids` vazio). Se ele escolheu o perfil B e o B foi excluído antes do
+     * disparo, o envio para B FALHA dizendo qual perfil sumiu — antes o worker não achava perfil
+     * nenhum e publicava no padrão A, ou seja, num perfil que ninguém escolheu.
      *
      * `comment_id`/`comment_error` aparecem só no Reddit em formato imagem (ver redditPrimeiroComentario).
      *
      * `skipped` marca a rede que já tinha recebido a peça e não foi enviada de novo (ver feitos).
      *
-     * @return array<int,array{platform:string,ok:bool,profile?:string,id?:string|null,url?:string|null,detail?:string,skipped?:bool,comment_id?:string|null,comment_error?:string}>
+     * @return array<int,array{platform:string,ok:bool,profile?:string,profile_id?:int|null,id?:string|null,url?:string|null,detail?:string,account_id?:string,skipped?:bool,comment_id?:string|null,comment_error?:string}>
      */
     public function publishDraft(Draft $d): array
     {
-        $ids = is_array($d->publish['profile_ids'] ?? null) ? $d->publish['profile_ids'] : [];
-        $profiles = $ids !== [] ? ($d->tenant?->profiles()->whereIn('id', $ids)->get()) : null;
-        if ($profiles === null || $profiles->isEmpty()) {
-            // Fallback retrocompat: perfil padrão (ou o zernio_profile_id do tenant direto).
-            $default = $d->tenant?->profiles()->where('is_default', true)->first();
-            $profiles = collect([$default ?: (object) ['name' => $d->tenant?->name ?? 'perfil', 'zernio_profile_id' => $d->tenant?->zernio_profile_id]]);
-        }
+        $ids = array_values(array_unique(array_map('intval', array_filter(
+            is_array($d->publish['profile_ids'] ?? null) ? $d->publish['profile_ids'] : [], 'is_numeric'
+        ))));
 
         $results = [];
-        foreach ($profiles as $profile) {
-            $results = array_merge($results, $this->publishToProfile($d, $profile->zernio_profile_id ?? null, (string) ($profile->name ?? 'perfil')));
+        if ($ids === []) {
+            // Destino omitido: perfil padrão (ou o zernio_profile_id do tenant direto).
+            $default = $d->tenant?->profiles()->where('is_default', true)->first();
+            $results = $this->publishToProfile(
+                $d,
+                $default ? $default->zernio_profile_id : $d->tenant?->zernio_profile_id,
+                (string) ($default?->name ?? $d->tenant?->name ?? 'perfil'),
+                $default?->id !== null ? (int) $default->id : null,
+            );
+        } else {
+            $existentes = $d->tenant?->profiles()->whereIn('id', $ids)->get()->keyBy('id') ?? collect();
+            foreach ($ids as $id) {
+                $profile = $existentes->get($id);
+                $results = array_merge($results, $profile
+                    ? $this->publishToProfile($d, $profile->zernio_profile_id, (string) $profile->name, (int) $profile->id)
+                    : $this->perfilRemovido($d, $id));
+            }
         }
 
         return self::semFalsaFalhaDeConexao($results);
+    }
+
+    /**
+     * Resultado de um destino cujo perfil não existe mais: uma falha por rede que seria enviada,
+     * com o nome que o perfil tinha quando o envio foi escolhido (publish.profile_names).
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function perfilRemovido(Draft $d, int $perfilId): array
+    {
+        $nomes = is_array($d->publish['profile_names'] ?? null) ? $d->publish['profile_names'] : [];
+        $nome = (string) ($nomes[(string) $perfilId] ?? $nomes[$perfilId] ?? '');
+        $rotulo = $nome !== '' ? "«{$nome}» (id {$perfilId})" : "id {$perfilId}";
+        Log::warning('PublishService: perfil escolhido não existe mais — nada foi publicado nele', ['draft' => $d->id, 'perfil' => $perfilId]);
+
+        $out = [];
+        foreach ($this->redesDoEnvio($d) as $rede) {
+            $out[] = [
+                'platform' => $rede, 'ok' => false, 'profile' => $nome !== '' ? $nome : "id {$perfilId}", 'profile_id' => $perfilId,
+                'perfil_removido' => true,
+                'detail' => "o perfil {$rotulo} não existe mais — não foi publicado nele nem em outro no lugar",
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Redes que este envio tentaria em cada perfil: com texto, dentro da seleção (publish.platforms)
+     * e fora o blog (descontinuado).
+     *
+     * @return array<int,string>
+     */
+    private function redesDoEnvio(Draft $d): array
+    {
+        $selected = is_array($d->publish['platforms'] ?? null) ? $d->publish['platforms'] : null;
+        $redes = [];
+        foreach (($d->texts ?? []) as $platform => $content) {
+            if (trim((string) $content) === '' || $platform === 'blog') {
+                continue;
+            }
+            if ($selected !== null && ! in_array($platform, $selected, true)) {
+                continue;
+            }
+            $redes[] = (string) $platform;
+        }
+
+        return $redes;
     }
 
     /**
@@ -685,9 +855,9 @@ class PublishService
      * Vídeo manda 1 (o Short final, sem `scene`); senão até 4 imagens. Cada resultado é anotado
      * com `profile` (nome do perfil).
      *
-     * @return array<int,array{platform:string,ok:bool,profile:string,id?:string|null,url?:string|null,detail?:string,skipped?:bool}>
+     * @return array<int,array{platform:string,ok:bool,profile:string,id?:string|null,url?:string|null,detail?:string,account_id?:string,skipped?:bool}>
      */
-    private function publishToProfile(Draft $d, ?string $zernioProfileId, string $profileName): array
+    private function publishToProfile(Draft $d, ?string $zernioProfileId, string $profileName, ?int $profileId = null): array
     {
         $accounts = $this->zernio->listAccounts($zernioProfileId);
         $accMap = [];
@@ -695,7 +865,6 @@ class PublishService
             $accMap[$acc['platform'] ?? ''] = $acc['_id'] ?? null;
         }
 
-        $gallery = $d->media ?? [];
         // #5: seleção de redes do submit (publish.platforms). null = publica todas com texto (retrocompat).
         $selected = is_array($d->publish['platforms'] ?? null) ? $d->publish['platforms'] : null;
         // Comunidade do Reddit (subreddit) escolhida no submit. Vazio = subreddit padrão da conta.
@@ -706,26 +875,32 @@ class PublishService
         $redditTitulo = trim((string) ($d->publish['reddit_title'] ?? ''));
         // ♻️ Redes que já receberam esta peça (ver feitos) e o consentimento pra repetir.
         $feitos = self::feitos($d);
-        $republicar = (bool) ($d->publish['republish'] ?? false);
+        // Consentimento pra repetir: `republish_destinos` (lista de destinos, o que a tela manda)
+        // vale SÓ pra eles; sem a lista, o `republish` booleano antigo vale pra todos (integrações).
+        $autorizados = is_array($d->publish['republish_destinos'] ?? null) ? $d->publish['republish_destinos'] : null;
+        $republicarTudo = $autorizados === null && (bool) ($d->publish['republish'] ?? false);
+
+        // 🎯 Destinos exatos (perfil + rede) de um reenvio de recuperação (revisão 7, A1): quando a
+        // lista existe, só estes pares são tentados. Sem ela (envio normal), vale perfis × redes.
+        $destinos = is_array($d->publish['destinos'] ?? null) ? array_map('strval', $d->publish['destinos']) : null;
 
         $results = [];
-        foreach (($d->texts ?? []) as $platform => $content) {
-            if (trim((string) $content) === '') {
-                continue;
+        // Revisão 6 (achado 03): com seleção, percorre as redes ESCOLHIDAS, não os textos. Rede
+        // escolhida que perdeu o texto depois do agendamento cai na validação abaixo e sai como
+        // falha dela (a peça fica "publicada em parte"), em vez de sumir do resultado.
+        $redes = $selected ?? array_keys($d->texts ?? []);
+        foreach (array_unique(array_map('strval', $redes)) as $platform) {
+            if ($destinos !== null && $profileId !== null && ! in_array(self::chaveFeito($profileId, '', (string) $platform), $destinos, true)) {
+                continue; // reenvio de recuperação: este perfil+rede não é um dos destinos escolhidos
             }
-            if ($selected !== null && ! in_array($platform, $selected, true)) {
-                continue; // rede fora da seleção do submit (#5)
+            $content = (string) (($d->texts ?? [])[$platform] ?? '');
+            if ($selected === null && trim($content) === '') {
+                continue; // sem seleção (retrocompat): publica só as redes com texto
             }
             // Mídia DESTA plataforma: itens marcados p/ ela OU sem marcação (platforms vazio = serve todas, retrocompat).
-            $forPlat = array_values(array_filter($gallery, function ($m) use ($platform) {
-                $ps = $m['platforms'] ?? [];
-
-                return ! is_array($ps) || $ps === [] || in_array($platform, $ps, true);
-            }));
             // SÓ o vídeo FINAL é publicado: os clipes por cena da história têm o campo `scene`
             // (são intermediários) e ficam de fora — publica o Short montado (sem `scene`).
-            $videos = array_values(array_filter($forPlat, fn ($m) => ($m['kind'] ?? '') === 'video' && empty($m['scene'])));
-            $images = array_values(array_filter($forPlat, fn ($m) => ($m['kind'] ?? '') === 'image'));
+            ['videos' => $videos, 'imagens' => $images] = ValidaPublicacao::midia($d, (string) $platform);
             // 🤖 Selo de IA: escolha do cliente no envio (publish.ai_label) ou, sem escolha, pela
             // origem da mídia que vai para esta rede (ver midiaDeIa).
             $fontesDaRede = $videos !== [] ? [end($videos)] : array_slice($images, -4);
@@ -745,21 +920,30 @@ class PublishService
             // pra o detalhe mostrar o conteúdo por rede (cada rede tem o seu texto). Normaliza
             // a mídia pra {kind,url} (igual ao resto do app).
             $netMedia = array_map(fn ($m) => ['kind' => $m['type'] ?? 'image', 'url' => $m['url']], $media);
-            $snap = ['text' => (string) $content, 'media' => $netMedia, 'profile' => $profileName];
+            $snap = ['text' => (string) $content, 'media' => $netMedia, 'profile' => $profileName, 'profile_id' => $profileId];
             if ($platform === 'blog') {
                 continue; // blog descontinuado como rede — ignora rascunhos legados sem publicar/poluir o resultado
             }
             // ♻️ JÁ PUBLICADO neste perfil+rede e ninguém pediu pra repetir: não envia de novo.
             // Sai como ok (a peça ESTÁ no ar nessa rede) e marcado `skipped`, pra tela dizer
             // "já publicado" em vez de fingir um envio novo.
-            $chave = self::chaveFeito($profileName, (string) $platform);
-            if (! $republicar && isset($feitos[$chave])) {
+            $chave = self::chaveFeito($profileId, $profileName, (string) $platform);
+            $feito = self::acharFeito($feitos, $profileId, $profileName, (string) $platform);
+            $republicar = $republicarTudo || ($autorizados !== null && in_array($chave, $autorizados, true));
+            if (! $republicar && $feito !== null) {
                 $results[] = array_merge([
                     'platform' => $platform, 'ok' => true, 'skipped' => true,
-                    'id' => $feitos[$chave]['id'] ?? null,
-                    'url' => $feitos[$chave]['url'] ?? null,
+                    'id' => $feito['id'] ?? null,
+                    'url' => $feito['url'] ?? null,
                     'detail' => 'já publicado — não repetido',
                 ], $snap);
+
+                continue;
+            }
+            // ✅ Validação antes de publicar: o que a rede recusaria não sai daqui. Falha só desta
+            // rede, com o motivo; as outras seguem.
+            if (($motivo = ValidaPublicacao::daRede($d, (string) $platform)) !== null) {
+                $results[] = array_merge(['platform' => $platform, 'ok' => false, 'detail' => 'não publicado: '.$motivo, 'invalido' => true], $snap);
 
                 continue;
             }
@@ -821,7 +1005,7 @@ class PublishService
                 ));
             }
             if ($res['ok'] ?? false) {
-                $this->marcaFeito($d, $chave, $res); // na hora, não no fim do lote
+                self::marcaFeito($d, $chave, $res, $profileId, $profileName, (string) $platform); // na hora, não no fim do lote
                 $meta = $d->texts_meta[$platform] ?? [];
                 SinalDeUso::registrar((int) $d->tenant_id, (int) $d->id, 'publicado', [
                     'rede' => $platform,
@@ -831,7 +1015,9 @@ class PublishService
                     'aviso_fatos' => SinalDeUso::temAvisoDeFatos((array) ($meta['flags'] ?? [])),
                 ]);
             }
-            $results[] = array_merge(['platform' => $platform], $res, $snap);
+            // A conta externa em que foi ao ar fica no registro: o Histórico pede confirmação se, na
+            // hora de republicar, o perfil estiver ligado a outra conta (revisão 8, B2).
+            $results[] = array_merge(['platform' => $platform, 'account_id' => (string) $accountId], $res, $snap);
         }
 
         return $results;

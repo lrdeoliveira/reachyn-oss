@@ -1,6 +1,7 @@
 // 🎇 Estúdio de Efeitos — catálogos compartilhados (Histórias/Quadrinhos/Filme/Mídia).
 // Espelham as allowlists do console (StudioController::GRADES / VFX_KINDS). Tudo cobrado
-// em créditos (bucket effect): filtro 2 · VFX 2/cena · SFX 3/cena · transição 1/corte.
+// em créditos (bucket effect): filtro 2 · VFX 2/cena · SFX 1/cena · ambiência 1 · transição 1/corte
+// (SFX e ambiência eram 3; caíram para 1 em 2026-12-13 com o som local).
 
 // Filtros de cor "estilo Instagram" (determinísticos, aplicados na montagem/foto).
 export const GRADE_OPTIONS: [string, string][] = [

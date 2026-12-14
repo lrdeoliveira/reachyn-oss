@@ -53,7 +53,22 @@ services:
       - traefik.http.routers.reachyn-landing.entrypoints=websecure
       - traefik.http.routers.reachyn-landing.rule=Host(`example.com`) || Host(`www.example.com`)
       - traefik.http.routers.reachyn-landing.tls.certresolver=letsencrypt
-      - traefik.http.routers.reachyn-landing.middlewares=reachyn-sec@docker   # AUD-027: security headers (HSTS/nosniff/frameDeny/referrer)
+      - traefik.http.routers.reachyn-landing.middlewares=reachyn-sec@docker,reachyn-csp-landing@docker   # AUD-027: security headers + CSP
+      # ⚠️ reachyn-sec é declarado IGUAL na landing, no console e no web (2026-12-12). Antes ficava
+      # só no web: a cada deploy que recriava o web, os routers da landing e do console perdiam o
+      # middleware e caíam por segundos ("middleware reachyn-sec@docker does not exist" no Traefik).
+      # O Traefik junta declarações IDÊNTICAS; se uma divergir, ele DESCARTA o middleware e os três
+      # routers caem. Mudou um valor? Mude nos três blocos.
+      - traefik.http.middlewares.reachyn-sec.headers.frameDeny=true
+      - traefik.http.middlewares.reachyn-sec.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.reachyn-sec.headers.browserXssFilter=true
+      - traefik.http.middlewares.reachyn-sec.headers.referrerPolicy=strict-origin-when-cross-origin
+      - traefik.http.middlewares.reachyn-sec.headers.stsSeconds=31536000
+      - traefik.http.middlewares.reachyn-sec.headers.stsIncludeSubdomains=true
+      - traefik.http.middlewares.reachyn-sec.headers.stsPreload=true
+      # CSP da landing (guideline #11, item 4): site estático com 2 scripts inline (JSON-LD e o
+      # formulário de direitos, que só abre um mailto:) e a fonte Inter do Google Fonts.
+      - "traefik.http.middlewares.reachyn-csp-landing.headers.customResponseHeaders.Content-Security-Policy=default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
       - traefik.http.services.reachyn-landing.loadbalancer.server.port=8080   # nginx-unprivileged (não-root) escuta na 8080
 
   postgres:
@@ -112,6 +127,21 @@ services:
       # A CSP `reachyn-csp-console` é aplicada SÓ aqui (router do console), separada da CSP do
       # web (definida no next.config.ts), para não haver conflito de políticas entre as origens.
       - traefik.http.routers.reachyn-console.middlewares=reachyn-sec@docker,reachyn-csp-console@docker
+      # ⚠️ reachyn-sec é declarado IGUAL na landing, no console e no web (2026-12-12). Antes ficava
+      # só no web: a cada deploy que recriava o web, os routers da landing e do console perdiam o
+      # middleware e caíam por segundos ("middleware reachyn-sec@docker does not exist" no Traefik).
+      # O Traefik junta declarações IDÊNTICAS; se uma divergir, ele DESCARTA o middleware e os três
+      # routers caem. Mudou um valor? Mude nos três blocos.
+      - traefik.http.middlewares.reachyn-sec.headers.frameDeny=true
+      - traefik.http.middlewares.reachyn-sec.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.reachyn-sec.headers.browserXssFilter=true
+      - traefik.http.middlewares.reachyn-sec.headers.referrerPolicy=strict-origin-when-cross-origin
+      - traefik.http.middlewares.reachyn-sec.headers.stsSeconds=31536000
+      - traefik.http.middlewares.reachyn-sec.headers.stsIncludeSubdomains=true
+      - traefik.http.middlewares.reachyn-sec.headers.stsPreload=true
+      # CSP do painel: declarada AQUI, no único contêiner que a usa (antes vivia no web). Comentário
+      # completo sobre 'unsafe-eval' e form-action no bloco do web, onde ela morava.
+      - "traefik.http.middlewares.reachyn-csp-console.headers.customResponseHeaders.Content-Security-Policy=default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s3.example.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
       - traefik.http.services.reachyn-console.loadbalancer.server.port=8000
 
   # ⚠️ Duas filas, dois pools. `worker` NÃO consome 'animation' de propósito: é o que garante que
@@ -126,7 +156,7 @@ services:
     mem_limit: 1g
     # --tries=1 é o default de quem NÃO declara $tries na classe; job com $tries próprio vence a CLI
     # (AnimationSceneJob=2, GenerateModelSheetJob=3), então não leia este 1 como "nada retenta".
-    command: php artisan queue:work --queue=default --tries=1 --timeout=1300
+    command: php artisan queue:work --queue=default --tries=1 --timeout=2400
     # O HEALTHCHECK da imagem (GET /up) só vale pro console (nginx na 8000) — worker não
     # tem servidor HTTP; sem o override ele ficaria eternamente unhealthy.
     healthcheck:
@@ -151,7 +181,7 @@ services:
     mem_limit: 1g
     # 'animation' primeiro: só encosta em 'default' quando não há desenho na fila — assim a réplica
     # ociosa ajuda no resto em vez de ficar parada, sem nunca atrasar a animação.
-    command: php artisan queue:work --queue=animation,default --tries=1 --timeout=1300
+    command: php artisan queue:work --queue=animation,default --tries=1 --timeout=2400
     healthcheck:
       disable: true
     env_file: .env
@@ -203,6 +233,9 @@ services:
     environment:
       MOTION_RENDERER_URL: http://motion-renderer:3985
       MOTION_RENDERER_TOKEN: ${MOTION_RENDERER_TOKEN:-${FFMPEG_SERVICE_TOKEN:-}}
+      # 👂 conferência da narração pelo Whisper (escuta-service). Vazio = narração sem conferir.
+      ESCUTA_URL: http://escuta-service:3990
+      ESCUTA_TOKEN: ${ESCUTA_SERVICE_TOKEN:-${FFMPEG_SERVICE_TOKEN:-}}
     depends_on: [postgres]
     # AUD-001: SEM publicação de porta no host (era ["8080:8080"], expunha o engine de geração
     #   SEM auth à internet — ver AUD-002). O engine é interno: só o console/web o chamam pela
@@ -237,8 +270,12 @@ services:
       - traefik.http.routers.reachyn-web.tls.certresolver=letsencrypt
       - traefik.http.routers.reachyn-web.middlewares=reachyn-sec@docker   # AUD-010: security headers
       - traefik.http.services.reachyn-web.loadbalancer.server.port=3210
-      # ───────── AUD-010: middleware de security headers (compartilhado web+console) ─────────
-      # Definido aqui (no serviço web) e referenciado por @docker nos routers reachyn-web/reachyn-console.
+      # ───────── AUD-010: middleware de security headers (compartilhado landing+console+web) ─────────
+      # ⚠️ reachyn-sec é declarado IGUAL na landing, no console e no web (2026-12-12). Antes ficava
+      # só no web: a cada deploy que recriava o web, os routers da landing e do console perdiam o
+      # middleware e caíam por segundos ("middleware reachyn-sec@docker does not exist" no Traefik).
+      # O Traefik junta declarações IDÊNTICAS; se uma divergir, ele DESCARTA o middleware e os três
+      # routers caem. Mudou um valor? Mude nos três blocos.
       - traefik.http.middlewares.reachyn-sec.headers.frameDeny=true
       - traefik.http.middlewares.reachyn-sec.headers.contentTypeNosniff=true
       - traefik.http.middlewares.reachyn-sec.headers.browserXssFilter=true
@@ -247,8 +284,8 @@ services:
       - traefik.http.middlewares.reachyn-sec.headers.stsIncludeSubdomains=true
       - traefik.http.middlewares.reachyn-sec.headers.stsPreload=true
       # ───────── AUD-015: CSP do painel Filament (console) ─────────
-      # Definida aqui (no serviço web, junto do reachyn-sec) mas aplicada SÓ no router
-      # reachyn-console (não no web — o web tem CSP própria no next.config.ts).
+      # Desde 2026-12-12 é DECLARADA no serviço console (o único router que a usa); o web tem CSP
+      # própria no next.config.ts. As notas abaixo seguem valendo para aquela linha.
       # Filament usa Alpine.js ('unsafe-eval') + scripts/estilos inline ('unsafe-inline').
       # img-src libera o S3 da mídia. Ajuste fino pode ser necessário testando o painel
       # (ex.: se algum asset/CDN externo for adicionado, incluí-lo no connect-src/script-src).
@@ -262,7 +299,6 @@ services:
       # `form-action 'self'` (2026-08-07): o web já tinha, o console não. Sem ele, um <form>
       # injetado no painel poderia postar credencial ou dado do cliente pra um domínio de fora —
       # frame-ancestors barra o clickjacking, mas não o envio.
-      - "traefik.http.middlewares.reachyn-csp-console.headers.customResponseHeaders.Content-Security-Policy=default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://s3.example.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
 
   # ───────── AUTOMAÇÃO — Windmill APOSENTADO (2026-06-13) ─────────
   # O sistema novo não usa Windmill: geração = engine Go; fila de aprovação e publish = nativos
@@ -349,6 +385,21 @@ services:
       CAPTION_URL: http://caption-service:3979
       CAPTION_TOKEN: ${CAPTION_SERVICE_TOKEN:-}
     depends_on: [bgutil-pot, scality]
+    networks: [reachyn-net]
+
+  # escuta-service: Whisper (faster-whisper, CPU int8, modelo "small" embutido na imagem) que
+  # confere se a narração gerada diz o que o texto manda — idioma, frase a frase, e trecho
+  # cortado. Só o engine fala com ele (rede interna, SEM porta publicada; X-Service-Token
+  # obrigatório — sem token o processo nem sobe). Só baixa áudio do nosso storage.
+  escuta-service:
+    build: ./media/escuta-service
+    restart: unless-stopped
+    # modelo small int8 ~ 500 MB em uso; 2 conferências ao mesmo tempo
+    mem_limit: 2g
+    environment:
+      ESCUTA_SERVICE_TOKEN: ${ESCUTA_SERVICE_TOKEN:-${FFMPEG_SERVICE_TOKEN:?defina ESCUTA_SERVICE_TOKEN ou FFMPEG_SERVICE_TOKEN}}
+      ESCUTA_CONCORRENCIA: "2"
+      ESCUTA_THREADS: "3"
     networks: [reachyn-net]
 
   # caption-service: render Remotion da LEGENDA ANIMADA (WebM VP8+alpha). Só o ffmpeg-service

@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Scopes\TenantScope;
 use App\Services\PublishingBilling;
 use App\Services\UsageService;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Request;
 
 /**
@@ -15,7 +15,7 @@ class UsageController extends Controller
 {
     public function show(Request $request, UsageService $usage)
     {
-        $t = TenantScope::activeTenant() ?? $request->user()->tenant;
+        $t = MarcaAtiva::de($request);
         abort_unless($t, 404, 'Usuário sem marca.');
         $org = $t->organization ?? $request->user()->organization;
         abort_unless($org, 404, 'Usuário sem organização.');
@@ -44,6 +44,7 @@ class UsageController extends Controller
             'publishing_active' => $org->hasPublishing(),
             'payments_enabled' => false,
             'voice_id' => $t->voice_id,
+            'heygen_voice_id' => $request->user()->isOperator() ? $t->heygen_voice_id : null,
             'content_lang' => $t->content_lang ?? 'pt-BR',
             'brand_kit' => $t->brandKit(),
             'credits' => [

@@ -6,6 +6,7 @@ use App\Models\GenModel;
 use App\Models\Tenant;
 use App\Services\UsageService;
 use App\Support\EngineClient;
+use App\Support\MarcaAtiva;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -67,7 +68,7 @@ trait ResolvesTextModel
         if (trim((string) $r->input('textModel')) === '') {
             return [];
         }
-        $lines = $this->textGenLines(GenModel::resolveSelectable($r->input('textModel'), 'text', $r->user()?->tenant?->plan));
+        $lines = $this->textGenLines(GenModel::resolveSelectable($r->input('textModel'), 'text', MarcaAtiva::de($r)?->plan));
 
         return $lines === [] ? [] : ['gen_lines' => $lines];
     }
@@ -101,14 +102,17 @@ trait ResolvesTextModel
      * @param  Response  $resp  resposta do engine (de onde sai o cabeçalho)
      * @return int créditos devolvidos
      */
-    private function ajustaSeReserva(Tenant $tenant, ?GenModel $gm, $resp, int $weight = 1): int
+    private function ajustaSeReserva(Tenant $tenant, ?GenModel $gm, $resp, int $weight = 1, ?int $debitoId = null): int
     {
         if (! $gm || ! $resp || $resp->header(EngineClient::CABECALHO_RESERVA) !== '1') {
             return 0;
         }
 
         try {
-            return app(UsageService::class)->ajustaParaReserva($tenant, 'text', $weight, $gm->cost_credits);
+            // O débito da própria cobrança: passado por quem cobrou, ou o de cobrandoTexto() em curso.
+            $debitoId ??= property_exists($this, 'debitoTextoEmCurso') ? $this->debitoTextoEmCurso : null;
+
+            return app(UsageService::class)->ajustaParaReserva($tenant, 'text', $weight, $gm->cost_credits, $debitoId);
         } catch (\Throwable $e) {
             Log::warning('falhou devolver a diferença da reserva', ['erro' => $e->getMessage()]);
 

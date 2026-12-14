@@ -65,6 +65,7 @@ class GenerateImageJob implements ShouldQueue
         public ?string $modelName = null, // display_name do motor — vai pro item pra galeria mostrar
         public string $grade = 'natural', // 🎨 cor (color grade) embutida, igual ao caminho síncrono
         public int $gradeStrength = 0,
+        public ?int $debitoId = null, // débito individual desta imagem (UsageService::ultimoDebito no despacho)
     ) {}
 
     public function handle(UsageService $usage): void
@@ -143,7 +144,7 @@ class GenerateImageJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

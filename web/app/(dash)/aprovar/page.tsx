@@ -6,6 +6,7 @@ import { PacotePublicacao } from "@/components/publicar/PacotePublicacao";
 // texto por rede, mídia por rede, rejeitar/descartar e o caminho para /publicar. Logo abaixo, o
 // 📦 pacote de publicação do mesmo rascunho (títulos, descrição, capítulos, créditos). No fim, a
 // fila de peças que chegaram por automação (era /aprovacoes, que agora redireciona para cá).
+// O que o 🤖 piloto automático espera fica na aba Aprovar de /piloto (2026-12-12).
 export default function Page() {
   return (
     <>

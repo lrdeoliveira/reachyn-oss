@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * CENA (F4) — uma linha da escaleta: liga personagem × cenário e carrega a dramaturgia + o
@@ -29,7 +30,7 @@ class Scene extends Model
 
     /** Os PLANOS da cena (decupagem), na ordem em que serão filmados. Cena sem plano nenhum
      *  continua valendo: aí ela inteira vira um plano só, que é como o produto funcionava antes. */
-    public function shots(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function shots(): HasMany
     {
         return $this->hasMany(Shot::class)->orderBy('ordem');
     }

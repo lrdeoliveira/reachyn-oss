@@ -11,7 +11,7 @@ ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts
-COPY templates.mjs server.mjs ./
+COPY templates.mjs cenas3d.mjs cidades.json server.mjs ./
 
 RUN useradd -m -u 1001 appuser && chown -R appuser:appuser /app
 USER appuser

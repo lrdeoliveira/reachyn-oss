@@ -40,12 +40,14 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            // ⚠️ retry_after DEVE ser MAIOR que o maior timeout de job (1900 s da malha com textura,
-            // GenerateMeshJob::TIMEOUT_TEXTURA; o --timeout do queue:work é 1300 s).
+            // ⚠️ retry_after DEVE ser MAIOR que o maior timeout de job: GenerateVideoJob::TIMEOUT_MAX
+            // (2400 s, vídeo/GIF/música compostos) e a malha com textura (1900 s,
+            // GenerateMeshJob::TIMEOUT_TEXTURA). O --timeout do queue:work é 2400 s (recriar os
+            // workers ao mudar). Teste: GenerateVideoTempoTest garante retry_after > TIMEOUT_MAX.
             // Com o default 90s e 2 réplicas de worker, o 2º worker "roubava" o job longo ainda
             // em execução (model sheet ~10-16 min) e estourava MaxAttemptsExceeded (tries=1) —
             // regressão introduzida ao escalar workers pra 2 (2026-07-12).
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 1960),
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 2460),
             'after_commit' => false,
         ],
 

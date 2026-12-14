@@ -50,6 +50,7 @@ class MotionTransferTest extends TestCase
     private function mockUsage(bool $consume): void
     {
         $this->mock(UsageService::class, function ($m) use ($consume) {
+            $m->shouldReceive('ultimoDebito')->andReturn(null);
             $m->shouldReceive('tryConsume')->andReturn($consume);
             $m->shouldReceive('refund');
             $m->shouldReceive('weightFor')->andReturn(1);

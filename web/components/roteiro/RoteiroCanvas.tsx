@@ -6,6 +6,7 @@
 // da imagem se houver). Grafo autosalvo no localStorage; export/import JSON pra backup. A mídia
 // vive no S3. "Renderizar caminho" gera um clipe por cena do caminho principal (peças separadas
 // pra montar no editor local — a montagem automática sai quebrada, decisão do dono).
+import { volumeDaTrilhaSalvo } from "@/components/VolumeDaTrilha";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modelo, modeloEscolhido, type ModeloInfo } from "@/components/Modelo";
 import { useModeloVoz } from "@/components/NarradorSeletor";
@@ -16,16 +17,17 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Plus, Film, Download, Upload, Trash2, Clapperboard, Sparkles, PlayCircle } from "lucide-react";
 import SceneNode, { RoteiroCtx, type RoteiroActions, type ElencoItem, type CenarioItem } from "@/components/roteiro/SceneNode";
-import { Console, Engine, sfetch, type GenModelInfo, type Voice } from "@/lib/api";
+import { Console, sfetch, type GenModelInfo, type Voice } from "@/lib/api";
 import { useToast } from "@/components/ui/Toast";
 import { StoryboardPlayer } from "@/components/StoryboardPlayer";
 import { EscolherImagem } from "@/components/EscolherImagem";
 import { PainelGanchos, PainelVozes } from "@/components/roteiro/GanchosEVozes";
 import { IMAGE_STYLES } from "@/lib/imageStyles";
-import { marcaMotor, nomeModelo, rotuloModelo } from "@/lib/motor";
+import { rotuloModelo } from "@/lib/motor";
 import { emOrdem } from "@/lib/ordem";
 import { confirmar, pedirTexto } from "@/components/ui/Dialogo";
 import { useFecharComEsc } from "@/components/ui/Modal";
+import { emSeguida } from "@/lib/navegador";
 import {
   carregar, salvarDebounced, salvarAgora, doPlano, novaCena, caminhoPrincipal, roteiroTexto,
   type SceneNode as TSceneNode, type SceneData, type RoteiroDoc,
@@ -95,23 +97,6 @@ function Canvas({ embutido }: { embutido?: boolean }) {
   const [modelos, setModelos] = useState<GenModelInfo[]>([]);
   const loaded = useRef(false);
 
-  // FILA de geração de imagem (2 por vez). A rota /generate/image é SÍNCRONA e segura um worker
-  // do php-fpm por 20-40s; o pool do dev tem 12. Clicar "Imagem" em cinco cenas seguidas prendia
-  // o pool inteiro e o app inteiro parecia travado — até /api/characters ia pra fila e o cartão
-  // mostrava "#14" no lugar do nome do personagem (2026-07-25). Enfileirar aqui é o que mantém a
-  // tela viva enquanto as imagens saem.
-  const fila = useRef<Promise<unknown>>(Promise.resolve());
-  const vagas = useRef(0);
-  const naFila = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
-    while (vagas.current >= 2) await new Promise((r) => setTimeout(r, 400));
-    vagas.current++;
-    try {
-      return await fn();
-    } finally {
-      vagas.current--;
-    }
-  }, []);
-
   // refs pra ler o estado atual dentro de callbacks async (geração)
   const nodesRef = useRef(nodes);
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
@@ -179,6 +164,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
 
   // hidrata do localStorage uma vez, pós-mount
   useEffect(() => {
+    void emSeguida(() => {
     const d = carregar();
     setNodes(reespaca(d.nodes)); setEdges(d.edges); setName(d.name); setMusicPrompt(d.musicPrompt);
     if (d.videoModel) setVideoModel(d.videoModel); setImageModel(d.imageModel ?? ""); setSmooth(!!d.smooth); setDraftId(d.draftId);
@@ -187,6 +173,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
     // e abre igual, com string vazia = "nada escolhido". Por isso a `version` do doc segue 1.
     setEstiloFilme(d.estiloFilme ?? ""); setStyleRefUrl(d.styleRefUrl ?? "");
     loaded.current = true;
+    });
   }, [setNodes, setEdges]);
 
   // autosave (debounced) — só depois de hidratar, pra não sobrescrever o salvo com o estado vazio
@@ -207,7 +194,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
     setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...p } } : n)));
   }, [setNodes]);
 
-  const getData = (id: string) => nodesRef.current.find((n) => n.id === id)?.data;
+  const getData = useCallback((id: string) => nodesRef.current.find((n) => n.id === id)?.data, []);
 
   // Aplica o ESTILO DO FILME em TODAS as cenas de uma vez. É uma escrita em massa mesmo (não um
   // "estilo herdado" calculado na hora da geração): o estilo continua morando em cada cena, que é
@@ -289,7 +276,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
       patch(id, { status: "error", error: msg });
       toast.err(`Imagem falhou: ${msg.slice(0, 140)}`);
     }
-  }, [patch, toast, imageModel, modelosImg, edges, draftId, name, styleRefUrl]);
+  }, [patch, toast, imageModel, modelosImg, edges, draftId, name, styleRefUrl, getData]);
 
   const genNarracao = useCallback(async (id: string) => {
     const d = getData(id);
@@ -300,11 +287,12 @@ function Canvas({ embutido }: { embutido?: boolean }) {
       const j = await Console.tts(d.narracao, voiceId || undefined, undefined, modeloEscolhido("audio") || undefined);
       if (!j.ok || !j.url) throw new Error(j.error || "falha na narração");
       patch(id, { audioUrl: j.url, status: "done" });
+      if (j.avisos?.length) toast.err("⚠️ " + j.avisos.join(" "));
     } catch (e) {
       patch(id, { status: "error", error: e instanceof Error ? e.message : "erro" });
       toast.err("Narração falhou.");
     }
-  }, [patch, toast, voiceId]);
+  }, [patch, toast, voiceId, getData]);
 
   // 🎞️ CÂMERA PROGRAMADA: anima o QUADRO já aprovado com zoompan no ffmpeg — sem IA de vídeo,
   // sem crédito e sem drift (nenhum modelo redesenha nada). É o que torna o web-doc barato: a
@@ -325,7 +313,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
     if (!j?.ok || !j.url) throw new Error(j?.error || "a câmera programada não devolveu o clipe");
     if (j.draftId) setDraftId(j.draftId);
     return j.url;
-  }, [draftId, edges, name]);
+  }, [draftId, edges, name, getData]);
 
   const genClip = useCallback(async (id: string) => {
     const d = getData(id);
@@ -374,7 +362,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
       patch(id, { status: "error", error: e instanceof Error ? e.message : "erro" });
       toast.err(e instanceof Error ? e.message : "Clipe falhou.");
     }
-  }, [patch, toast, videoModel, smooth, camClip, edges, draftId, name]);
+  }, [patch, toast, videoModel, smooth, camClip, edges, draftId, name, getData]);
 
   // Pôr/tirar personagem da cena: mexe nos DOIS lados da trava ao mesmo tempo — `charIds` (o
   // servidor resolve o lock e injeta no prompt) e `refUrls`/`refNomes` (a imagem-base vira
@@ -397,7 +385,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         refNomes: [...(d?.refNomes ?? []), p.name],
       } : {}),
     });
-  }, [elenco, patch]);
+  }, [elenco, patch, getData]);
 
   const delChar = useCallback((id: string, charId: number) => {
     const p = elenco.find((e) => e.id === charId);
@@ -411,7 +399,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         refNomes: (d.refNomes ?? []).filter((_, k) => k !== i),
       } : {}),
     });
-  }, [elenco, patch]);
+  }, [elenco, patch, getData]);
 
   // O "elenco em todas" foi removido a pedido do dono (2026-07-25): com o Roteiro definindo
   // quem está em cada cena — e a IA preenchendo isso ao escrever a escaleta — o atalho virou
@@ -431,7 +419,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         refNomes: [...(d?.refNomes ?? []), sc.name],
       } : {}),
     });
-  }, [cenarios, patch]);
+  }, [cenarios, patch, getData]);
 
   const delScenario = useCallback((id: string) => {
     const d = getData(id);
@@ -445,7 +433,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         refNomes: (d.refNomes ?? []).filter((_, k) => k !== i),
       } : {}),
     });
-  }, [cenarios, patch]);
+  }, [cenarios, patch, getData]);
 
   // Salva o QUADRO GERADO da cena como um Cenário novo na biblioteca (F5) — mesma rota que a
   // aba Cenários usa pra anexar uma imagem já existente. Sem isto, o fundo gerado morria na cena
@@ -466,7 +454,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
       addScenario(id, j.scenario.id);
       toast.ok("Cenário salvo na biblioteca.");
     } catch { toast.err("Erro ao salvar o cenário."); }
-  }, [toast, addScenario]);
+  }, [toast, addScenario, getData]);
 
   // Duplicar cena: cria um nó novo com o mesmo conteúdo (prompt, narração, âncoras, cenário,
   // estilo/aspecto), sem mídia gerada — variar um plano parecido sem reescrever do zero.
@@ -475,7 +463,12 @@ function Canvas({ embutido }: { embutido?: boolean }) {
     if (!src) return;
     const newId = `cena-${Date.now()}`;
     const position = { x: src.position.x + 40, y: src.position.y + 40 };
-    const { imageUrl: _img, clipUrl: _clip, audioUrl: _audio, status: _status, error: _error, ...resto } = src.data;
+    const resto = { ...src.data };
+    delete resto.imageUrl;
+    delete resto.clipUrl;
+    delete resto.audioUrl;
+    delete resto.status;
+    delete resto.error;
     setNodes((nds) => nds.concat({ id: newId, type: "scene", position, data: { ...resto, status: "idle" } }));
   }, [setNodes]);
 
@@ -671,6 +664,7 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         subtitles: legendar,
         // Trilha: a direção musical que o plano escreveu para ESTE filme.
         music: !!musicPrompt,
+        musicVolume: volumeDaTrilhaSalvo(),
         musicPrompt,
       });
       if (j?.queued) {
@@ -851,7 +845,6 @@ function Canvas({ embutido }: { embutido?: boolean }) {
         {styleRefUrl ? (
           <span title="Imagem-chave de estilo — enviada em toda geração de quadro como referência de LOOK (papel `estilo`)"
             style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "var(--panel)", border: "1px solid var(--line2)", borderRadius: 8, padding: "3px 8px 3px 3px", fontSize: 12, color: "var(--muted)" }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={styleRefUrl} alt="imagem-chave de estilo" style={{ width: 26, height: 26, objectFit: "cover", borderRadius: 6 }} />
             chave de estilo
             <button className="linkbtn" onClick={() => setEscolhendoEstilo(true)} title="Trocar a imagem-chave"
@@ -1070,7 +1063,6 @@ function Canvas({ embutido }: { embutido?: boolean }) {
               <video src={lightbox.url} controls autoPlay onClick={(e) => e.stopPropagation()}
                 style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 10, background: "#000" }} />
             ) : (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={lightbox.url} alt="quadro da cena" onClick={(e) => e.stopPropagation()}
                 style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", borderRadius: 10 }} />
             )}

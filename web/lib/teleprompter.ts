@@ -32,11 +32,25 @@ function normalizeLayout(raw: string): Enquadramento {
   return "thirds";
 }
 
+/**
+ * Separa o preâmbulo (texto antes do primeiro `## `) do restante do roteiro.
+ * O preâmbulo não é slide, mas é preservado no roundtrip de serialização.
+ */
+export function extrairPreambuloRoteiro(markdown: string): string {
+  const raw = String(markdown || "").replace(/\r\n/g, "\n").trim();
+  if (!raw || /^##\s+/.test(raw)) return "";
+  const m = raw.search(/^##\s+/m);
+  return (m === -1 ? raw : raw.slice(0, m)).trim();
+}
+
 export function parseRoteiroTeleprompter(markdown: string): TeleprompterSlide[] {
   const raw = String(markdown || "").replace(/\r\n/g, "\n").trim();
   if (!raw) return [];
 
-  const blocks = raw.split(/^##\s+/m).filter((b) => b.trim() !== "");
+  // Preâmbulo (antes do primeiro `## `) não é slide.
+  const first = raw.search(/^##\s+/m);
+  const body = first === -1 ? "" : raw.slice(first);
+  const blocks = body.split(/^##\s+/m).filter((b) => b.trim() !== "");
   const slides: TeleprompterSlide[] = [];
 
   blocks.forEach((block, idx) => {
@@ -63,8 +77,8 @@ export function parseRoteiroTeleprompter(markdown: string): TeleprompterSlide[] 
   return slides;
 }
 
-export function serializeRoteiroTeleprompter(slides: TeleprompterSlide[]): string {
-  return slides
+export function serializeRoteiroTeleprompter(slides: TeleprompterSlide[], preambulo = ""): string {
+  const corpo = slides
     .map((s, idx) => {
       const label = s.label.trim() || `Slide ${idx + 1}`;
       const headerParts = [label, s.layout, s.title.trim() || label];
@@ -72,6 +86,8 @@ export function serializeRoteiroTeleprompter(slides: TeleprompterSlide[]): strin
       return `## ${headerParts.join(" | ")}\n${s.speech.trim()}`;
     })
     .join("\n\n");
+  const pre = preambulo.trim();
+  return pre ? (corpo ? `${pre}\n\n${corpo}` : pre) : corpo;
 }
 
 export function parseDirectiveItems(directive: string): { kind: string; items: string[] } {

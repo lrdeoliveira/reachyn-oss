@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\MarcaAtiva;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -17,7 +18,7 @@ class EnsurePremiumPlan
 {
     public function handle(Request $request, Closure $next)
     {
-        $tenant = $request->user()?->tenant;
+        $tenant = MarcaAtiva::de($request);
         if (! $tenant) {
             return $next($request);
         }

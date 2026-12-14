@@ -39,6 +39,7 @@ class AnimationElementJob implements ShouldQueue
         public array $payload, // body do /v1/image
         public int $weight,
         public ?int $costCredits = null,
+        public ?int $debitoId = null, // débito individual desta operação (UsageService::ultimoDebito no despacho)
     ) {
         $this->onQueue('animation'); // ver AnimationSceneJob: fan-out isolado do resto da fila
     }
@@ -155,7 +156,7 @@ class AnimationElementJob implements ShouldQueue
     {
         $t = Tenant::find($this->tenantId);
         if ($t) {
-            $usage->refund($t, 'image', $this->weight, $this->costCredits);
+            $usage->refund($t, 'image', $this->weight, $this->costCredits, $this->debitoId);
         }
     }
 }

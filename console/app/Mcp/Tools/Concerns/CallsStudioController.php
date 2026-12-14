@@ -34,6 +34,12 @@ trait CallsStudioController
     {
         $httpRequest = HttpRequest::create('/mcp-internal/'.$controllerMethod, $verb, $payload);
         $httpRequest->setUserResolver(fn () => $mcpRequest->user());
+        // Chamada direta não passa pelo router: leva junto a marca ATIVA do pedido MCP real
+        // (header X-Tenant-Id / __tenant), senão o controller cairia na marca padrão do usuário.
+        $real = request();
+        if ($marca = $real->header('X-Tenant-Id') ?: $real->input('__tenant')) {
+            $httpRequest->headers->set('X-Tenant-Id', (string) $marca);
+        }
         foreach ($files as $key => $file) {
             $httpRequest->files->set($key, $file);
         }
