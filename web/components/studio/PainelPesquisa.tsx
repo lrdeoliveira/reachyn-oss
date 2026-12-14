@@ -32,7 +32,7 @@ export function PainelPesquisa({ keyword, setKeyword, sources, setSources, resea
         </div>
         <input style={inp} placeholder="tema (ex: tendências de IA em 2026)" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          {/* O seletor voltou em 2026-12-09 (pedido do Luciano: toda geração de texto tem escolha
+          {/* O seletor voltou em 2026-12-09 (pedido do dono: toda geração de texto tem escolha
               de modelo). Tinha saído em 2026-12-07, quando só existia um modelo de texto. */}
           <Modelo kind="text" title="Modelo de IA que escreve o resumo da pesquisa" />
           <button className="btn ok" disabled={anyBusy || !keyword.trim() || sources.length === 0} onClick={pesquisar}>{busy === "research" ? "Pesquisando..." : "Pesquisar →"}</button>

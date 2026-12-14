@@ -37,7 +37,7 @@ export function useEstilosDeMidia() {
   const categoriaImg = gruposImg.some((g) => g.rotulo === catImg) ? catImg : (gruposImg[0]?.rotulo ?? "");
   const escolherCatImg = (c: string) => { setCatImg(c); setEstiloSel(""); };
   // O "Refinar prompt" (CLI que reescrevia o pedido antes de gerar) saiu da tela em 2026-12-07,
-  // a pedido do Luciano. A rota /api/studio/refiners e o campo `refiner` seguem no servidor.
+  // a pedido do dono. A rota /api/studio/refiners e o campo `refiner` seguem no servidor.
   // Personas de VÍDEO — lista separada (movimento de câmera e ritmo, não composição do frame).
   // Mesmo seletor único do vídeo: catálogo (com o grupo "Formato") + personas do cliente + só a técnica.
   const [vidPersonas, setVidPersonas] = useState<{ id: number; title: string }[]>([]);

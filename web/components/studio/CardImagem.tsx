@@ -58,7 +58,7 @@ export function CardImagem(props: {
   const { imagePrompt, setImagePrompt, imgStyle, setImgStyle, camLente, setCamLente, logoPreset, setLogoPreset, imgAspect, setImgAspect } = props.img;
   const mostra = (p: GerarPeca) => !gerar || gerar === p;
   const inp = INP;
-  // Ordem do card = ordem de criação (2026-12-10, pedido do Luciano): de onde parte →
+  // Ordem do card = ordem de criação (2026-12-10, pedido do dono): de onde parte →
   // modelo e tamanho → visual → prompt → gerar. Antes era uma fileira única de selects.
   const sel = SEL;
   return (
